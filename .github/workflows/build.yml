@@ -179,6 +179,48 @@ jobs:
             echo "The app installs and runs; downloads will report that the engine is missing." >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      # AGP generates its own debug key on the runner, so the APK that leaves the
+      # build is signed with a throwaway key and Android refuses to install an
+      # update over it. This re-signs the APK with the fixed keystore and then
+      # fails the run unless the certificate on the APK is exactly the expected
+      # one, so the signing identity is provable from the log of every run.
+      - name: Sign the APK with the fixed key and verify it
+        shell: bash
+        env:
+          DEBUG_KEYSTORE_B64: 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
+          EXPECTED_SHA256: 54d122dd4bd636ade16a984556febfe77ac3b0ebac2f2cc71f67944876ad049f
+        run: |
+          set -euo pipefail
+          KS="$RUNNER_TEMP/safi-ci.keystore"
+          printf '%s' "$DEBUG_KEYSTORE_B64" | base64 -d > "$KS"
+          chmod 600 "$KS"
+          ls -l "$KS"
+
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          APKSIGNER="$(ls -1 "$SDK_ROOT"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1 || true)"
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner not found under $SDK_ROOT/build-tools"
+            ls -1 "$SDK_ROOT"/build-tools || true
+            exit 1
+          fi
+          echo "apksigner: $APKSIGNER"
+
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          ls -l "$APK"
+          "$APKSIGNER" sign \
+            --ks "$KS" --ks-key-alias androiddebugkey \
+            --ks-pass pass:android --key-pass pass:android \
+            --out "$RUNNER_TEMP/app-release-signed.apk" "$APK"
+          mv "$RUNNER_TEMP/app-release-signed.apk" "$APK"
+
+          "$APKSIGNER" verify --print-certs "$APK" | tee "$RUNNER_TEMP/certs.txt"
+          if ! grep -qi "$EXPECTED_SHA256" "$RUNNER_TEMP/certs.txt"; then
+            echo "::error::the APK is not signed with the fixed key; refusing to publish it"
+            exit 1
+          fi
+          ls -l "$APK"
+          echo "### APK signed with the fixed key ($EXPECTED_SHA256)" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7
         with:

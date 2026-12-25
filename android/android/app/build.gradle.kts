@@ -41,6 +41,9 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
+            // مكتبة المحرك بتشحن .so لكل المعماريات، وده اللي بيخلي الـAPK كبير.
+            // موبايلات أندرويد الحديثة كلها arm64، فبنشيل الباقي من الحزمة.
+            excludes += listOf("lib/armeabi-v7a/**", "lib/x86_64/**", "lib/x86/**")
         }
     }
 

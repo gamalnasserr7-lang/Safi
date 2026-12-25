@@ -1,7 +1,11 @@
 package com.safi.safi_app
 
+import android.Manifest
+import android.app.Activity
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Environment
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import com.yausername.youtubedl_android.YoutubeDL
@@ -100,8 +104,9 @@ class YtdlpPlugin(
     }
 
     private fun defaultFolder(): File {
-        val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        return File(downloads, "Safi").apply { mkdirs() }
+        // المكان اللي الملفات بتظهر فيه فعليًا بعد النقل (MediaStore).
+        val movies = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
+        return File(movies, "Safi").apply { mkdirs() }
     }
 
     private fun probe(url: String?, result: MethodChannel.Result) {
@@ -210,17 +215,28 @@ class YtdlpPlugin(
         val formatId = call.argument<String>("formatId")
         val audioFormat = call.argument<String>("audioFormat") ?: "mp3"
         val audioQuality = call.argument<String>("audioQuality") ?: "192"
-        val folderPath = call.argument<String>("folder")
-        val folder = if (folderPath.isNullOrBlank()) defaultFolder() else File(folderPath).apply { mkdirs() }
+        val isAudio = mode == "audio"
+
+        // بننزّل في مساحة التطبيق الأول (مضمونة على كل النسخ)، وبعد ما يخلص
+        // بننقله لـMediaStore عشان يبان في الجاليري أو تطبيق الموسيقى.
+        val staging = File(context.getExternalFilesDir(null) ?: context.filesDir, "staging/${System.currentTimeMillis()}")
+        staging.mkdirs()
 
         val jobId = UUID.randomUUID().toString()
         result.success(jobId)
+
+        // إشعار التقدّم محتاج صلاحية على أندرويد 13+، ومن غيرها التنزيل شغّال
+        // بس من غير إشعار. بنطلبها مرة واحدة وقت أول تنزيل.
+        requestNotificationPermission()
+
+        // خدمة أمامية: التنزيل بيكمّل والشاشة مقفولة.
+        DownloadService.start(context, jobId)
 
         worker.execute {
             try {
                 ensureInit()
                 val request = YoutubeDLRequest(url)
-                request.addOption("-o", File(folder, "%(title).150B [%(id)s].%(ext)s").absolutePath)
+                request.addOption("-o", File(staging, "%(title).150B [%(id)s].%(ext)s").absolutePath)
                 request.addOption("--no-playlist")
                 request.addOption("--newline")
                 request.addOption("--windows-filenames")
@@ -240,6 +256,7 @@ class YtdlpPlugin(
                 }
 
                 // Function3: (progress: Float, etaInSeconds: Long, line: String).
+                var lastNotified = -1
                 YoutubeDL.getInstance().execute(request, jobId) { progress, etaInSeconds, _ ->
                     emit(
                         mapOf(
@@ -249,8 +266,29 @@ class YtdlpPlugin(
                             "eta" to etaInSeconds,
                         )
                     )
+                    val percent = progress.toInt().coerceIn(0, 100)
+                    if (percent != lastNotified && percent % 2 == 0) {
+                        lastNotified = percent
+                        DownloadService.update(context, jobId, percent)
+                    }
                 }
-                emit(mapOf("jobId" to jobId, "status" to "done", "percent" to 100.0))
+
+                // ننقل كل ملف نزلناه للمكان العام، ونرجّع مساره النهائي.
+                val published = mutableListOf<String>()
+                staging.listFiles()?.forEach { file ->
+                    if (file.isFile && !file.name.endsWith(".part") && !file.name.endsWith(".ytdl")) {
+                        published.add(MediaStoreSaver.publish(context, file, isAudio))
+                    }
+                }
+
+                emit(
+                    mapOf(
+                        "jobId" to jobId,
+                        "status" to "done",
+                        "percent" to 100.0,
+                        "files" to published,
+                    )
+                )
             } catch (error: Throwable) {
                 emit(
                     mapOf(
@@ -259,7 +297,28 @@ class YtdlpPlugin(
                         "message" to (error.message ?: "فشل التنزيل."),
                     )
                 )
+            } finally {
+                DownloadService.stop(context)
+                try {
+                    staging.deleteRecursively()
+                } catch (t: Throwable) {
+                    // ملفات مؤقتة، مش مشكلة لو فضلت.
+                }
             }
+        }
+    }
+
+    private fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        try {
+            val activity = context as? Activity ?: return
+            val granted = context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 9911)
+            }
+        } catch (t: Throwable) {
+            // الصلاحية كماليات: التنزيل بيكمّل من غيرها.
         }
     }
 

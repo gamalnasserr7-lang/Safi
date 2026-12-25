@@ -1,4 +1,4 @@
-Package com.safi.safi_app
+package com.safi.safi_app
 
 import android.content.Context
 import android.os.Environment

@@ -9,10 +9,16 @@ Future<void> showFormatSheet({
   required MediaInfo media,
   required String folder,
   required ValueChanged<FormatOption> onStart,
+  bool preferAudio = false,
 }) {
   final audio = media.formats.where((f) => f.kind == FormatKind.audio).toList();
   final video = media.formats.where((f) => f.kind == FormatKind.video).toList();
-  FormatOption? selected = video.isNotEmpty ? video.first : (audio.isNotEmpty ? audio.first : null);
+  // تبويب «الموسيقى» بيفتح الشيت على الصوت جاهز، بدل ما يفتح على الفيديو.
+  FormatOption? selected = preferAudio && audio.isNotEmpty
+      ? audio.first
+      : video.isNotEmpty
+          ? video.first
+          : (audio.isNotEmpty ? audio.first : null);
 
   return showModalBottomSheet<void>(
     context: context,

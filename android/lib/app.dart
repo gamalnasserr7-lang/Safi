@@ -7,9 +7,11 @@ import 'models/models.dart';
 import 'screens/downloads_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/settings_screen.dart';
+import 'services/app_launcher.dart';
 import 'services/ytdlp_service.dart';
 import 'theme/app_theme.dart';
 import 'theme/pattern_background.dart';
+import 'widgets/format_sheet.dart';
 
 class SafiApp extends StatelessWidget {
   const SafiApp({super.key});
@@ -56,7 +58,7 @@ class _RootShellState extends State<RootShell> {
   bool _wifiOnly = true;
   bool _blockSites = true;
   bool _islamicBackground = true;
-  final String _defaultQuality = '1080p';
+  String _defaultQuality = '1080p';
 
   @override
   void initState() {
@@ -165,6 +167,46 @@ class _RootShellState extends State<RootShell> {
 
   void _setUrl(String url) => _lastUrl = url;
 
+  void _snack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message, style: const TextStyle(fontSize: 12.5)),
+          backgroundColor: const Color(0xFF1B1C1F),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+  }
+
+  /// صف المواقع: بيفتح تطبيق الموقع لو مسجّل، وإلا المتصفح.
+  Future<void> _openSite(String url) async {
+    final opened = await AppLauncher.open(url);
+    if (!opened) _snack('مش قادر أفتح الرابط ده على الجهاز.');
+  }
+
+  /// تبويب «الموسيقى» بيفتح شيت الجودة على الصوت جاهز.
+  Future<void> _openQualitySheet({bool preferAudio = false}) async {
+    final media = _media;
+    if (media == null) {
+      _snack('الصق رابط الأول، وبعدها اختار الجودة.');
+      return;
+    }
+    await showFormatSheet(
+      context: context,
+      media: media,
+      folder: _folder,
+      preferAudio: preferAudio,
+      onStart: _startDownload,
+    );
+  }
+
+  void _clearHistory() {
+    setState(_downloads.clear);
+    _snack('اتمسح السجل. الملفات على الجهاز زي ما هي.');
+  }
+
   @override
   Widget build(BuildContext context) {
     final activeCount = _downloads.where((item) => item.isActive).length;
@@ -187,6 +229,13 @@ class _RootShellState extends State<RootShell> {
                 onFolderTap: () => setState(() => _folder = 'Download/Safi'),
                 onOpenDownloads: () => setState(() => _tab = 1),
                 isDemo: _service.isDemo,
+                onOpenSite: _openSite,
+                onAudioMode: () => _openQualitySheet(preferAudio: true),
+                onMore: () => setState(() => _tab = 2),
+                onSearch: () => setState(() {
+                  _media = null;
+                  _error = null;
+                }),
               ),
               DownloadsScreen(
                 items: _downloads,
@@ -201,6 +250,8 @@ class _RootShellState extends State<RootShell> {
                 onWifiOnly: (value) => setState(() => _wifiOnly = value),
                 onBlockSites: (value) => setState(() => _blockSites = value),
                 onIslamicBackground: (value) => setState(() => _islamicBackground = value),
+                onDefaultQuality: (value) => setState(() => _defaultQuality = value),
+                onClearHistory: _clearHistory,
               ),
             ],
           ),

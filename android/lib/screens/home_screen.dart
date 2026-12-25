@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../models/models.dart';
@@ -20,6 +21,10 @@ class HomeScreen extends StatelessWidget {
     required this.onFolderTap,
     required this.onOpenDownloads,
     required this.isDemo,
+    required this.onOpenSite,
+    required this.onAudioMode,
+    required this.onMore,
+    required this.onSearch,
   });
 
   final MediaInfo? media;
@@ -32,6 +37,10 @@ class HomeScreen extends StatelessWidget {
   final VoidCallback onFolderTap;
   final VoidCallback onOpenDownloads;
   final bool isDemo;
+  final ValueChanged<String> onOpenSite;
+  final VoidCallback onAudioMode;
+  final VoidCallback onMore;
+  final VoidCallback onSearch;
 
   @override
   Widget build(BuildContext context) {
@@ -40,7 +49,12 @@ class HomeScreen extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const _Tabs(),
+          _Tabs(
+            onSearch: onSearch,
+            onYouTube: () => onOpenSite('https://www.youtube.com'),
+            onMusic: onAudioMode,
+            onMore: onMore,
+          ),
           const SizedBox(height: 18),
           const Text(
             'Safi',
@@ -65,7 +79,7 @@ class HomeScreen extends StatelessWidget {
             onChanged: onUrlChanged,
             busy: probing,
           ),
-          if (isDemo) const _DemoBanner(),
+          if (isDemo || kIsWeb) const _DemoBanner(),
           if (error != null) _ErrorBox(message: error!),
           const SizedBox(height: 18),
           const Padding(
@@ -76,7 +90,7 @@ class HomeScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 10),
-          const SiteRow(),
+          SiteRow(onOpen: onOpenSite, onMore: onMore),
           if (media != null)
             MediaCard(
               media: media!,
@@ -107,39 +121,58 @@ class HomeScreen extends StatelessWidget {
 }
 
 class _Tabs extends StatelessWidget {
-  const _Tabs();
+  const _Tabs({
+    required this.onSearch,
+    required this.onYouTube,
+    required this.onMusic,
+    required this.onMore,
+  });
+
+  final VoidCallback onSearch;
+  final VoidCallback onYouTube;
+  final VoidCallback onMusic;
+  final VoidCallback onMore;
 
   @override
   Widget build(BuildContext context) {
-    const tabs = ['بحث', 'YouTube', 'الموسيقى', 'المزيد'];
+    final tabs = <({String label, VoidCallback tap})>[
+      (label: 'بحث', tap: onSearch),
+      (label: 'YouTube', tap: onYouTube),
+      (label: 'الموسيقى', tap: onMusic),
+      (label: 'المزيد', tap: onMore),
+    ];
     return Padding(
       padding: const EdgeInsets.only(top: 6),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           for (var i = 0; i < tabs.length; i++)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 9),
-              child: Column(
-                children: [
-                  Text(
-                    tabs[i],
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: i == 0 ? FontWeight.w700 : FontWeight.w400,
-                      color: i == 0 ? Colors.white : SafiColors.muted,
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: tabs[i].tap,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                child: Column(
+                  children: [
+                    Text(
+                      tabs[i].label,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: i == 0 ? FontWeight.w700 : FontWeight.w400,
+                        color: i == 0 ? Colors.white : SafiColors.muted,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 6),
-                  Container(
-                    height: 3,
-                    width: i == 0 ? 26 : 0,
-                    decoration: BoxDecoration(
-                      color: SafiColors.gold,
-                      borderRadius: BorderRadius.circular(3),
+                    const SizedBox(height: 6),
+                    Container(
+                      height: 3,
+                      width: i == 0 ? 26 : 0,
+                      decoration: BoxDecoration(
+                        color: SafiColors.gold,
+                        borderRadius: BorderRadius.circular(3),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
         ],
@@ -203,9 +236,11 @@ class _DemoBanner extends StatelessWidget {
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: const Color(0x33FFC61A)),
       ),
-      child: const Text(
-        'محرك التنزيل (youtubedl-android) لسه مش موصول في هذا البناء، فالصور والجودات هنا للعرض بس.',
-        style: TextStyle(fontSize: 10.5, height: 1.6, color: SafiColors.gold),
+      child: Text(
+        kIsWeb
+            ? 'دي نسخة تجريبية في المتصفح: الواجهة والخطوات شغالة للعرض، والتنزيل نفسه بيشتغل في تطبيق ويندوز أو أندرويد.'
+            : 'محرك التنزيل (youtubedl-android) لسه مش موصول في هذا البناء، فالصور والجودات هنا للعرض بس.',
+        style: const TextStyle(fontSize: 10.5, height: 1.6, color: SafiColors.gold),
       ),
     );
   }

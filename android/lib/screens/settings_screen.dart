@@ -13,6 +13,8 @@ class SettingsScreen extends StatelessWidget {
     required this.onWifiOnly,
     required this.onBlockSites,
     required this.onIslamicBackground,
+    required this.onDefaultQuality,
+    required this.onClearHistory,
   });
 
   final String folder;
@@ -23,6 +25,104 @@ class SettingsScreen extends StatelessWidget {
   final ValueChanged<bool> onWifiOnly;
   final ValueChanged<bool> onBlockSites;
   final ValueChanged<bool> onIslamicBackground;
+  final ValueChanged<String> onDefaultQuality;
+  final VoidCallback onClearHistory;
+
+  void _showFolder(BuildContext context) {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: const Color(0xFF14110A),
+        title: const Text('مجلد الحفظ', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(folder, style: const TextStyle(fontSize: 13, color: SafiColors.gold), textDirection: TextDirection.ltr),
+            const SizedBox(height: 10),
+            const Text(
+              'الملفات بتتحفظ هنا على ذاكرة الجهاز. '
+              'أندرويد بيمنع التطبيقات من الكتابة في أي مجلد عشوائي، '
+              'فالتطبيق بيكتب في مجلد التنزيلات المسموح بيه بس، '
+              'ومن هناك تقدر تنقل الملف لأي مكان.',
+              style: TextStyle(fontSize: 11.5, height: 1.7, color: SafiColors.muted),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('تمام'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _pickQuality(BuildContext context) {
+    const options = ['1080p', '720p', '480p', '360p'];
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF141615),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(18, 16, 18, 8),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: Text('الجودة الافتراضية', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
+              ),
+            ),
+            for (final option in options)
+              ListTile(
+                title: Text(option, style: const TextStyle(fontSize: 13)),
+                trailing: option == defaultQuality
+                    ? const Icon(Icons.check, size: 18, color: SafiColors.gold)
+                    : null,
+                onTap: () {
+                  onDefaultQuality(option);
+                  Navigator.of(sheetContext).pop();
+                },
+              ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _confirmClear(BuildContext context) {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: const Color(0xFF14110A),
+        title: const Text('مسح السجل؟', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+        content: const Text(
+          'هتمسح قائمة التنزيلات من التطبيق. الملفات اللي اتحفظت على الجهاز مش هتتمسح.',
+          style: TextStyle(fontSize: 12.5, height: 1.7),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('إلغاء'),
+          ),
+          TextButton(
+            onPressed: () {
+              Navigator.of(dialogContext).pop();
+              onClearHistory();
+            },
+            child: const Text('امسح', style: TextStyle(color: Color(0xFFFF6B6B))),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -42,8 +142,16 @@ class SettingsScreen extends StatelessWidget {
         _Group(
           title: 'التنزيل',
           children: [
-            _ValueRow(label: 'مجلد الحفظ', value: folder),
-            _ValueRow(label: 'الجودة الافتراضية', value: defaultQuality),
+            _ValueRow(
+              label: 'مجلد الحفظ',
+              value: folder,
+              onTap: () => _showFolder(context),
+            ),
+            _ValueRow(
+              label: 'الجودة الافتراضية',
+              value: defaultQuality,
+              onTap: () => _pickQuality(context),
+            ),
             _SwitchRow(label: 'تنزيل على Wi-Fi فقط', value: wifiOnly, onChanged: onWifiOnly),
           ],
         ),
@@ -61,6 +169,17 @@ class SettingsScreen extends StatelessWidget {
               hint: 'زخرفة إسلامية مرسومة بالكود',
               value: islamicBackground,
               onChanged: onIslamicBackground,
+            ),
+          ],
+        ),
+        _Group(
+          title: 'السجل',
+          children: [
+            _ActionRow(
+              label: 'مسح سجل التنزيلات',
+              hint: 'بيمسح القائمة من التطبيق، والملفات اللي اتحفظت مابتتمسحش',
+              icon: Icons.delete_outline,
+              onTap: () => _confirmClear(context),
             ),
           ],
         ),
@@ -119,13 +238,22 @@ class _Group extends StatelessWidget {
 }
 
 class _ValueRow extends StatelessWidget {
-  const _ValueRow({required this.label, required this.value});
+  const _ValueRow({required this.label, required this.value, this.onTap});
 
   final String label;
   final String value;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: _body(),
+    );
+  }
+
+  Widget _body() {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
       decoration: const BoxDecoration(
@@ -138,6 +266,53 @@ class _ValueRow extends StatelessWidget {
           const SizedBox(width: 4),
           const Icon(Icons.chevron_left, size: 16, color: SafiColors.muted),
         ],
+      ),
+    );
+  }
+}
+
+class _ActionRow extends StatelessWidget {
+  const _ActionRow({
+    required this.label,
+    required this.hint,
+    required this.icon,
+    required this.onTap,
+  });
+
+  final String label;
+  final String hint;
+  final IconData icon;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        decoration: const BoxDecoration(
+          border: Border(bottom: BorderSide(color: SafiColors.line)),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, size: 18, color: SafiColors.muted),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(label, style: const TextStyle(fontSize: 12.5)),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(hint, style: const TextStyle(fontSize: 10, color: SafiColors.muted)),
+                  ),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_left, size: 16, color: SafiColors.muted),
+          ],
+        ),
       ),
     );
   }

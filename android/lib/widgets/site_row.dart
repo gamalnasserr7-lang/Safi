@@ -2,16 +2,23 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
 
+/// صف المواقع: كل واحد بيفتح تطبيقه (أو المتصفح)، وآخر واحد بيفتح الإعدادات.
 class SiteRow extends StatelessWidget {
-  const SiteRow({super.key});
+  const SiteRow({super.key, required this.onOpen, required this.onMore});
 
-  static const _sites = <({String name, Color color, String glyph})>[
-    (name: 'YouTube', color: Color(0xFFFF2D2D), glyph: '▶'),
-    (name: 'Facebook', color: Color(0xFF1877F2), glyph: 'f'),
-    (name: 'TikTok', color: Color(0xFF16181A), glyph: '♪'),
-    (name: 'Instagram', color: Color(0xFFE1306C), glyph: '◎'),
-    (name: 'X', color: Color(0xFF16181A), glyph: 'X'),
-    (name: 'المزيد', color: SafiColors.gold, glyph: '•••'),
+  final ValueChanged<String> onOpen;
+  final VoidCallback onMore;
+
+  static const _sites = <({String name, Color color, String glyph, String url})>[
+    (name: 'YouTube', color: Color(0xFFFF2D2D), glyph: '\u25B6', url: 'https://www.youtube.com'),
+    (name: 'Facebook', color: Color(0xFF1877F2), glyph: 'f', url: 'https://www.facebook.com'),
+    (name: 'TikTok', color: Color(0xFF16181A), glyph: '\u266A', url: 'https://www.tiktok.com'),
+    (name: 'Instagram', color: Color(0xFFE1306C), glyph: '\u25CE', url: 'https://www.instagram.com'),
+    (name: 'X', color: Color(0xFF16181A), glyph: 'X', url: 'https://x.com'),
+    (name: 'Vimeo', color: Color(0xFF1AB7EA), glyph: 'V', url: 'https://vimeo.com'),
+    (name: 'SoundCloud', color: Color(0xFFFF5500), glyph: '\u2601', url: 'https://soundcloud.com'),
+    (name: 'Twitch', color: Color(0xFF9146FF), glyph: '\u25B7', url: 'https://www.twitch.tv'),
+    (name: 'المزيد', color: SafiColors.gold, glyph: '\u2022\u2022\u2022', url: ''),
   ];
 
   @override
@@ -26,30 +33,34 @@ class SiteRow extends StatelessWidget {
         itemBuilder: (context, index) {
           final site = _sites[index];
           final isMore = index == _sites.length - 1;
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 46,
-                height: 46,
-                decoration: BoxDecoration(
-                  color: site.color,
-                  shape: BoxShape.circle,
-                  border: isMore ? null : Border.all(color: const Color(0x33FFFFFF)),
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  site.glyph,
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                    color: isMore ? const Color(0xFF161616) : Colors.white,
+          return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => isMore ? onMore() : onOpen(site.url),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 46,
+                  height: 46,
+                  decoration: BoxDecoration(
+                    color: site.color,
+                    shape: BoxShape.circle,
+                    border: isMore ? null : Border.all(color: const Color(0x33FFFFFF)),
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    site.glyph,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      color: isMore ? const Color(0xFF161616) : Colors.white,
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 6),
-              Text(site.name, style: const TextStyle(fontSize: 10, color: SafiColors.muted)),
-            ],
+                const SizedBox(height: 6),
+                Text(site.name, style: const TextStyle(fontSize: 10, color: SafiColors.muted)),
+              ],
+            ),
           );
         },
       ),

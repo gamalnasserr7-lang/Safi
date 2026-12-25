@@ -74,8 +74,7 @@ jobs:
           flutter-version: '3.50.4'
           channel: stable
           cache: true
-
-      - name: Show tool versions
+          - name: Show tool versions
         run: |
           flutter --version
           java -version
@@ -89,7 +88,7 @@ jobs:
       - name: Build release APK
         id: full
         continue-on-error: true
-        run: flutter build apk --release
+        run: flutter build apk --release --target-platform android-arm64
 
       # If the download engine does not compile, he still gets an installable
       # APK: the two engine dependencies are commented out, the plugin is
@@ -150,9 +149,8 @@ jobs:
           print('engine dependencies disabled')
           PY
           flutter clean
-          flutter build apk --release
-
-      - name: Record which APK this run produced
+          flutter build apk --release --target-platform android-arm64
+          - name: Record which APK this run produced
         id: mode
         run: |
           if [ "${{ steps.full.outcome }}" = "success" ]; then

@@ -32,7 +32,7 @@ android {
         minSdk = 24
         // youtubedl-android بيحزم Python وyt-dlp لكل معمارية.
         ndk {
-            abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+            abiFilters += listOf("arm64-v8a")
         }
     }
 

@@ -59,6 +59,7 @@ class _RootShellState extends State<RootShell> {
   bool _blockSites = true;
   bool _islamicBackground = true;
   String _defaultQuality = '1080p';
+  EngineStatus? _engine;
 
   @override
   void initState() {
@@ -66,6 +67,11 @@ class _RootShellState extends State<RootShell> {
     _progressSub = _service.progress.listen(_onProgress);
     _service.defaultFolder().then((folder) {
       if (mounted) setState(() => _folder = folder);
+    });
+    // فحص المحرك مرة واحدة عند البدء: نتيجته بتظهر في الإعدادات، وفشله
+    // ما بيكسرش التطبيق.
+    _service.engineCheck().then((status) {
+      if (mounted) setState(() => _engine = status);
     });
   }
 
@@ -250,6 +256,7 @@ class _RootShellState extends State<RootShell> {
                 onWifiOnly: (value) => setState(() => _wifiOnly = value),
                 onBlockSites: (value) => setState(() => _blockSites = value),
                 onIslamicBackground: (value) => setState(() => _islamicBackground = value),
+                engine: _engine,
                 onDefaultQuality: (value) => setState(() => _defaultQuality = value),
                 onClearHistory: _clearHistory,
               ),

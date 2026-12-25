@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../services/ytdlp_service.dart';
 import '../theme/app_theme.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -15,6 +16,7 @@ class SettingsScreen extends StatelessWidget {
     required this.onIslamicBackground,
     required this.onDefaultQuality,
     required this.onClearHistory,
+    required this.engine,
   });
 
   final String folder;
@@ -27,6 +29,7 @@ class SettingsScreen extends StatelessWidget {
   final ValueChanged<bool> onIslamicBackground;
   final ValueChanged<String> onDefaultQuality;
   final VoidCallback onClearHistory;
+  final EngineStatus? engine;
 
   void _showFolder(BuildContext context) {
     showDialog<void>(
@@ -183,12 +186,12 @@ class SettingsScreen extends StatelessWidget {
             ),
           ],
         ),
-        const _Group(
+        _Group(
           title: 'عن التطبيق',
           children: [
-            _ValueRow(label: 'بدون إعلانات ولا تتبع', value: 'دائمًا'),
-            _ValueRow(label: 'محرك التنزيل', value: 'yt-dlp'),
-            _ValueRow(label: 'الإصدار', value: '0.1.0'),
+            const _ValueRow(label: 'بدون إعلانات ولا تتبع', value: 'دائمًا'),
+            _EngineRow(engine: engine),
+            const _ValueRow(label: 'الإصدار', value: '0.1.0'),
           ],
         ),
         const Padding(
@@ -265,6 +268,48 @@ class _ValueRow extends StatelessWidget {
           Text(value, style: const TextStyle(fontSize: 11, color: SafiColors.muted)),
           const SizedBox(width: 4),
           const Icon(Icons.chevron_left, size: 16, color: SafiColors.muted),
+        ],
+      ),
+    );
+  }
+}
+
+/// صف المحرك: «جاهز» بالأخضر، أو نص الخطأ بالأحمر.
+class _EngineRow extends StatelessWidget {
+  const _EngineRow({required this.engine});
+
+  final EngineStatus? engine;
+
+  @override
+  Widget build(BuildContext context) {
+    final pending = engine == null;
+    final ok = engine?.ok == true;
+    final color = pending ? SafiColors.muted : (ok ? SafiColors.green : SafiColors.red);
+    final text = pending ? 'بيفحص…' : (ok ? 'جاهز' : (engine!.error ?? 'فشل'));
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: SafiColors.line)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(flex: 3, child: Text('محرك التنزيل', style: const TextStyle(fontSize: 12.5))),
+          const SizedBox(width: 8),
+          Expanded(
+            flex: 5,
+            child: Text(
+              text,
+              textAlign: TextAlign.left,
+              style: TextStyle(fontSize: 10.5, height: 1.5, color: color),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: Icon(Icons.circle, size: 8, color: color),
+          ),
         ],
       ),
     );

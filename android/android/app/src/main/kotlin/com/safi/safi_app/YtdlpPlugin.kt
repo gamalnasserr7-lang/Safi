@@ -57,7 +57,8 @@ class YtdlpPlugin(
             "probe" -> probe(call.argument<String>("url"), result)
             "download" -> download(call, result)
             "cancel" -> cancel(call.argument<String>("jobId"), result)
-            "defaultFolder" -> result.success(defaultFolder().absolutePath)
+            "engine" -> engine(result)
+            "defaultFolder" -> defaultFolderSafe(result)
             else -> result.notImplemented()
         }
     }
@@ -66,6 +67,35 @@ class YtdlpPlugin(
         if (!initialized) {
             YoutubeDL.getInstance().init(context)
             initialized = true
+        }
+    }
+
+    /// فحص المحرك: بينفّذ init على ثريد العامل ويرجّع نتيجة مفهومة.
+    /// كل حاجة متلفّة في Throwable، فمستحيل الفشل هنا يوصل كاستثناء لـFlutter
+    /// أو يقتل العملية.
+    private fun engine(result: MethodChannel.Result) {
+        worker.execute {
+            val payload: Map<String, Any?> = try {
+                ensureInit()
+                mapOf("ok" to true, "error" to null)
+            } catch (t: Throwable) {
+                mapOf("ok" to false, "error" to describe(t))
+            }
+            mainHandler.post { result.success(payload) }
+        }
+    }
+
+    private fun describe(t: Throwable): String {
+        val name = t.javaClass.simpleName.ifBlank { t.javaClass.name }
+        val message = t.message?.takeIf { it.isNotBlank() } ?: "بدون تفاصيل"
+        return "$name: $message"
+    }
+
+    private fun defaultFolderSafe(result: MethodChannel.Result) {
+        try {
+            result.success(defaultFolder().absolutePath)
+        } catch (t: Throwable) {
+            result.success("Download/Safi")
         }
     }
 

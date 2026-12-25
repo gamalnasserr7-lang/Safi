@@ -2,6 +2,14 @@ import 'package:flutter/services.dart';
 
 import '../models/models.dart';
 
+/// نتيجة فحص المحرك عند بدء التطبيق.
+class EngineStatus {
+  const EngineStatus({required this.ok, this.error});
+
+  final bool ok;
+  final String? error;
+}
+
 /// يُرمى عندما لا يكون محرك التنزيل متاحًا على الجهاز.
 class YtdlpUnavailable implements Exception {
   const YtdlpUnavailable(this.message);
@@ -27,6 +35,21 @@ class YtdlpService {
   Stream<Map<String, dynamic>> get progress => _progressChannel
       .receiveBroadcastStream()
       .map((event) => Map<String, dynamic>.from(event as Map));
+
+  /// فحص المحرك مرة واحدة عند بدء التطبيق. ما بترميش أبدًا: أي فشل بيرجع
+  /// نصّه في EngineStatus.error.
+  Future<EngineStatus> engineCheck() async {
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>('engine');
+      final ok = raw?['ok'] == true;
+      if (ok) return const EngineStatus(ok: true);
+      return EngineStatus(ok: false, error: (raw?['error'] as String?) ?? 'فشل غير معروف');
+    } on MissingPluginException {
+      return const EngineStatus(ok: false, error: 'المحرك غير موصول في هذا البناء');
+    } catch (error) {
+      return EngineStatus(ok: false, error: error.toString());
+    }
+  }
 
   Future<MediaInfo> probe(String url) async {
     try {

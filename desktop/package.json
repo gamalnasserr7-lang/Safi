@@ -1,0 +1,34 @@
+{
+  "name": "safi-downloader",
+  "productName": "Safi",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Safi — a clean desktop downloader for video and audio, built on yt-dlp. No ads, no trackers.",
+  "license": "MIT",
+  "type": "module",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "vite build",
+    "start": "npm run build && electron .",
+    "screenshot": "node scripts/screenshot.mjs",
+    "fetch:binaries": "node scripts/fetch-binaries.mjs",
+    "dist:win": "npm run fetch:binaries && npm run build && electron-builder --win --publish never",
+    "dist:dir": "npm run build && electron-builder --dir"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@vitejs/plugin-react": "^6.4.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.4.6"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "author": "Gamal Nasser"
+}

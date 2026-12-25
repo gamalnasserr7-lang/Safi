@@ -1,0 +1,49 @@
+# Packaging for the desktop build. `npm run dist:win` fetches the bundled
+# binaries into resources/bin first, then builds the renderer, then packages.
+appId: app.safi.downloader
+productName: Safi
+copyright: Safi
+
+directories:
+  output: release
+  buildResources: build
+
+files:
+  - dist/**/*
+  - electron/**/*
+  - package.json
+  - "!**/*.map"
+
+# yt-dlp, ffmpeg and deno travel with the app, so an installed Safi needs
+# nothing on the user's PATH. main.cjs looks for them in resources/bin.
+extraResources:
+  - from: resources/bin
+    to: bin
+    filter:
+      - "**/*"
+
+asar: true
+npmRebuild: false
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+  icon: build/icon.ico
+
+nsis:
+  artifactName: Safi-Setup-${version}.${ext}
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Safi
+  deleteAppDataOnUninstall: false
+
+portable:
+  artifactName: Safi-Portable-${version}.${ext}

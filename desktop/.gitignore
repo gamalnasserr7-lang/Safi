@@ -1,0 +1,10 @@
+node_modules
+dist
+dist-electron
+*.log
+.DS_Store
+screenshots
+
+# binaries fetched at build time, never committed
+resources/bin/
+release/

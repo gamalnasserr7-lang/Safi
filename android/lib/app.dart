@@ -1,0 +1,278 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+
+import 'models/models.dart';
+import 'screens/downloads_screen.dart';
+import 'screens/home_screen.dart';
+import 'screens/settings_screen.dart';
+import 'services/ytdlp_service.dart';
+import 'theme/app_theme.dart';
+import 'theme/pattern_background.dart';
+
+class SafiApp extends StatelessWidget {
+  const SafiApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'صافي',
+      debugShowCheckedModeBanner: false,
+      theme: buildTheme(),
+      locale: const Locale('ar'),
+      supportedLocales: const [Locale('ar'), Locale('en')],
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      builder: (context, child) =>
+          Directionality(textDirection: TextDirection.rtl, child: child ?? const SizedBox.shrink()),
+      home: const RootShell(),
+    );
+  }
+}
+
+class RootShell extends StatefulWidget {
+  const RootShell({super.key});
+
+  @override
+  State<RootShell> createState() => _RootShellState();
+}
+
+class _RootShellState extends State<RootShell> {
+  final YtdlpService _service = YtdlpService();
+  StreamSubscription<Map<String, dynamic>>? _progressSub;
+  Timer? _demoTimer;
+
+  int _tab = 0;
+  bool _probing = false;
+  MediaInfo? _media;
+  String? _error;
+  String _folder = 'Download/Safi';
+  final List<DownloadItem> _downloads = <DownloadItem>[];
+
+  bool _wifiOnly = true;
+  bool _blockSites = true;
+  bool _islamicBackground = true;
+  final String _defaultQuality = '1080p';
+
+  @override
+  void initState() {
+    super.initState();
+    _progressSub = _service.progress.listen(_onProgress);
+    _service.defaultFolder().then((folder) {
+      if (mounted) setState(() => _folder = folder);
+    });
+  }
+
+  @override
+  void dispose() {
+    _progressSub?.cancel();
+    _demoTimer?.cancel();
+    super.dispose();
+  }
+
+  void _onProgress(Map<String, dynamic> event) {
+    final jobId = event['jobId'] as String?;
+    if (jobId == null) return;
+    final index = _downloads.indexWhere((item) => item.id == jobId);
+    if (index == -1) return;
+    setState(() {
+      final item = _downloads[index];
+      item.percent = (event['percent'] as num?)?.toDouble() ?? item.percent;
+      item.speedBytesPerSecond = (event['speed'] as num?)?.toDouble();
+      item.etaSeconds = (event['eta'] as num?)?.toInt();
+      final status = event['status'] as String?;
+      if (status == 'done') {
+        item.phase = DownloadPhase.done;
+        item.percent = 100;
+      } else if (status == 'error') {
+        item.phase = DownloadPhase.failed;
+        item.message = event['message'] as String?;
+      }
+    });
+  }
+
+  Future<void> _probe(String url) async {
+    setState(() {
+      _probing = true;
+      _error = null;
+    });
+    try {
+      final media = await _service.probe(url);
+      if (!mounted) return;
+      setState(() => _media = media);
+    } on YtdlpUnavailable catch (error) {
+      if (!mounted) return;
+      setState(() => _error = error.message);
+    } finally {
+      if (mounted) setState(() => _probing = false);
+    }
+  }
+
+  Future<void> _startDownload(FormatOption option) async {
+    final media = _media;
+    if (media == null) return;
+    final item = DownloadItem(
+      id: 'pending-${DateTime.now().microsecondsSinceEpoch}',
+      title: media.title,
+      label: option.kind == FormatKind.audio ? '${option.label} · صوت' : '${option.label} · MP4',
+      phase: DownloadPhase.running,
+      isDemo: media.isDemo,
+    );
+    setState(() => _downloads.insert(0, item));
+
+    if (media.isDemo) {
+      _simulateProgress(item);
+      return;
+    }
+    try {
+      final jobId = await _service.startDownload(url: _lastUrl, option: option, folder: _folder);
+      setState(() => item.id = jobId);
+    } on YtdlpUnavailable catch (error) {
+      setState(() {
+        item.phase = DownloadPhase.failed;
+        item.message = error.message;
+      });
+    }
+  }
+
+  /// تقدّم تجريبي، بيشتغل بس في وضع العرض لما المحرك مش موصول.
+  void _simulateProgress(DownloadItem item) {
+    _demoTimer?.cancel();
+    var tick = 0;
+    _demoTimer = Timer.periodic(const Duration(milliseconds: 350), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      tick++;
+      setState(() {
+        item.percent = (item.percent + 3.4).clamp(0, 100);
+        item.speedBytesPerSecond = 3200000 + (tick % 5) * 120000;
+        item.etaSeconds = ((100 - item.percent) * 0.28).round();
+        if (item.percent >= 100) {
+          item.phase = DownloadPhase.done;
+          timer.cancel();
+        }
+      });
+    });
+  }
+
+  String _lastUrl = '';
+
+  void _setUrl(String url) => _lastUrl = url;
+
+  @override
+  Widget build(BuildContext context) {
+    final activeCount = _downloads.where((item) => item.isActive).length;
+    return PatternBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        body: SafeArea(
+          bottom: false,
+          child: IndexedStack(
+            index: _tab,
+            children: [
+              HomeScreen(
+                media: _media,
+                probing: _probing,
+                error: _error,
+                onUrlChanged: _setUrl,
+                onFetch: _probe,
+                onStartDownload: _startDownload,
+                folder: _folder,
+                onFolderTap: () => setState(() => _folder = 'Download/Safi'),
+                onOpenDownloads: () => setState(() => _tab = 1),
+                isDemo: _service.isDemo,
+              ),
+              DownloadsScreen(
+                items: _downloads,
+                onCancel: (item) => _service.cancel(item.id),
+              ),
+              SettingsScreen(
+                folder: _folder,
+                wifiOnly: _wifiOnly,
+                blockSites: _blockSites,
+                islamicBackground: _islamicBackground,
+                defaultQuality: _defaultQuality,
+                onWifiOnly: (value) => setState(() => _wifiOnly = value),
+                onBlockSites: (value) => setState(() => _blockSites = value),
+                onIslamicBackground: (value) => setState(() => _islamicBackground = value),
+              ),
+            ],
+          ),
+        ),
+        bottomNavigationBar: _BottomNav(
+          index: _tab,
+          activeCount: activeCount,
+          onChanged: (index) => setState(() => _tab = index),
+        ),
+      ),
+    );
+  }
+}
+
+class _BottomNav extends StatelessWidget {
+  const _BottomNav({required this.index, required this.activeCount, required this.onChanged});
+
+  final int index;
+  final int activeCount;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    const items = [
+      (icon: Icons.file_download_outlined, active: Icons.file_download, label: 'تنزيل'),
+      (icon: Icons.video_library_outlined, active: Icons.video_library, label: 'المكتبة'),
+      (icon: Icons.settings_outlined, active: Icons.settings, label: 'الإعدادات'),
+    ];
+    return Container(
+      decoration: const BoxDecoration(
+        color: Color(0xEB0C0E0D),
+        border: Border(top: BorderSide(color: SafiColors.line)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: 62,
+          child: Row(
+            children: [
+              for (var i = 0; i < items.length; i++)
+                Expanded(
+                  child: InkWell(
+                    onTap: () => onChanged(i),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Badge(
+                          isLabelVisible: i == 1 && activeCount > 0,
+                          backgroundColor: SafiColors.gold,
+                          label: Text('$activeCount', style: const TextStyle(color: Colors.black, fontSize: 9)),
+                          child: Icon(
+                            index == i ? items[i].active : items[i].icon,
+                            size: 21,
+                            color: index == i ? SafiColors.gold : SafiColors.muted,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          items[i].label,
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            color: index == i ? SafiColors.gold : SafiColors.muted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

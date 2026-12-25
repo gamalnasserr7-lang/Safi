@@ -1,0 +1,71 @@
+plugins {
+    id("com.android.application")
+    // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
+    id("dev.flutter.flutter-gradle-plugin")
+}
+
+android {
+    namespace = "com.safi.safi_app"
+    compileSdk = flutter.compileSdkVersion
+    // مفيش كود native هنا (المكتبة بتشحن .so جاهزة)، فبنشيل ndkVersion عشان
+    // البناء ماينزّلش NDK بحجم كبير على كل تشغيل.
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    defaultConfig {
+        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
+        applicationId = "com.safi.safi_app"
+        // You can update the following values to match your application needs.
+        // For more information, see: https://flutter.dev/to/review-gradle-config.
+        targetSdk = flutter.targetSdkVersion
+        // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
+        // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
+        // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
+        // flag during build.
+        versionCode = flutter.versionCode
+        versionName = flutter.versionName
+        // المكتبة نفسها بتطلب 24، وده نفس الافتراضي في Flutter 3.50، بس بنثبّته
+        // صريح عشان لو نسخة Flutter اتغيّرت مايحصلش تعارض في الـmanifest.
+        minSdk = 24
+        // youtubedl-android بيحزم Python وyt-dlp لكل معمارية.
+        ndk {
+            abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+        }
+    }
+
+    // المكتبة بتفك ضغط libpython من جوّه الـAPK، فلازم المكتبات تتستخرج على
+    // القرص وقت التثبيت (نفس معنى android:extractNativeLibs="true").
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
+    buildTypes {
+        release {
+            // التوقيع بمفتاح الـdebug مقصود في هذه النسخة: بيخلي الـAPK الناتج
+            // قابل للتثبيت على أي جهاز مباشرة من GitHub Actions.
+            // لما يبقى فيه مفتاح إصدار خاص، بنستبدل السطر ده بـsigningConfigs.release.
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+}
+
+dependencies {
+    // محرك التنزيل: yt-dlp + Python داخل المكتبة (GPL-3.0).
+    implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
+    implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+    }
+}
+
+flutter {
+    source = "../.."
+}

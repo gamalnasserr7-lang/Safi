@@ -1,0 +1,59 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink-950: #070a09;
+  --color-ink-900: #0a0d0c;
+  --color-ink-850: #101413;
+  --color-ink-800: #17181a;
+  --color-ink-700: #1f2124;
+  --color-ink-600: #2a2c30;
+  --color-mist-400: #8d9096;
+  --color-mist-300: #a8acb3;
+  --color-mist-200: #d3d6dc;
+  --color-brand-500: #ffc61a;
+  --color-brand-400: #ffd451;
+  --color-brand-600: #e0a800;
+  --color-mint-400: #34d399;
+}
+
+html, body, #root { height: 100%; }
+
+body {
+  margin: 0;
+  color: #f4f5f7;
+  font-family: "Noto Sans Arabic", "Segoe UI", Tahoma, ui-sans-serif, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  background-color: #0a0d0c;
+}
+
+.app-bg {
+  position: relative;
+  background-color: #0a0d0c;
+  background-image:
+    radial-gradient(120% 80% at 50% -10%, rgba(255, 198, 26, 0.07) 0%, rgba(255, 198, 26, 0) 55%),
+    radial-gradient(90% 60% at 50% 110%, rgba(60, 120, 90, 0.1) 0%, rgba(0, 0, 0, 0) 60%);
+}
+.app-bg::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.13;
+  background-size: 96px 96px;
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2296%22%20height%3D%2296%22%20viewBox%3D%220%200%2096%2096%22%3E%3Cg%20fill%3D%22none%22%20stroke%3D%22%23d8b45a%22%20stroke-width%3D%221%22%20opacity%3D%220.55%22%3E%3Cpath%20d%3D%22M48%206%2055%2026%2075%2033%2055%2040%2048%2060%2041%2040%2021%2033%2041%2026Z%22%2F%3E%3Cpath%20d%3D%22M48%2036%2055%2056%2075%2063%2055%2070%2048%2090%2041%2070%2021%2063%2041%2056Z%22%2F%3E%3Cpath%20d%3D%22M0%206%207%2026%2027%2033%207%2040%200%2060%20-7%2040%20-27%2033%20-7%2026Z%22%2F%3E%3Cpath%20d%3D%22M0%2036%207%2056%2027%2063%207%2070%200%2090%20-7%2070%20-27%2063%20-7%2056Z%22%2F%3E%3Cpath%20d%3D%22M96%206%20103%2026%20123%2033%20103%2040%2096%2060%2089%2040%2069%2033%2089%2026Z%22%2F%3E%3Cpath%20d%3D%22M96%2036%20103%2056%20123%2063%20103%2070%2096%2090%2089%2070%2069%2063%2089%2056Z%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E");
+}
+.app-bg::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(10,13,12,0.1) 0%, rgba(10,13,12,0.5) 55%, rgba(10,13,12,0.88) 100%);
+}
+.app-bg > * { position: relative; z-index: 1; }
+
+::selection { background: rgba(255, 198, 26, 0.3); }
+
+* { scrollbar-width: thin; scrollbar-color: #2a2c30 transparent; }
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-thumb { background: #2a2c30; border-radius: 999px; border: 3px solid transparent; background-clip: content-box; }

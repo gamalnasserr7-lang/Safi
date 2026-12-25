@@ -1,0 +1,231 @@
+name: build
+
+# One push builds both apps: the Windows installer from desktop/ and the APK
+# from android/. Nothing else is needed to hand them to someone.
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # The action was the failing step on the first run and its internals are
+      # opaque from the outside, so the SDK is set up here with sdkmanager and
+      # every package install is its own line in the log.
+      - name: Set up Android SDK
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "SDK root: $SDK_ROOT"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+
+          SDKMGR="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMGR" ]; then
+            SDKMGR="$(ls -1 "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | tail -1 || true)"
+          fi
+          if [ -z "$SDKMGR" ]; then
+            echo "cmdline-tools not found on the image, downloading them from Google"
+            curl -fsSL --retry 3 -o /tmp/cmdline-tools.zip \
+              https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            mkdir -p "$SDK_ROOT/cmdline-tools"
+            unzip -q /tmp/cmdline-tools.zip -d "$SDK_ROOT/cmdline-tools"
+            mv "$SDK_ROOT/cmdline-tools/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+            SDKMGR="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          echo "sdkmanager: $SDKMGR"
+          echo "$(dirname "$SDKMGR")" >> "$GITHUB_PATH"
+
+          yes | "$SDKMGR" --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
+          "$SDKMGR" --sdk_root="$SDK_ROOT" --install "platform-tools" "platforms;android-36" \
+            || { echo "::error::could not install platform-tools / platforms;android-36"; exit 1; }
+          "$SDKMGR" --sdk_root="$SDK_ROOT" --install "build-tools;36.0.0" \
+            || echo "::warning::build-tools;36.0.0 not installed; Gradle will resolve it from the SDK"
+          "$SDKMGR" --sdk_root="$SDK_ROOT" --list_installed | sed -n '1,40p'
+
+      - name: Set up Flutter (pinned)
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.4'
+          channel: stable
+          cache: true
+
+      - name: Show tool versions
+        run: |
+          flutter --version
+          java -version
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos
+
+      - name: Build release APK
+        id: full
+        continue-on-error: true
+        run: flutter build apk --release
+
+      # If the download engine does not compile, he still gets an installable
+      # APK: the two engine dependencies are commented out, the plugin is
+      # replaced by a stub that reports "no engine", and the app is rebuilt.
+      - name: Fall back to a UI-only APK
+        if: steps.full.outcome == 'failure'
+        run: |
+          set -euo pipefail
+          echo "::warning title=UI-only APK::the build with the download engine failed; rebuilding without it so an installable APK still exists"
+          mkdir -p .ci
+          mv android/app/src/main/kotlin/com/safi/safi_app/YtdlpPlugin.kt .ci/YtdlpPlugin.kt.disabled
+          cat > android/app/src/main/kotlin/com/safi/safi_app/YtdlpPlugin.kt <<'KOTLIN'
+          package com.safi.safi_app
+
+          import android.content.Context
+          import io.flutter.plugin.common.BinaryMessenger
+          import io.flutter.plugin.common.EventChannel
+          import io.flutter.plugin.common.MethodCall
+          import io.flutter.plugin.common.MethodChannel
+
+          // Stub for the UI-only build: same channel names, no engine behind them.
+          class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) :
+              MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
+
+              private val methodChannel = MethodChannel(messenger, "safi/ytdlp")
+              private val eventChannel = EventChannel(messenger, "safi/ytdlp/progress")
+
+              fun register() {
+                  methodChannel.setMethodCallHandler(this)
+                  eventChannel.setStreamHandler(this)
+              }
+
+              override fun onListen(arguments: Any?, sink: EventChannel.EventSink?) {}
+
+              override fun onCancel(arguments: Any?) {}
+
+              override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+                  when (call.method) {
+                      "defaultFolder" -> result.success(context.filesDir.absolutePath)
+                      "cancel" -> result.success(null)
+                      else -> result.error(
+                          "ENGINE_MISSING",
+                          "النسخة دي من غير محرك التنزيل (yt-dlp وffmpeg مش متضمّنين).",
+                          null,
+                      )
+                  }
+              }
+          }
+          KOTLIN
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('android/app/build.gradle.kts')
+          s = p.read_text()
+          for dep in ('library', 'ffmpeg'):
+              line = '    implementation("io.github.junkfood02.youtubedl-android:%s:0.18.1")' % dep
+              s = s.replace(line, '    // ' + line.strip())
+          p.write_text(s)
+          print('engine dependencies disabled')
+          PY
+          flutter clean
+          flutter build apk --release
+
+      - name: Record which APK this run produced
+        id: mode
+        run: |
+          if [ "${{ steps.full.outcome }}" = "success" ]; then
+            echo "suffix=full" >> "$GITHUB_OUTPUT"
+            echo "### APK mode: full (yt-dlp + ffmpeg bundled)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "suffix=ui-only" >> "$GITHUB_OUTPUT"
+            echo "### APK mode: UI-only (engine dependencies disabled after a failed build)" >> "$GITHUB_STEP_SUMMARY"
+            echo "The app installs and runs; downloads will report that the engine is missing." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: safi-apk-${{ steps.mode.outputs.suffix }}
+          path: android/build/app/outputs/flutter-apk/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Attach APK to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v3
+        with:
+          files: android/build/app/outputs/flutter-apk/*.apk
+          generate_release_notes: true
+
+  windows:
+    name: Windows installer
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      # yt-dlp.exe, ffmpeg.exe and deno.exe are downloaded here, never committed.
+      # They are packaged into the app so it needs nothing on the user's machine.
+      - name: Fetch bundled binaries
+        run: node scripts/fetch-binaries.mjs --target win32
+
+      - name: Build renderer
+        run: npm run build
+
+      - name: Package installer and portable exe
+        run: npx electron-builder --win --publish never
+
+      - name: List what was built
+        run: dir release
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: safi-windows
+          path: |
+            desktop/release/*.exe
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Attach Windows builds to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v3
+        with:
+          files: desktop/release/*.exe
+          generate_release_notes: true

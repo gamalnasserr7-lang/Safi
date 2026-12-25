@@ -49,6 +49,10 @@ android {
 
     buildTypes {
         release {
+            // R8 بيشيل ويعيد تسمية كلاسات المكتبة، والمكتبة بتنادي بعضها بالاسم
+            // وقت التشغيل، فالتنزيل كان بيفشل بـNoClassDefFoundError.
+            isMinifyEnabled = false
+            isShrinkResources = false
             // التوقيع بمفتاح الـdebug مقصود في هذه النسخة: بيخلي الـAPK الناتج
             // قابل للتثبيت على أي جهاز مباشرة من GitHub Actions.
             // لما يبقى فيه مفتاح إصدار خاص، بنستبدل السطر ده بـsigningConfigs.release.

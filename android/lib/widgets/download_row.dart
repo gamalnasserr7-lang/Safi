@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../build_flags.dart';
 import '../format_utils.dart';
 import '../models/models.dart';
 import '../services/error_mapper.dart';
@@ -229,7 +230,7 @@ class DownloadRow extends StatelessWidget {
               ),
             ],
           ),
-          if (info.raw.isNotEmpty)
+          if (SafiBuild.developerTools && info.raw.isNotEmpty)
             // ExpansionTile بيبني ListTile، والـListTile لازم يكون جوّه Material
             // وإلا إشعار الرش (ink) بيتحسب مش ظاهر وFlutter بيشتكي في وضع
             // التطوير.
@@ -260,7 +261,8 @@ class DownloadRow extends StatelessWidget {
               ),
               ),
             ),
-          Align(
+          if (SafiBuild.developerTools)
+            Align(
             alignment: Alignment.centerLeft,
             child: TextButton.icon(
               onPressed: () => _copyReport(context, info),

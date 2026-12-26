@@ -1,5 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- ConnectivityManager (فحص «Wi-Fi فقط» قبل التنزيل) بيحتاج الصلاحية
+         دي. من غيرها الاستعلام بيرمي SecurityException والتنزيل بيفشل. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!-- التنزيل بيكمّل والشاشة مقفولة: خدمة أمامية من نوع dataSync. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>

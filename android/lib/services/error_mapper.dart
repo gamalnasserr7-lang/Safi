@@ -46,6 +46,14 @@ class ErrorMapper {
         raw: text,
       );
     }
+    if (has(['access_network_state', 'securityexception', 'neither user', 'permission denial'])) {
+      return ErrorInfo(
+        title: 'صلاحية ناقصة في النظام',
+        message: 'أندرويد رفض استعلام الشبكة اللي التطبيق بيعمله قبل التنزيل.',
+        action: 'حدّث التطبيق لآخر نسخة، ولو المشكلة فضلت ابعت تقرير الخطأ.',
+        raw: text,
+      );
+    }
     if (has(['wi-fi فقط', 'wifi فقط', 'no_network'])) {
       return ErrorInfo(
         title: 'مفيش نت مناسب',

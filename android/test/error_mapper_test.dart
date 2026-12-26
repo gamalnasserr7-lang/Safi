@@ -16,6 +16,7 @@ void main() {
       'java.io.IOException: Permission denied': 'مش قادر أكتب الملف',
       'الموقع ده مش مسموح في صافي': 'الموقع مش مسموح',
       'إعداد «تنزيل على Wi-Fi فقط» شغّال، والجهاز مش متوصّل بـWi-Fi.': 'مفيش نت مناسب',
+      'ConnectivityService: Neither user 10427 nor current process has android.permission.ACCESS_NETWORK_STATE.': 'صلاحية ناقصة في النظام',
     };
 
     cases.forEach((raw, expectedTitle) {

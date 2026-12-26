@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../build_flags.dart';
 import '../format_utils.dart';
 import '../services/update_service.dart';
 import '../services/ytdlp_service.dart';
@@ -295,14 +296,15 @@ class SettingsScreen extends StatelessWidget {
           title: 'عن التطبيق',
           children: [
             const _ValueRow(label: 'بدون إعلانات ولا تتبع', value: 'دائمًا'),
-            _ActionRow(
-              label: 'الخصوصية',
-              hint: 'إيه اللي بيتحفظ، وإيه اللي بيطلع من الجهاز',
-              icon: Icons.shield_outlined,
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(builder: (_) => const PrivacyScreen()),
+            if (SafiBuild.developerTools)
+              _ActionRow(
+                label: 'الخصوصية',
+                hint: 'إيه اللي بيتحفظ، وإيه اللي بيطلع من الجهاز',
+                icon: Icons.shield_outlined,
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(builder: (_) => const PrivacyScreen()),
+                ),
               ),
-            ),
             _EngineRow(engine: engine),
             _EngineUpdateRow(
               version: engineVersion,
@@ -577,23 +579,26 @@ class _EngineUpdateRow extends StatelessWidget {
                 ),
             ],
           ),
-          const SizedBox(height: 2),
-          Text(
-            // \u2066 و\u2069 عزل ثنائي الاتجاه: من غيرهم رقم الإصدار والتاريخ
-            // بيتقلبوا في وسط جملة عربية.
-            version == null
-                ? 'إصدار yt-dlp: غير معروف'
-                : 'إصدار yt-dlp: \u2066$version\u2069',
-            style: const TextStyle(fontSize: 10.5, color: SafiColors.muted),
-            textDirection: TextDirection.rtl,
-          ),
-          const SizedBox(height: 2),
-          Text(
-            lastUpdate == null
-                ? 'ماحصلش تحديث من التطبيق قبل كده'
-                : 'آخر تحديث: \u2066${_date(lastUpdate!)}\u2069',
-            style: const TextStyle(fontSize: 10.5, color: SafiColors.muted),
-          ),
+          // إصدار المحرك وتاريخ آخر تحديث: معلومة للمطوّر، مش للمستخدم.
+          if (SafiBuild.developerTools) ...[
+            const SizedBox(height: 2),
+            Text(
+              // \u2066 و\u2069 عزل ثنائي الاتجاه: من غيرهم رقم الإصدار والتاريخ
+              // بيتقلبوا في وسط جملة عربية.
+              version == null
+                  ? 'إصدار yt-dlp: غير معروف'
+                  : 'إصدار yt-dlp: \u2066$version\u2069',
+              style: const TextStyle(fontSize: 10.5, color: SafiColors.muted),
+              textDirection: TextDirection.rtl,
+            ),
+            const SizedBox(height: 2),
+            Text(
+              lastUpdate == null
+                  ? 'ماحصلش تحديث من التطبيق قبل كده'
+                  : 'آخر تحديث: \u2066${_date(lastUpdate!)}\u2069',
+              style: const TextStyle(fontSize: 10.5, color: SafiColors.muted),
+            ),
+          ],
           if (busy) ...[
             const SizedBox(height: 8),
             const ClipRRect(

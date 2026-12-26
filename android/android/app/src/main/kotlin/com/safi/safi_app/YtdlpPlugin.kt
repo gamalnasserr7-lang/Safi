@@ -1067,20 +1067,31 @@ class YtdlpPlugin(
     ///
     /// «تنزيل على Wi-Fi فقط» إعداد في الواجهة، لكن الفحص هنا لأن ده المكان
     /// اللي العملية بتبدأ منه فعلًا.
+    /// فحص الشبكة قبل التنزيل.
+    ///
+    /// الاستعلام ده بيحتاج `ACCESS_NETWORK_STATE`. لو الصلاحية مش موجودة أو
+    /// النظام رفض الاستعلام لأي سبب، بيرجع `null` (يعني «مفيش مشكلة معروفة»)
+    /// بدل ما يرمي استثناء يوقف التنزيل. الفحص هنا مساعدة للمستخدم، مش حاجز:
+    /// الأولوية إن التنزيل يشتغل.
     private fun networkProblem(wifiOnly: Boolean): String? {
-        val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return null
-        val network = manager.activeNetwork
-            ?: return "مفيش نت دلوقتي. وصّل الجهاز بالشبكة وجرّب تاني."
-        val capabilities = manager.getNetworkCapabilities(network)
-            ?: return "مفيش نت دلوقتي. وصّل الجهاز بالشبكة وجرّب تاني."
-        if (!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
-            return "الشبكة اللي متوصّلة مالهاش نت."
+        return try {
+            val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return null
+            val network = manager.activeNetwork
+                ?: return "مفيش نت دلوقتي. وصّل الجهاز بالشبكة وجرّب تاني."
+            val capabilities = manager.getNetworkCapabilities(network)
+                ?: return "مفيش نت دلوقتي. وصّل الجهاز بالشبكة وجرّب تاني."
+            if (!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                return "الشبكة اللي متوصّلة مالهاش نت."
+            }
+            if (wifiOnly && !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                return "إعداد «تنزيل على Wi-Fi فقط» شغّال، والجهاز مش متوصّل بـWi-Fi."
+            }
+            null
+        } catch (t: Throwable) {
+            // صلاحية ناقصة أو استعلام مرفوض: منمنعش التنزيل بسببها.
+            null
         }
-        if (wifiOnly && !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
-            return "إعداد «تنزيل على Wi-Fi فقط» شغّال، والجهاز مش متوصّل بـWi-Fi."
-        }
-        return null
     }
 
     private fun requestNotificationPermission() {

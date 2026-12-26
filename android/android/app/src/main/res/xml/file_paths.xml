@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- المسارات اللي الـFileProvider بيسمح بتسليمها. الحاجة الوحيدة اللي بتطلع
-     من هنا هي نسخة التحديث في مجلد الكاش. -->
+<!-- المسارات اللي الـFileProvider بيسمح بتسليمها:
+     - نسخة التحديث في مجلد الكاش.
+     - مجلد صافي جوّه مجلد التطبيق: المكان الاحتياطي اللي بيتحفظ فيه الملف لو
+       الحفظ العام (MediaStore) رفض. من غير المسارات دي «فتح» و«مشاركة» كانوا
+       بيقولوا «الملف مش موجود» والملف موجود. -->
 <paths>
     <cache-path name="updates" path="updates/" />
+    <external-files-path name="safi_movies" path="Movies/Safi/" />
+    <external-files-path name="safi_music" path="Music/Safi/" />
+    <files-path name="safi_internal" path="Safi/" />
 </paths>

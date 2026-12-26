@@ -1,7 +1,9 @@
 package com.safi.safi_app
 
+import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -44,8 +46,13 @@ object MediaStoreSaver {
                     }
                     val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
                     resolver.update(uri, done, null, null)
+                    // MediaStore بيغيّر الاسم لو فيه ملف بنفس الاسم (بيضيف " (1)"
+                    // مثلًا)، فبنقرا الاسم اللي اتسجّل فعلًا. من غير كده المسار
+                    // المحفوظ مش هيلاقي الملف لما المستخدم يدوس «فتح» أو
+                    // «مشاركة».
+                    val actualName = displayNameOf(resolver, uri) ?: displayName
                     source.delete()
-                    return "$relative/$displayName"
+                    return "$relative/$actualName"
                 }
             } catch (t: Throwable) {
                 // بنكمّل على الخطة التانية بدل ما نضيّع الملف.
@@ -53,6 +60,21 @@ object MediaStoreSaver {
         }
 
         return keepInAppStorage(context, source, isAudio)
+    }
+
+    /// الاسم اللي MediaStore سجّله فعلًا للملف.
+    private fun displayNameOf(resolver: ContentResolver, uri: Uri): String? {
+        return try {
+            resolver.query(
+                uri,
+                arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+        } catch (t: Throwable) {
+            null
+        }
     }
 
     /// خطة احتياطية: نسيب الملف في مجلد التطبيق، وهو مكان مضمون على كل نسخة.
@@ -66,6 +88,10 @@ object MediaStoreSaver {
             if (!out.canonicalPath.startsWith(target.canonicalPath + File.separator)) {
                 return source.absolutePath
             }
+            // نفس وحدة التخزين، فـrenameTo بينقل الملف من غير ما يستهلك مساحة
+            // إضافية. المهم على جهاز قرب يمتلي: النسخ كان بيحتاج مساحة قد الملف
+            // تاني، ولو فشل الملف كان بيرجع لمسار مؤقت بيتمسح بعدها.
+            if (source.renameTo(out)) return out.absolutePath
             source.inputStream().use { input -> out.outputStream().use { output -> input.copyTo(output) } }
             source.delete()
             out.absolutePath

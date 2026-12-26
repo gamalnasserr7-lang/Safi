@@ -275,10 +275,25 @@ class YtdlpPlugin(
             "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=?"
         }
         val args = if (relativePath == null) arrayOf(name) else arrayOf(name, relativePath)
-        return try {
+        val fromStore = try {
             context.contentResolver.query(collection, projection, selection, args, null)?.use { cursor ->
                 if (cursor.moveToFirst()) ContentUris.withAppendedId(collection, cursor.getLong(0)) else null
             }
+        } catch (t: Throwable) {
+            null
+        }
+        if (fromStore != null) return fromStore
+        // مش في MediaStore: الملف ممكن يكون في مجلد التطبيق (خطة الاحتياط لما
+        // الحفظ العام يرفض). بنسلّمه بالـFileProvider، وإلا «فتح» و«مشاركة»
+        // كانوا بيقولوا «الملف مش موجود» وهو موجود.
+        return try {
+            val file = File(path)
+            if (!file.isFile) return null
+            androidx.core.content.FileProvider.getUriForFile(
+                context,
+                context.packageName + ".fileprovider",
+                file,
+            )
         } catch (t: Throwable) {
             null
         }
@@ -918,6 +933,9 @@ class YtdlpPlugin(
         DownloadService.start(context, jobId)
 
         downloadPool.execute {
+            // لو الملف فضل في مجلد التنزيل المؤقت (نقل لـMediaStore فشل)،
+            // مابنمسحش المجلد: مسحه معناه إن المستخدم يشوف «تم» والملف مش موجود.
+            var keepStaging = false
             try {
                 ensureInit()
                 // الطلب بيتبني في دالة محلية لأننا ممكن نعيد المحاولة بملف
@@ -1031,9 +1049,21 @@ class YtdlpPlugin(
                 // ٢) الفيديو ينزل ستريمين منفصلين لأن الدمج مش متاح — وده
                 //    مش ملف يتفتح، فبنعتبره فشل حتى لو yt-dlp رجّع نجاح.
                 val single = File(staging, "single")
+                // ملف الستريم الواحد بيبان في اسمه رقم الفورمات: "…f137.mp4".
+                // الملف المدموج أو الجاهز مابيبانش كده، فلو الاسم فيه ".f<رقم>."
+                // يبقى ده جزء مش فيلم يتفرج عليه.
+                fun looksLikeStreamPiece(file: File): Boolean =
+                    Regex("\\.f\\d+\\.[A-Za-z0-9]+$").containsMatchIn(file.name)
+                val staged = stagedFiles(staging)
                 val needsFallback = firstError != null ||
-                    (mode != "audio" && stagedFiles(staging).size != 1)
+                    (mode != "audio" && (staged.size != 1 || looksLikeStreamPiece(staged.first())))
                 if (needsFallback) {
+                    // ملفات المحاولة الأولى الناقصة بتاكل مساحة، والاحتياطي محتاجها.
+                    stagedFiles(staging).forEach { file ->
+                        if (file.name.endsWith(".part") || file.name.endsWith(".ytdl")) {
+                            file.delete()
+                        }
+                    }
                     single.mkdirs()
                     emit(
                         mapOf(
@@ -1065,6 +1095,7 @@ class YtdlpPlugin(
                 if (published.isEmpty()) {
                     throw firstError ?: IllegalStateException("التنزيل خلص من غير أي ملف.")
                 }
+                keepStaging = published.any { it.startsWith(staging.absolutePath) }
 
                 emit(
                     mapOf(
@@ -1090,9 +1121,12 @@ class YtdlpPlugin(
                 }
             } finally {
                 activeJobs.remove(jobId)
+                // إشعار العملية دي بيتشال لوحده، والخدمة بتتقفل بعد آخر واحدة.
+                DownloadService.forget(context, jobId)
                 if (activeJobs.isEmpty()) DownloadService.stop(context)
-                // المتوقف مؤقتًا بيسيب مجلده، والباقي بيتنضف.
-                if (stoppedJobs.remove(jobId) != "paused") {
+                // المتوقف مؤقتًا بيسيب مجلده، والباقي بيتنضف — إلا لو ملف
+                // النتيجة لسه جوّه المجلد ده.
+                if (stoppedJobs.remove(jobId) != "paused" && !keepStaging) {
                     try {
                         staging.deleteRecursively()
                     } catch (t: Throwable) {
@@ -1136,8 +1170,11 @@ class YtdlpPlugin(
         return try {
             val stat = StatFs(stagingRoot().absolutePath)
             val available = stat.availableBytes
+            // الفيديو ممكن ينزل كملف واحد جاهز بدل الدمج، والملف الواحد أصغر من
+            // الصورة + الصوت + المدموج. فبنرفض بس لما حتى الملف الواحد مش هيدخل:
+            // الرفض على تقدير الدمج كان بيمنع تنزيلات كانت هتنجح.
             val needed =
-                if (merging) (expectedBytes * 1.8).toLong() + 64L * 1024 * 1024
+                if (merging) (expectedBytes * 1.2).toLong() + 48L * 1024 * 1024
                 else (expectedBytes * 1.5).toLong()
             if (available < needed) {
                 "المساحة مش كفاية: محتاج ${formatSize(needed)} وفاضي ${formatSize(available)}. " +

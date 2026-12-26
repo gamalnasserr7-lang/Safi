@@ -277,24 +277,51 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   void _onProgress(Map<String, dynamic> event) {
     final jobId = event['jobId'] as String?;
     if (jobId == null) return;
-    final index = _downloads.indexWhere((item) => item.id == jobId);
-    if (index == -1) return;
+    var index = _downloads.indexWhere((item) => item.id == jobId);
+    if (index == -1) {
+      // أول حدث ممكن يوصل قبل ما startDownload يرجّع رقم العملية. من غير
+      // الربط ده العنصر بيفضل «شغّال» للأبد والطابور بيقف مستني مكانه.
+      index = _downloads.indexWhere(
+        (item) => item.isActive && item.id.startsWith('pending-'),
+      );
+      if (index == -1) return;
+      final adopted = _downloads[index];
+      setState(() => adopted.id = jobId);
+      _persistHistory();
+    }
+    final item = _downloads[index];
+    final status = event['status'] as String?;
+
     // المستخدم أوقف أو ألغى (من التطبيق أو من زرار الإشعار): الحالة بتفضل
     // زي ما هي، بس المكان اللي فضل فاضي في الطابور بيتفتح للي بعده.
-    if (_downloads[index].phase == DownloadPhase.cancelled ||
-        _downloads[index].phase == DownloadPhase.paused) {
-      final stopped = event['status'] as String?;
-      if (stopped == 'done' || stopped == 'error' || stopped == 'paused' || stopped == 'cancelled') {
+    if (item.phase == DownloadPhase.cancelled || item.phase == DownloadPhase.paused) {
+      if (status == 'done') {
+        // الملف خلص فعلًا قبل الوقفة: الحقيقة إنه خلص، ولو سيبناها «متوقف»
+        // كان «كمّل» هيعمل نسخة تانية من نفس الملف.
+        setState(() {
+          item.phase = DownloadPhase.done;
+          item.percent = 100;
+          item.speedBytesPerSecond = null;
+          item.etaSeconds = null;
+          final files = event['files'];
+          if (files is List && files.isNotEmpty && files.first is String) {
+            item.savedPath = files.first as String;
+          }
+        });
+        _persistHistory();
+        _pumpQueue();
+        return;
+      }
+      if (status == 'error' || status == 'paused' || status == 'cancelled') {
         _pumpQueue();
       }
       return;
     }
+
     setState(() {
-      final item = _downloads[index];
       item.percent = (event['percent'] as num?)?.toDouble() ?? item.percent;
       item.speedBytesPerSecond = (event['speed'] as num?)?.toDouble();
       item.etaSeconds = (event['eta'] as num?)?.toInt();
-      final status = event['status'] as String?;
       if (status == 'done') {
         item.phase = DownloadPhase.done;
         item.percent = 100;
@@ -315,8 +342,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         item.etaSeconds = null;
       }
     });
-    final phase = _downloads[index].phase;
-    if (phase != DownloadPhase.running) {
+    if (item.phase != DownloadPhase.running) {
       _persistHistory();
       // خلص أو فشل: الطابور بيدخل اللي بعده.
       _pumpQueue();
@@ -555,6 +581,18 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         item.message = error.message;
       });
       _persistHistory();
+      // العنصر اتعلّم «فشل»، فمكانه في الطابور لازم يتفتح للي بعده.
+      _pumpQueue();
+    } catch (_) {
+      // أي خطأ تاني (قناة مش موجودة، قيمة مش متوقعة) ممنوع يسيب العنصر
+      // «شغّال» للأبد ويقفل الطابور.
+      if (!mounted) return;
+      setState(() {
+        item.phase = DownloadPhase.failed;
+        item.message = 'تعذّر بدء التنزيل.';
+      });
+      _persistHistory();
+      _pumpQueue();
     }
   }
 
@@ -605,6 +643,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       item.savedPath = null;
       item.speedBytesPerSecond = null;
       item.etaSeconds = null;
+      // إعادة المحاولة بتبدأ من الأول: مجلد المحاولة الفاشلة فيه ملفات ناقصة،
+      // و«--continue» عليها بيرجّع نفس الفشل أو ملف مقطوع.
+      item.stagingKey = null;
     });
     _persistHistory();
     _pumpQueue();

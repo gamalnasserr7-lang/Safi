@@ -21,6 +21,7 @@ object MediaStoreSaver {
     fun publish(context: Context, source: File, isAudio: Boolean): String {
         val relative = if (isAudio) AUDIO_DIR else VIDEO_DIR
         val mime = mimeFor(source)
+        val displayName = safeDisplayName(source.name)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {
@@ -30,7 +31,7 @@ object MediaStoreSaver {
                     MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
                 }
                 val values = ContentValues().apply {
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, source.name)
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
                     put(MediaStore.MediaColumns.MIME_TYPE, mime)
                     put(MediaStore.MediaColumns.RELATIVE_PATH, relative)
                     put(MediaStore.MediaColumns.IS_PENDING, 1)
@@ -44,7 +45,7 @@ object MediaStoreSaver {
                     val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
                     resolver.update(uri, done, null, null)
                     source.delete()
-                    return "$relative/${source.name}"
+                    return "$relative/$displayName"
                 }
             } catch (t: Throwable) {
                 // بنكمّل على الخطة التانية بدل ما نضيّع الملف.
@@ -60,13 +61,39 @@ object MediaStoreSaver {
             val dirName = if (isAudio) Environment.DIRECTORY_MUSIC else Environment.DIRECTORY_MOVIES
             val target = File(context.getExternalFilesDir(dirName) ?: context.filesDir, "Safi")
             target.mkdirs()
-            val out = File(target, source.name)
+            val out = File(target, safeDisplayName(source.name))
+            // حاجز أخير: لو الاسم لأي سبب طلّع الملف بره مجلد صافي، منسيبش الملف.
+            if (!out.canonicalPath.startsWith(target.canonicalPath + File.separator)) {
+                return source.absolutePath
+            }
             source.inputStream().use { input -> out.outputStream().use { output -> input.copyTo(output) } }
             source.delete()
             out.absolutePath
         } catch (t: Throwable) {
             source.absolutePath
         }
+    }
+
+    /// اسم الملف اللي هيظهر للمستخدم، بعد تنظيفه من أي محاولة مسار.
+    ///
+    /// yt-dlp بينضّف عنوان الفيديو بنفسه، لكن ده آخر حاجز قبل MediaStore: من
+    /// غير كده عنوان فيه "../" أو "/" يقدر يطلّع الملف بره مجلد صافي. بنشيل
+    /// الفواصل وأي حرف تحكم، وبنسيب الامتداد لو كان معقول.
+    private fun safeDisplayName(raw: String): String {
+        val name = raw.trim()
+        val dot = name.lastIndexOf('.')
+        val rawExt = if (dot > 0) name.substring(dot + 1) else ""
+        val ext = rawExt.lowercase().filter { it.isLetterOrDigit() }.take(8)
+        val rawStem = if (dot > 0) name.substring(0, dot) else name
+        val stem = rawStem
+            .replace(Regex("[\\\\/\u0000-\u001F]"), " ")
+            .replace("..", "_")
+            .trim()
+            .trimStart('.')
+            .replace(Regex("\\s+"), " ")
+            .ifBlank { "safi-${System.currentTimeMillis()}" }
+            .take(120)
+        return if (ext.isNotEmpty()) "$stem.$ext" else stem
     }
 
     private fun mimeFor(file: File): String {

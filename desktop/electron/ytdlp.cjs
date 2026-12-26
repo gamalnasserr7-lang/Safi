@@ -9,6 +9,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
+const { assertHttpUrl } = require('./url-validator.cjs');
+
 const IS_WIN = process.platform === 'win32';
 
 function unique(list) {
@@ -227,19 +229,6 @@ function toolchainStatus(force = false) {
   };
 }
 
-function assertHttpUrl(raw) {
-  let parsed;
-  try {
-    parsed = new URL(String(raw || '').trim());
-  } catch {
-    throw new Error('That does not look like a link. Paste a full URL starting with https://');
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error('Only http and https links are supported.');
-  }
-  return parsed.toString();
-}
-
 // Turn one raw yt-dlp format entry into the small shape the UI needs.
 function normalizeFormat(f) {
   const hasVideo = Boolean(f.vcodec) && f.vcodec !== 'none';
@@ -308,12 +297,13 @@ function probe(url, { timeoutMs = 60000 } = {}) {
 
   const base = [...jsRuntimeArgs(ytdlp.bin), '-J', '--no-playlist', '--no-warnings'];
 
-  return runProbe(ytdlp.bin, [...base, ...ejsArgs(ytdlp.bin), target], timeoutMs).catch((error) => {
+  // '--' closes option parsing so the link can never be read as a flag.
+  return runProbe(ytdlp.bin, [...base, ...ejsArgs(ytdlp.bin), '--', target], timeoutMs).catch((error) => {
     // YouTube refuses the read when its challenge scripts are missing. Ask for
     // them once, then keep the setting for the downloads that follow.
     if (!ejsRemote && ejsRetryWorthTrying(error.raw || error.message)) {
       ejsRemote = true;
-      return runProbe(ytdlp.bin, [...base, ...ejsArgs(ytdlp.bin), target], timeoutMs);
+      return runProbe(ytdlp.bin, [...base, ...ejsArgs(ytdlp.bin), '--', target], timeoutMs);
     }
     throw error;
   });
@@ -449,7 +439,7 @@ function buildDownloadArgs({
   ytdlpBin,
 }) {
   const target = assertHttpUrl(url);
-  const args = [target];
+  const args = [];
 
   // Same runtime settings the probe used, so a read that worked also downloads.
   args.push(...jsRuntimeArgs(ytdlpBin), ...ejsArgs(ytdlpBin));
@@ -476,6 +466,10 @@ function buildDownloadArgs({
   if (ffmpegBin && ffmpegBin.includes(path.sep)) {
     args.push('--ffmpeg-location', path.dirname(ffmpegBin));
   }
+
+  // '--' comes last, right before the link, so every flag above is parsed as a
+  // flag and the link is only ever a link.
+  args.push('--', target);
 
   return args;
 }

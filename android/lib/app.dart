@@ -8,6 +8,7 @@ import 'screens/downloads_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/settings_screen.dart';
 import 'services/app_launcher.dart';
+import 'services/url_validator.dart';
 import 'services/ytdlp_service.dart';
 import 'theme/app_theme.dart';
 import 'theme/pattern_background.dart';
@@ -106,6 +107,16 @@ class _RootShellState extends State<RootShell> {
   }
 
   Future<void> _probe(String url) async {
+    // الفحص بيحصل هنا كمان، مش بس في الكوتلن، عشان المستخدم يشوف السبب
+    // فورًا من غير ما المحرك يشتغل أصلًا.
+    final problem = UrlValidator.problem(url);
+    if (problem != null) {
+      setState(() {
+        _probing = false;
+        _error = problem;
+      });
+      return;
+    }
     setState(() {
       _probing = true;
       _error = null;

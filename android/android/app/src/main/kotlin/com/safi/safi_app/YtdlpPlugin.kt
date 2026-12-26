@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Environment
 import android.os.Build
 import android.os.Handler
@@ -44,6 +45,11 @@ class YtdlpPlugin(
     private var events: EventChannel.EventSink? = null
     private var initialized = false
 
+    private companion object {
+        /// مجلدات التنزيل المؤقتة الأقدم من كده بتتمسح عند بدء التطبيق.
+        const val STAGING_MAX_AGE_MS = 24L * 60 * 60 * 1000
+    }
+
     fun register() {
         methodChannel.setMethodCallHandler(this)
         eventChannel.setStreamHandler(this)
@@ -75,6 +81,7 @@ class YtdlpPlugin(
             // والصوت ملفين، وyt-dlp بيدمجهم بـffmpeg في آخر التنزيل. من غير
             // السطر ده الدمج بيفشل بعد ما التنزيل يخلص.
             FFmpeg.getInstance().init(context)
+            cleanupStaleStaging()
             initialized = true
         }
     }
@@ -115,15 +122,17 @@ class YtdlpPlugin(
     }
 
     private fun probe(url: String?, result: MethodChannel.Result) {
-        if (url.isNullOrBlank()) {
-            result.error("BAD_URL", "الرابط فاضي.", null)
+        val target = try {
+            UrlValidator.check(url)
+        } catch (error: IllegalArgumentException) {
+            result.error("BAD_URL", error.message, null)
             return
         }
         worker.execute {
             try {
                 ensureInit()
                 @Suppress("DEPRECATION")
-                val info = YoutubeDL.getInstance().getInfo(url)
+                val info = YoutubeDL.getInstance().getInfo(target)
                 val payload = mapOf(
                     "title" to (info.title ?: "بدون عنوان"),
                     "uploader" to (info.uploader ?: ""),
@@ -210,9 +219,10 @@ class YtdlpPlugin(
     }
 
     private fun download(call: MethodCall, result: MethodChannel.Result) {
-        val url = call.argument<String>("url")
-        if (url.isNullOrBlank()) {
-            result.error("BAD_URL", "الرابط فاضي.", null)
+        val target = try {
+            UrlValidator.check(call.argument<String>("url"))
+        } catch (error: IllegalArgumentException) {
+            result.error("BAD_URL", error.message, null)
             return
         }
         val mode = call.argument<String>("mode") ?: "video"
@@ -224,7 +234,7 @@ class YtdlpPlugin(
 
         // بننزّل في مساحة التطبيق الأول (مضمونة على كل النسخ)، وبعد ما يخلص
         // بننقله لـMediaStore عشان يبان في الجاليري أو تطبيق الموسيقى.
-        val staging = File(context.getExternalFilesDir(null) ?: context.filesDir, "staging/${System.currentTimeMillis()}")
+        val staging = File(stagingRoot(), System.currentTimeMillis().toString())
         staging.mkdirs()
 
         val jobId = UUID.randomUUID().toString()
@@ -240,11 +250,15 @@ class YtdlpPlugin(
         worker.execute {
             try {
                 ensureInit()
-                val request = YoutubeDLRequest(url)
+                val request = YoutubeDLRequest(target)
                 request.addOption("-o", File(staging, "%(title).150B [%(id)s].%(ext)s").absolutePath)
                 request.addOption("--no-playlist")
                 request.addOption("--newline")
                 request.addOption("--windows-filenames")
+                // "--" بيقفل قراءة الأوبشنز، فأي حاجة بعدها رابط وخلاص. حتى لو
+                // الرابط بدأ بشرطة مش هيتقرأ كـflag. (buildCommand بيحط
+                // الأوبشنز الأول وبعدها الروابط، فالترتيب هنا صح.)
+                request.addOption("--")
 
                 if (mode == "audio") {
                     request.addOption("-x")
@@ -310,6 +324,29 @@ class YtdlpPlugin(
                     // ملفات مؤقتة، مش مشكلة لو فضلت.
                 }
             }
+        }
+    }
+
+    /// المكان اللي التنزيلات بتتجمّع فيه قبل النقل لـMediaStore.
+    private fun stagingRoot(): File =
+        File(context.getExternalFilesDir(null) ?: context.filesDir, "staging")
+
+    /// بيمسح مجلدات staging الأقدم من ٢٤ ساعة عند بدء التطبيق.
+    ///
+    /// لو التطبيق اتقفل أو أندرويد قتله وهو بينزّل، المجلد المؤقت بيفضل على
+    /// الجهاز للأبد. من غير التنظيف ده الملفات الناقصة بتتراكم وتاكل مساحة.
+    private fun cleanupStaleStaging() {
+        try {
+            val cutoff = System.currentTimeMillis() - STAGING_MAX_AGE_MS
+            stagingRoot().listFiles()?.forEach { entry ->
+                try {
+                    if (entry.isDirectory && entry.lastModified() < cutoff) entry.deleteRecursively()
+                } catch (t: Throwable) {
+                    // مجلد بيتكتب فيه دلوقتي: بنسيبه للمرة الجاية.
+                }
+            }
+        } catch (t: Throwable) {
+            // التنظيف كماليات، ومينفعش يوقف التطبيق.
         }
     }
 

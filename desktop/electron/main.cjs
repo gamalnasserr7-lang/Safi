@@ -5,6 +5,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { spawn } = require('node:child_process');
 const ytdlp = require('./ytdlp.cjs');
+const urlValidator = require('./url-validator.cjs');
 const blocked = require('./blocked-sources.cjs');
 
 app.setName('Safi');
@@ -40,24 +41,18 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: true,
       webSecurity: true,
+      // The window shows the app and nothing else: no <webview>, no mixed
+      // content, and dropping a link on it does not navigate.
+      webviewTag: false,
+      allowRunningInsecureContent: false,
+      navigateOnDragDrop: false,
       spellcheck: false,
     },
   });
 
   mainWindow.once('ready-to-show', () => mainWindow.show());
 
-  // Keep the app inside its own window: external links open in the browser.
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
-    return { action: 'deny' };
-  });
-  mainWindow.webContents.on('will-navigate', (event, url) => {
-    const allowed = isDev ? url.startsWith(DEV_URL) : url.startsWith('file://');
-    if (!allowed) {
-      event.preventDefault();
-      if (/^https?:\/\//i.test(url)) shell.openExternal(url);
-    }
-  });
+  guardNavigation(mainWindow.webContents);
 
   if (isDev) {
     mainWindow.loadURL(DEV_URL);
@@ -68,6 +63,37 @@ function createWindow() {
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
+}
+
+// Keeps a window inside the app.
+//
+// Every route out of the window is closed here: new windows are denied, in-page
+// navigation and redirects are cancelled, a <webview> cannot be attached, and no
+// permission (camera, mic, notifications, clipboard) is ever granted. Anything
+// that is a real http(s) link goes to the system browser instead.
+function guardNavigation(webContents) {
+  const isAppUrl = (url) => (isDev ? String(url).startsWith(DEV_URL) : String(url).startsWith('file://'));
+
+  webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+
+  const keepInside = (event, url) => {
+    if (isAppUrl(url)) return;
+    event.preventDefault();
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+  };
+
+  webContents.on('will-navigate', keepInside);
+  webContents.on('will-redirect', keepInside);
+  webContents.on('will-attach-webview', (event) => event.preventDefault());
+
+  const session = webContents.session;
+  if (session) {
+    session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+    session.setPermissionCheckHandler(() => false);
+  }
 }
 
 function send(channel, payload) {
@@ -92,6 +118,10 @@ ipcMain.handle('studio:status', async (_event, force) => {
 });
 
 ipcMain.handle('studio:probe', async (_event, url) => {
+  const urlProblem = urlValidator.problem(url);
+  if (urlProblem) {
+    return { ok: false, code: 'BAD_URL', message: urlProblem, raw: '' };
+  }
   const blockedDomain = blocked.blockedDomain(url);
   if (blockedDomain) {
     return {
@@ -167,6 +197,10 @@ function stageForLine(line) {
 }
 
 ipcMain.handle('studio:download', async (_event, request) => {
+  const urlProblem = urlValidator.problem(request?.url);
+  if (urlProblem) {
+    return { ok: false, code: 'BAD_URL', message: urlProblem };
+  }
   const blockedDomain = blocked.blockedDomain(request?.url);
   if (blockedDomain) {
     return { ok: false, message: blocked.REFUSAL_MESSAGE };

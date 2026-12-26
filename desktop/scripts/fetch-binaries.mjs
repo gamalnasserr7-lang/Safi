@@ -13,7 +13,16 @@
 // Every failure prints the step, the URL and the reason, and exits non-zero, so
 // a red CI step says what broke without needing the rest of the log.
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inflateRawSync } from 'node:zlib';
@@ -29,6 +38,64 @@ const flagValue = (name) => {
 const target = flagValue('--target') || process.platform;
 const checkOnly = argv.includes('--check');
 const skipDeno = argv.includes('--skip-deno');
+
+// A real binary is never this small. An HTML error page saved under an .exe
+// name, or a truncated download, is, and that is what this catches.
+const MIN_BINARY_BYTES = 512 * 1024;
+
+function sha256(buffer) {
+  return createHash('sha256').update(buffer).digest('hex');
+}
+
+// "<hash>  <file name>" lines, which is what yt-dlp/FFmpeg-Builds and BtbN
+// publish in checksums.sha256.
+function digestFromSumFile(text, assetName) {
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const match = /^([a-fA-F0-9]{64})\s+\*?(.+)$/.exec(line.trim());
+    if (match && basename(match[2].trim()) === assetName) return match[1].toLowerCase();
+  }
+  return null;
+}
+
+// deno publishes the Windows certutil format: "Hash      : A450F28D...".
+function digestFromCertutil(text) {
+  const match = /([a-fA-F0-9]{64})/.exec(String(text || ''));
+  return match ? match[1].toLowerCase() : null;
+}
+
+// The checksum file that belongs to a download URL, when the release has one.
+// A missing or unreachable file is a warning, not a failure: the download still
+// gets the size check below.
+async function publishedDigest(url, assetName, format) {
+  const sumUrl =
+    format === 'certutil' ? `${url}.sha256sum` : url.replace(/\/[^/]+$/, '/checksums.sha256');
+  try {
+    const response = await request(sumUrl, {}, 2);
+    const text = await response.text();
+    const digest = format === 'certutil' ? digestFromCertutil(text) : digestFromSumFile(text, assetName);
+    if (!digest) {
+      console.warn(`::warning::no checksum for ${assetName} in ${sumUrl}`);
+      return null;
+    }
+    return { digest, sumUrl };
+  } catch (error) {
+    console.warn(`::warning::checksum unavailable for ${assetName} (${error.message})`);
+    return null;
+  }
+}
+
+function verifyDigest(buffer, published, step, label) {
+  const actual = sha256(buffer);
+  if (!published) {
+    console.warn(`::warning::${label} has no published checksum; size ${buffer.length} bytes`);
+    return actual;
+  }
+  if (published.digest !== actual) {
+    fail(step, `checksum mismatch for ${label}: expected ${published.digest}, got ${actual}`, published.sumUrl);
+  }
+  console.log(`  checksum ok (${label})`);
+  return actual;
+}
 
 function fail(step, message, extra) {
   const lines = [`::error::${step}: ${message}`];
@@ -209,7 +276,10 @@ async function main() {
   const known = await ytdlpDigest(chosen.ytdlp.asset);
   console.log(`yt-dlp: ${chosen.ytdlp.url}${known?.tag ? ` (${known.tag})` : ''}`);
   const ytdlpBytes = await download(chosen.ytdlp.url, 'yt-dlp');
-  const actual = createHash('sha256').update(ytdlpBytes).digest('hex');
+  if (ytdlpBytes.length < MIN_BINARY_BYTES) {
+    fail('yt-dlp', `${chosen.ytdlp.name} is only ${ytdlpBytes.length} bytes`, chosen.ytdlp.url);
+  }
+  const actual = sha256(ytdlpBytes);
   if (known?.digest) {
     if (known.digest !== actual) {
       fail('yt-dlp', `checksum mismatch: expected ${known.digest}, got ${actual}`, chosen.ytdlp.url);
@@ -231,7 +301,22 @@ async function main() {
       try {
         console.log(`ffmpeg: ${url}`);
         const zip = await download(url, 'ffmpeg');
-        extracted = extractFromZip(zip, chosen.ffmpeg.wanted, outDir);
+        const published = await publishedDigest(url, basename(url), 'sumfile');
+        verifyDigest(zip, published, 'ffmpeg', basename(url));
+        // Unpack beside the target, check every file, and only then move them
+        // into resources/bin, so a bad archive never leaves a half-written
+        // binary where the packaging step looks.
+        const staging = join(root, 'resources', '.incoming');
+        rmSync(staging, { recursive: true, force: true });
+        mkdirSync(staging, { recursive: true });
+        extracted = extractFromZip(zip, chosen.ffmpeg.wanted, staging);
+        for (const file of extracted) {
+          if (file.size < MIN_BINARY_BYTES) {
+            throw new Error(`${file.name} is only ${file.size} bytes`);
+          }
+          renameSync(join(staging, file.name), join(outDir, file.name));
+        }
+        rmSync(staging, { recursive: true, force: true });
         break;
       } catch (error) {
         lastError = error;
@@ -253,7 +338,15 @@ async function main() {
       try {
         console.log(`deno: ${url}`);
         const zip = await download(url, 'deno');
-        const [file] = extractFromZip(zip, [chosen.deno.name], outDir);
+        const published = await publishedDigest(url, basename(url), 'certutil');
+        verifyDigest(zip, published, 'deno', basename(url));
+        const staging = join(root, 'resources', '.incoming');
+        rmSync(staging, { recursive: true, force: true });
+        mkdirSync(staging, { recursive: true });
+        const [file] = extractFromZip(zip, [chosen.deno.name], staging);
+        if (file.size < MIN_BINARY_BYTES) throw new Error(`${file.name} is only ${file.size} bytes`);
+        renameSync(join(staging, file.name), join(outDir, file.name));
+        rmSync(staging, { recursive: true, force: true });
         console.log(`  -> ${join(outDir, file.name)} (${(file.size / 1024 / 1024).toFixed(1)} MB)`);
         done = true;
         break;
@@ -270,9 +363,15 @@ async function main() {
 
   const listing = readdirSync(outDir).filter((f) => !f.startsWith('.'));
   console.log(`\nresources/bin: ${listing.join(', ') || '(empty)'}`);
-  if (!existsSync(ytdlpPath)) fail('verify', 'yt-dlp is missing after the run');
-  for (const name of ['ffmpeg.exe', 'ffprobe.exe']) {
-    if (chosen.ffmpeg && !existsSync(join(outDir, name))) fail('verify', `${name} is missing after the run`);
+  const expected = [chosen.ytdlp.name];
+  if (chosen.ffmpeg) expected.push(...chosen.ffmpeg.wanted);
+  if (chosen.deno && !skipDeno) expected.push(chosen.deno.name);
+  for (const name of expected) {
+    const file = join(outDir, name);
+    if (!existsSync(file)) fail('verify', `${name} is missing after the run`);
+    const size = statSync(file).size;
+    if (size < MIN_BINARY_BYTES) fail('verify', `${name} is only ${size} bytes after the run`);
+    console.log(`verified ${name} (${(size / 1024 / 1024).toFixed(1)} MB)`);
   }
   console.log('done');
 }

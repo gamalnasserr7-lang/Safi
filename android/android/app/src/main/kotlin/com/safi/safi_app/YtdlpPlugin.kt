@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Environment
 import android.os.Build
@@ -65,10 +67,13 @@ class YtdlpPlugin(
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
-            "probe" -> probe(call.argument<String>("url"), result)
+            "probe" -> probe(call, result)
             "download" -> download(call, result)
             "cancel" -> cancel(call.argument<String>("jobId"), result)
             "engine" -> engine(result)
+            "engineVersion" -> engineVersion(result)
+            "updateEngine" -> updateEngine(result)
+            "deviceInfo" -> deviceInfo(result)
             "defaultFolder" -> defaultFolderSafe(result)
             else -> result.notImplemented()
         }
@@ -101,6 +106,64 @@ class YtdlpPlugin(
         }
     }
 
+    /// تحديث yt-dlp من داخل التطبيق.
+    ///
+    /// المكتبة بتنزّل أحدث إصدار مستقر من GitHub وتستبدله جوّه التطبيق، فمش
+    /// محتاجين ننزّل APK جديد كل ما يوتيوب يتغير. النداء blocking ومفيش نسبة
+    /// تقدّم من المكتبة، فالواجهة بتعرض انتظار غير محدد.
+    private fun updateEngine(result: MethodChannel.Result) {
+        worker.execute {
+            val payload: Map<String, Any?> = try {
+                ensureInit()
+                val status = YoutubeDL.getInstance()
+                    .updateYoutubeDL(context, YoutubeDL.UpdateChannel.STABLE)
+                val version = try {
+                    YoutubeDL.getInstance().version(context)
+                } catch (t: Throwable) {
+                    null
+                }
+                mapOf(
+                    "ok" to true,
+                    "status" to status?.name,
+                    "version" to version,
+                    "error" to null,
+                )
+            } catch (t: Throwable) {
+                mapOf(
+                    "ok" to false,
+                    "status" to null,
+                    "version" to null,
+                    "error" to describe(t),
+                )
+            }
+            mainHandler.post { result.success(payload) }
+        }
+    }
+
+    private fun engineVersion(result: MethodChannel.Result) {
+        worker.execute {
+            val version = try {
+                ensureInit()
+                YoutubeDL.getInstance().version(context)
+            } catch (t: Throwable) {
+                null
+            }
+            mainHandler.post { result.success(mapOf("version" to version)) }
+        }
+    }
+
+    /// معلومة الجهاز اللي بتتحط في تقرير الخطأ: الموديل وإصدار أندرويد وبس.
+    private fun deviceInfo(result: MethodChannel.Result) {
+        val model = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
+        result.success(
+            mapOf(
+                "model" to model,
+                "android" to Build.VERSION.RELEASE,
+                "sdk" to Build.VERSION.SDK_INT,
+            )
+        )
+    }
+
     private fun describe(t: Throwable): String {
         val name = t.javaClass.simpleName.ifBlank { t.javaClass.name }
         val message = t.message?.takeIf { it.isNotBlank() } ?: "بدون تفاصيل"
@@ -121,12 +184,21 @@ class YtdlpPlugin(
         return File(movies, "Safi").apply { mkdirs() }
     }
 
-    private fun probe(url: String?, result: MethodChannel.Result) {
+    private fun probe(call: MethodCall, result: MethodChannel.Result) {
         val target = try {
-            UrlValidator.check(url)
+            UrlValidator.check(call.argument<String>("url"))
         } catch (error: IllegalArgumentException) {
             result.error("BAD_URL", error.message, null)
             return
+        }
+        // حجب المواقع بيحصل قبل أي اتصال بالشبكة، مش بعد ما المحرك يبدأ.
+        val blockSites = call.argument<Boolean>("blockSites") ?: true
+        if (blockSites) {
+            val blocked = BlockedSources.blockedDomain(target)
+            if (blocked != null) {
+                result.error("BLOCKED_SOURCE", BlockedSources.REFUSAL_MESSAGE, blocked)
+                return
+            }
         }
         worker.execute {
             try {
@@ -223,6 +295,20 @@ class YtdlpPlugin(
             UrlValidator.check(call.argument<String>("url"))
         } catch (error: IllegalArgumentException) {
             result.error("BAD_URL", error.message, null)
+            return
+        }
+        val blockSites = call.argument<Boolean>("blockSites") ?: true
+        if (blockSites) {
+            val blocked = BlockedSources.blockedDomain(target)
+            if (blocked != null) {
+                result.error("BLOCKED_SOURCE", BlockedSources.REFUSAL_MESSAGE, blocked)
+                return
+            }
+        }
+        val wifiOnly = call.argument<Boolean>("wifiOnly") ?: false
+        val networkProblem = networkProblem(wifiOnly)
+        if (networkProblem != null) {
+            result.error("NO_NETWORK", networkProblem, null)
             return
         }
         val mode = call.argument<String>("mode") ?: "video"
@@ -348,6 +434,26 @@ class YtdlpPlugin(
         } catch (t: Throwable) {
             // التنظيف كماليات، ومينفعش يوقف التطبيق.
         }
+    }
+
+    /// فحص الشبكة قبل التنزيل. بيرجّع سبب عربي أو null لو الوضع سليم.
+    ///
+    /// «تنزيل على Wi-Fi فقط» إعداد في الواجهة، لكن الفحص هنا لأن ده المكان
+    /// اللي العملية بتبدأ منه فعلًا.
+    private fun networkProblem(wifiOnly: Boolean): String? {
+        val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return null
+        val network = manager.activeNetwork
+            ?: return "مفيش نت دلوقتي. وصّل الجهاز بالشبكة وجرّب تاني."
+        val capabilities = manager.getNetworkCapabilities(network)
+            ?: return "مفيش نت دلوقتي. وصّل الجهاز بالشبكة وجرّب تاني."
+        if (!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+            return "الشبكة اللي متوصّلة مالهاش نت."
+        }
+        if (wifiOnly && !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+            return "إعداد «تنزيل على Wi-Fi فقط» شغّال، والجهاز مش متوصّل بـWi-Fi."
+        }
+        return null
     }
 
     private fun requestNotificationPermission() {

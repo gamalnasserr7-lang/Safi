@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../format_utils.dart';
 import '../models/models.dart';
+import '../services/error_mapper.dart';
 import '../theme/app_theme.dart';
 
 /// صف واحد في شاشة التنزيلات.
@@ -49,7 +50,7 @@ class DownloadRow extends StatelessWidget {
           ),
           if (failed) ...[
             const SizedBox(height: 10),
-            _errorBox(),
+            _errorBox(context),
           ] else if (phase == DownloadPhase.done) ...[
             const SizedBox(height: 8),
             _bar(SafiColors.green, 1),
@@ -144,46 +145,127 @@ class DownloadRow extends StatelessWidget {
     );
   }
 
-  /// نص الخطأ كما هو مفيد للمستخدم: آخر سطر فيه ERROR من stderr، مش أول سطر
-  /// (yt-dlp بيكتب تحذيرات كتير قبل الخطأ الحقيقي).
-  Widget _errorBox() {
+  /// سبب التوقف: جملة عربية قصيرة وخطوة عملية، والنص الإنجليزي مخبّى تحت
+  /// «تفاصيل». وفي زرار ينسخ تقرير الخطأ (الإصدار والجهاز والخطأ بس).
+  Widget _errorBox(BuildContext context) {
+    final info = ErrorMapper.describe(item.message);
     return Container(
-      padding: const EdgeInsets.fromLTRB(10, 9, 10, 9),
+      padding: const EdgeInsets.fromLTRB(10, 9, 10, 6),
       decoration: BoxDecoration(
         color: const Color(0x1FF87171),
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: const Color(0x40F87171)),
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Icon(Icons.error_outline, size: 17, color: SafiColors.red),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'سبب التوقف',
-                  style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFFFCA5A5)),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Icon(Icons.error_outline, size: 17, color: SafiColors.red),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      info.title,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFFFCA5A5),
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      info.message,
+                      style: const TextStyle(fontSize: 11, height: 1.55, color: Color(0xFFFCA5A5)),
+                    ),
+                    if (info.action != null) ...[
+                      const SizedBox(height: 5),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(Icons.lightbulb_outline, size: 13, color: SafiColors.gold),
+                          const SizedBox(width: 5),
+                          Expanded(
+                            child: Text(
+                              info.action!,
+                              style: const TextStyle(fontSize: 10.5, height: 1.5, color: SafiColors.gold),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
                 ),
-                const SizedBox(height: 3),
-                Directionality(
-                  textDirection: TextDirection.ltr,
-                  child: Text(
-                    readableError(item.message),
-                    maxLines: 4,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.left,
-                    style: const TextStyle(fontSize: 11.5, height: 1.55, color: Color(0xFFFCA5A5)),
+              ),
+            ],
+          ),
+          if (info.raw.isNotEmpty)
+            // ExpansionTile بيبني ListTile، والـListTile لازم يكون جوّه Material
+            // وإلا إشعار الرش (ink) بيتحسب مش ظاهر وFlutter بيشتكي في وضع
+            // التطوير.
+            Material(
+              color: Colors.transparent,
+              child: Theme(
+              data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+              child: ExpansionTile(
+                tilePadding: const EdgeInsets.only(left: 4, right: 22),
+                childrenPadding: const EdgeInsets.only(bottom: 6, right: 4, left: 4),
+                iconColor: const Color(0xFFFCA5A5),
+                collapsedIconColor: const Color(0xFFFCA5A5),
+                dense: true,
+                title: const Text(
+                  'تفاصيل',
+                  style: TextStyle(fontSize: 10.5, color: Color(0xFFFCA5A5)),
+                ),
+                children: [
+                  Directionality(
+                    textDirection: TextDirection.ltr,
+                    child: Text(
+                      info.raw,
+                      textAlign: TextAlign.left,
+                      style: const TextStyle(fontSize: 10, height: 1.5, color: Color(0xFFE8A0A0)),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
+              ),
+            ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () => _copyReport(context, info),
+              icon: const Icon(Icons.copy_all, size: 14, color: Color(0xFFFCA5A5)),
+              label: const Text(
+                'نسخ تقرير الخطأ',
+                style: TextStyle(fontSize: 10.5, color: Color(0xFFFCA5A5)),
+              ),
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                minimumSize: const Size(0, 30),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
             ),
           ),
         ],
       ),
     );
+  }
+
+  Future<void> _copyReport(BuildContext context, ErrorInfo info) async {
+    await ErrorReport.copy(info);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(
+          content: Text('اتنسخ تقرير الخطأ. الصقه في أي مكان.', style: TextStyle(fontSize: 12.5)),
+          backgroundColor: Color(0xFF1B1C1F),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
   }
 
   Widget _actions({required bool failed, required bool active}) {

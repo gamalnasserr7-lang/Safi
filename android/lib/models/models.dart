@@ -70,4 +70,107 @@ class DownloadItem {
   final bool isDemo;
 
   bool get isActive => phase == DownloadPhase.running;
+
+  /// حفظ العنصر في السجل المحلي. كل الحقول اللي بتتحفظ بسيطة (نصوص وأرقام)
+  /// عشان الملف يفضل مقروء لو اتفتح بإيد.
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'id': id,
+        'title': title,
+        'label': label,
+        'phase': phase.name,
+        'percent': percent,
+        'message': message,
+        'isDemo': isDemo,
+      };
+
+  /// قراءة متسامحة: أي حقل ناقص أو نوعه غلط بياخد قيمة افتراضية بدل ما
+  /// القراءة كلها تفشل.
+  factory DownloadItem.fromJson(Map<String, dynamic> json) {
+    final rawId = json['id'];
+    final rawPercent = json['percent'];
+    final rawPhase = json['phase'];
+    final percent = rawPercent is num ? rawPercent.toDouble() : 0.0;
+    final phaseName = rawPhase is String ? rawPhase : '';
+    return DownloadItem(
+      id: rawId is String && rawId.trim().isNotEmpty
+          ? rawId
+          : 'saved-${DateTime.now().microsecondsSinceEpoch}',
+      title: _text(json['title'], 'بدون عنوان'),
+      label: _text(json['label'], ''),
+      phase: DownloadPhase.values.firstWhere(
+        (value) => value.name == phaseName,
+        orElse: () => DownloadPhase.cancelled,
+      ),
+      percent: percent.isFinite ? percent.clamp(0, 100).toDouble() : 0,
+      message: json['message'] is String ? json['message'] as String : null,
+      isDemo: json['isDemo'] == true,
+    );
+  }
+
+  static String _text(Object? value, String fallback) =>
+      value is String && value.trim().isNotEmpty ? value : fallback;
+}
+
+/// إعدادات التطبيق، محفوظة على الجهاز.
+class AppSettings {
+  const AppSettings({
+    this.folder = 'Download/Safi',
+    this.defaultQuality = '1080p',
+    this.wifiOnly = true,
+    this.blockSites = true,
+    this.islamicBackground = true,
+    this.clipboardDetection = false,
+  });
+
+  final String folder;
+  final String defaultQuality;
+  final bool wifiOnly;
+  final bool blockSites;
+  final bool islamicBackground;
+  final bool clipboardDetection;
+
+  AppSettings copyWith({
+    String? folder,
+    String? defaultQuality,
+    bool? wifiOnly,
+    bool? blockSites,
+    bool? islamicBackground,
+    bool? clipboardDetection,
+  }) {
+    return AppSettings(
+      folder: folder ?? this.folder,
+      defaultQuality: defaultQuality ?? this.defaultQuality,
+      wifiOnly: wifiOnly ?? this.wifiOnly,
+      blockSites: blockSites ?? this.blockSites,
+      islamicBackground: islamicBackground ?? this.islamicBackground,
+      clipboardDetection: clipboardDetection ?? this.clipboardDetection,
+    );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'folder': folder,
+        'defaultQuality': defaultQuality,
+        'wifiOnly': wifiOnly,
+        'blockSites': blockSites,
+        'islamicBackground': islamicBackground,
+        'clipboardDetection': clipboardDetection,
+      };
+
+  factory AppSettings.fromJson(Map<String, dynamic> json) {
+    const defaults = AppSettings();
+    final folder = json['folder'];
+    final quality = json['defaultQuality'];
+    return AppSettings(
+      folder: folder is String && folder.trim().isNotEmpty ? folder : defaults.folder,
+      defaultQuality:
+          quality is String && quality.trim().isNotEmpty ? quality : defaults.defaultQuality,
+      wifiOnly: json['wifiOnly'] is bool ? json['wifiOnly'] as bool : defaults.wifiOnly,
+      blockSites: json['blockSites'] is bool ? json['blockSites'] as bool : defaults.blockSites,
+      islamicBackground:
+          json['islamicBackground'] is bool ? json['islamicBackground'] as bool : defaults.islamicBackground,
+      clipboardDetection: json['clipboardDetection'] is bool
+          ? json['clipboardDetection'] as bool
+          : defaults.clipboardDetection,
+    );
+  }
 }

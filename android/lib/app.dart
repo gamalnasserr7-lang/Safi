@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'models/models.dart';
@@ -8,6 +9,7 @@ import 'screens/downloads_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/settings_screen.dart';
 import 'services/app_launcher.dart';
+import 'services/storage_service.dart';
 import 'services/url_validator.dart';
 import 'services/ytdlp_service.dart';
 import 'theme/app_theme.dart';
@@ -44,8 +46,9 @@ class RootShell extends StatefulWidget {
   State<RootShell> createState() => _RootShellState();
 }
 
-class _RootShellState extends State<RootShell> {
+class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   final YtdlpService _service = YtdlpService();
+  final StorageService _storage = StorageService();
   StreamSubscription<Map<String, dynamic>>? _progressSub;
   Timer? _demoTimer;
 
@@ -59,16 +62,20 @@ class _RootShellState extends State<RootShell> {
   bool _wifiOnly = true;
   bool _blockSites = true;
   bool _islamicBackground = true;
+  bool _clipboardDetection = false;
   String _defaultQuality = '1080p';
   EngineStatus? _engine;
+  String? _lastClipboardUrl;
+  String? _engineVersion;
+  DateTime? _engineUpdatedAt;
+  bool _updatingEngine = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _progressSub = _service.progress.listen(_onProgress);
-    _service.defaultFolder().then((folder) {
-      if (mounted) setState(() => _folder = folder);
-    });
+    _restore();
     // فحص المحرك مرة واحدة عند البدء: نتيجته بتظهر في الإعدادات، وفشله
     // ما بيكسرش التطبيق.
     _service.engineCheck().then((status) {
@@ -76,11 +83,99 @@ class _RootShellState extends State<RootShell> {
     });
   }
 
+  /// بترجّع السجل والإعدادات من الجهاز قبل أي حاجة تانية، عشان القائمة
+  /// ماتبدأش فاضية كل مرة التطبيق يتقفل.
+  Future<void> _restore() async {
+    final settings = await _storage.loadSettings();
+    final hadSettings = await _storage.hasSettings();
+    final history = await _storage.loadHistory();
+    final engineVersion = await _storage.loadEngineVersion();
+    final engineUpdatedAt = await _storage.loadEngineUpdateDate();
+    if (!mounted) return;
+    setState(() {
+      _folder = settings.folder;
+      _defaultQuality = settings.defaultQuality;
+      _wifiOnly = settings.wifiOnly;
+      _blockSites = settings.blockSites;
+      _islamicBackground = settings.islamicBackground;
+      _clipboardDetection = settings.clipboardDetection;
+      _engineVersion = engineVersion;
+      _engineUpdatedAt = engineUpdatedAt;
+      _downloads
+        ..clear()
+        ..addAll(history);
+    });
+    // أول تشغيل: مجلد الحفظ بييجي من المحرك، وبعدها بنحفظه.
+    if (!hadSettings) {
+      final folder = await _service.defaultFolder();
+      if (!mounted) return;
+      setState(() => _folder = folder);
+      _persistSettings();
+    }
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _progressSub?.cancel();
     _demoTimer?.cancel();
     super.dispose();
+  }
+
+  /// كشف الروابط في الحافظة عند الرجوع للتطبيق. اختياري، ومقفول افتراضيًا.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _checkClipboard();
+  }
+
+  Future<void> _checkClipboard() async {
+    if (!_clipboardDetection || !mounted) return;
+    try {
+      final data = await Clipboard.getData(Clipboard.kTextPlain);
+      final text = data?.text?.trim();
+      if (text == null || text.isEmpty) return;
+      if (text == _lastClipboardUrl) return;
+      if (!UrlValidator.isAllowed(text)) return;
+      _lastClipboardUrl = text;
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: const Text('فيه رابط في الحافظة. تحب أستخدمه؟', style: TextStyle(fontSize: 12.5)),
+            backgroundColor: const Color(0xFF1B1C1F),
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 8),
+            action: SnackBarAction(
+              label: 'استخدمه',
+              textColor: SafiColors.gold,
+              onPressed: () {
+                _setUrl(text);
+                _probe(text);
+              },
+            ),
+          ),
+        );
+    } catch (_) {
+      // الحافظة مش متاحة على كل الأجهزة، وده مش خطأ.
+    }
+  }
+
+  void _persistHistory() {
+    _storage.saveHistory(_downloads);
+  }
+
+  void _persistSettings() {
+    _storage.saveSettings(
+      AppSettings(
+        folder: _folder,
+        defaultQuality: _defaultQuality,
+        wifiOnly: _wifiOnly,
+        blockSites: _blockSites,
+        islamicBackground: _islamicBackground,
+        clipboardDetection: _clipboardDetection,
+      ),
+    );
   }
 
   void _onProgress(Map<String, dynamic> event) {
@@ -104,6 +199,8 @@ class _RootShellState extends State<RootShell> {
         item.message = event['message'] as String?;
       }
     });
+    final phase = _downloads[index].phase;
+    if (phase != DownloadPhase.running) _persistHistory();
   }
 
   Future<void> _probe(String url) async {
@@ -122,7 +219,7 @@ class _RootShellState extends State<RootShell> {
       _error = null;
     });
     try {
-      final media = await _service.probe(url);
+      final media = await _service.probe(url, blockSites: _blockSites);
       if (!mounted) return;
       setState(() => _media = media);
     } on YtdlpUnavailable catch (error) {
@@ -144,13 +241,20 @@ class _RootShellState extends State<RootShell> {
       isDemo: media.isDemo,
     );
     setState(() => _downloads.insert(0, item));
+    _persistHistory();
 
     if (media.isDemo) {
       _simulateProgress(item);
       return;
     }
     try {
-      final jobId = await _service.startDownload(url: _lastUrl, option: option, folder: _folder);
+      final jobId = await _service.startDownload(
+        url: _lastUrl,
+        option: option,
+        folder: _folder,
+        wifiOnly: _wifiOnly,
+        blockSites: _blockSites,
+      );
       setState(() => item.id = jobId);
     } on YtdlpUnavailable catch (error) {
       setState(() {
@@ -239,6 +343,7 @@ class _RootShellState extends State<RootShell> {
     } catch (_) {
       // العملية مش موجودة في المحرك أصلًا.
     }
+    _persistHistory();
     _snack('اتلغى التنزيل.');
   }
 
@@ -249,10 +354,42 @@ class _RootShellState extends State<RootShell> {
     if (wasActive) {
       _service.cancel(item.id).catchError((Object _) {});
     }
+    // الحذف بيشيل الصف من السجل بس. الملف اللي على الجهاز مش بيتلمس.
+    _persistHistory();
+  }
+
+  /// تحديث محرك yt-dlp من داخل التطبيق.
+  ///
+  /// المكتبة مابتدّيش نسبة تقدّم، فبنعرض انتظار غير محدد وبعدها الإصدار
+  /// وتاريخ آخر تحديث، والاتنين بيتحفظوا على الجهاز.
+  Future<void> _updateEngine() async {
+    if (_updatingEngine) return;
+    setState(() => _updatingEngine = true);
+    final result = await _service.updateEngine();
+    final version = result.version ?? await _service.engineVersion();
+    final now = DateTime.now();
+    if (!mounted) return;
+    setState(() {
+      _updatingEngine = false;
+      if (result.ok) {
+        _engineVersion = version;
+        _engineUpdatedAt = now;
+      }
+    });
+    if (result.ok) {
+      await _storage.saveEngineUpdate(at: now, version: version);
+      if (!mounted) return;
+      _snack(result.wasAlreadyCurrent
+          ? 'المحرك محدّث بالفعل.'
+          : 'اتحدّث المحرك${version == null ? '' : ' لـ$version'}.');
+    } else {
+      _snack('تعذّر تحديث المحرك: ${result.error ?? 'سبب غير معروف'}');
+    }
   }
 
   void _clearHistory() {
     setState(_downloads.clear);
+    _storage.clearHistory();
     _snack('اتمسح السجل. الملفات على الجهاز زي ما هي.');
   }
 
@@ -297,11 +434,32 @@ class _RootShellState extends State<RootShell> {
                 blockSites: _blockSites,
                 islamicBackground: _islamicBackground,
                 defaultQuality: _defaultQuality,
-                onWifiOnly: (value) => setState(() => _wifiOnly = value),
-                onBlockSites: (value) => setState(() => _blockSites = value),
-                onIslamicBackground: (value) => setState(() => _islamicBackground = value),
+                onWifiOnly: (value) {
+                  setState(() => _wifiOnly = value);
+                  _persistSettings();
+                },
+                onBlockSites: (value) {
+                  setState(() => _blockSites = value);
+                  _persistSettings();
+                },
+                onIslamicBackground: (value) {
+                  setState(() => _islamicBackground = value);
+                  _persistSettings();
+                },
+                clipboardDetection: _clipboardDetection,
+                onClipboardDetection: (value) {
+                  setState(() => _clipboardDetection = value);
+                  _persistSettings();
+                },
                 engine: _engine,
-                onDefaultQuality: (value) => setState(() => _defaultQuality = value),
+                engineVersion: _engineVersion,
+                engineUpdatedAt: _engineUpdatedAt,
+                updatingEngine: _updatingEngine,
+                onUpdateEngine: _updateEngine,
+                onDefaultQuality: (value) {
+                  setState(() => _defaultQuality = value);
+                  _persistSettings();
+                },
                 onClearHistory: _clearHistory,
               ),
             ],

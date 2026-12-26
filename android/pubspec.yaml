@@ -13,6 +13,8 @@ dependencies:
     sdk: flutter
   # Opens the site chips and the YouTube tab in their real apps.
   url_launcher: ^6.3.2
+  # سجل التنزيلات والإعدادات: بتتخزن على الجهاز، ومفيش أي حاجة بتطلع منه.
+  shared_preferences: ^2.5.3
 
 dev_dependencies:
   flutter_test:

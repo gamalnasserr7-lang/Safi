@@ -10,6 +10,20 @@ class EngineStatus {
   final String? error;
 }
 
+/// نتيجة محاولة تحديث محرك yt-dlp من داخل التطبيق.
+class EngineUpdate {
+  const EngineUpdate({required this.ok, this.status, this.version, this.error});
+
+  final bool ok;
+
+  /// DONE أو ALREADY_UP_TO_DATE زي ما المكتبة بترجّعهم.
+  final String? status;
+  final String? version;
+  final String? error;
+
+  bool get wasAlreadyCurrent => status == 'ALREADY_UP_TO_DATE';
+}
+
 /// يُرمى عندما لا يكون محرك التنزيل متاحًا على الجهاز.
 class YtdlpUnavailable implements Exception {
   const YtdlpUnavailable(this.message);
@@ -51,9 +65,12 @@ class YtdlpService {
     }
   }
 
-  Future<MediaInfo> probe(String url) async {
+  Future<MediaInfo> probe(String url, {bool blockSites = true}) async {
     try {
-      final raw = await _channel.invokeMapMethod<String, dynamic>('probe', {'url': url});
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'probe',
+        {'url': url, 'blockSites': blockSites},
+      );
       if (raw == null) {
         throw const YtdlpUnavailable('لم يرجع المحرك أي بيانات عن الرابط.');
       }
@@ -70,11 +87,15 @@ class YtdlpService {
     required String url,
     required FormatOption option,
     required String folder,
+    bool wifiOnly = false,
+    bool blockSites = true,
   }) async {
     if (_demo) return 'demo-${DateTime.now().millisecondsSinceEpoch}';
     try {
       final jobId = await _channel.invokeMethod<String>('download', {
         'url': url,
+        'wifiOnly': wifiOnly,
+        'blockSites': blockSites,
         'mode': option.kind == FormatKind.audio ? 'audio' : 'video',
         'height': option.height,
         'formatId': option.formatId,
@@ -90,6 +111,57 @@ class YtdlpService {
       throw YtdlpUnavailable(error.message ?? 'تعذّر بدء التنزيل.');
     }
   }
+
+  /// بينزّل أحدث إصدار مستقر من yt-dlp ويستبدل اللي جوّه التطبيق.
+  /// مفيش نسبة تقدّم من المكتبة، فالعملية بترجع كاملة في الآخر.
+  Future<EngineUpdate> updateEngine() async {
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>('updateEngine');
+      if (raw == null) {
+        return const EngineUpdate(ok: false, error: 'المحرك مارجّعش أي نتيجة.');
+      }
+      return EngineUpdate(
+        ok: raw['ok'] == true,
+        status: raw['status'] as String?,
+        version: raw['version'] as String?,
+        error: raw['error'] as String?,
+      );
+    } on MissingPluginException {
+      return const EngineUpdate(ok: false, error: 'المحرك غير موصول في هذا البناء');
+    } on PlatformException catch (error) {
+      return EngineUpdate(ok: false, error: error.message ?? 'تعذّر تحديث المحرك.');
+    }
+  }
+
+  Future<String?> engineVersion() async {
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>('engineVersion');
+      final version = raw?['version'] as String?;
+      return version == null || version.isEmpty ? null : version;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// موديل الجهاز وإصدار أندرويد، لتقرير الخطأ. بتتقرأ مرة واحدة.
+  Future<String> deviceLabel() async {
+    if (_deviceLabel != null) return _deviceLabel!;
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>('deviceInfo');
+      final model = (raw?['model'] as String?)?.trim() ?? '';
+      final android = (raw?['android'] as String?)?.trim() ?? '';
+      _deviceLabel = [
+        if (model.isNotEmpty) model,
+        if (android.isNotEmpty) 'أندرويد $android',
+      ].join(' · ');
+      if (_deviceLabel!.isEmpty) _deviceLabel = 'جهاز غير معروف';
+    } catch (_) {
+      _deviceLabel = 'جهاز غير معروف';
+    }
+    return _deviceLabel!;
+  }
+
+  String? _deviceLabel;
 
   Future<void> cancel(String jobId) async {
     if (_demo) return;

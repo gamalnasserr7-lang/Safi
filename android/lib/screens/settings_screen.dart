@@ -11,12 +11,18 @@ class SettingsScreen extends StatelessWidget {
     required this.blockSites,
     required this.islamicBackground,
     required this.defaultQuality,
+    required this.clipboardDetection,
+    required this.onClipboardDetection,
     required this.onWifiOnly,
     required this.onBlockSites,
     required this.onIslamicBackground,
     required this.onDefaultQuality,
     required this.onClearHistory,
     required this.engine,
+    required this.engineVersion,
+    required this.engineUpdatedAt,
+    required this.updatingEngine,
+    required this.onUpdateEngine,
   });
 
   final String folder;
@@ -24,12 +30,18 @@ class SettingsScreen extends StatelessWidget {
   final bool blockSites;
   final bool islamicBackground;
   final String defaultQuality;
+  final bool clipboardDetection;
+  final ValueChanged<bool> onClipboardDetection;
   final ValueChanged<bool> onWifiOnly;
   final ValueChanged<bool> onBlockSites;
   final ValueChanged<bool> onIslamicBackground;
   final ValueChanged<String> onDefaultQuality;
   final VoidCallback onClearHistory;
   final EngineStatus? engine;
+  final String? engineVersion;
+  final DateTime? engineUpdatedAt;
+  final bool updatingEngine;
+  final Future<void> Function() onUpdateEngine;
 
   void _showFolder(BuildContext context) {
     showDialog<void>(
@@ -156,6 +168,12 @@ class SettingsScreen extends StatelessWidget {
               onTap: () => _pickQuality(context),
             ),
             _SwitchRow(label: 'تنزيل على Wi-Fi فقط', value: wifiOnly, onChanged: onWifiOnly),
+            _SwitchRow(
+              label: 'كشف الروابط في الحافظة',
+              hint: 'لما ترجع للتطبيق وفيه رابط منسوخ',
+              value: clipboardDetection,
+              onChanged: onClipboardDetection,
+            ),
           ],
         ),
         _Group(
@@ -191,6 +209,12 @@ class SettingsScreen extends StatelessWidget {
           children: [
             const _ValueRow(label: 'بدون إعلانات ولا تتبع', value: 'دائمًا'),
             _EngineRow(engine: engine),
+            _EngineUpdateRow(
+              version: engineVersion,
+              lastUpdate: engineUpdatedAt,
+              busy: updatingEngine,
+              onUpdate: onUpdateEngine,
+            ),
             const _ValueRow(label: 'الإصدار', value: '0.1.0'),
           ],
         ),
@@ -268,6 +292,94 @@ class _ValueRow extends StatelessWidget {
           Text(value, style: const TextStyle(fontSize: 11, color: SafiColors.muted)),
           const SizedBox(width: 4),
           const Icon(Icons.chevron_left, size: 16, color: SafiColors.muted),
+        ],
+      ),
+    );
+  }
+}
+
+/// صف تحديث المحرك: الزرار، والإصدار الحالي، وتاريخ آخر تحديث.
+///
+/// المكتبة مابتدّيش نسبة تقدّم، فالانتظار غير محدد، وبعد ما تخلص بنعرض
+/// الإصدار الجديد.
+class _EngineUpdateRow extends StatelessWidget {
+  const _EngineUpdateRow({
+    required this.version,
+    required this.lastUpdate,
+    required this.busy,
+    required this.onUpdate,
+  });
+
+  final String? version;
+  final DateTime? lastUpdate;
+  final bool busy;
+  final Future<void> Function() onUpdate;
+
+  String _date(DateTime value) {
+    final local = value.toLocal();
+    String two(int number) => number.toString().padLeft(2, '0');
+    return '${local.year}-${two(local.month)}-${two(local.day)} ${two(local.hour)}:${two(local.minute)}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: SafiColors.line)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Expanded(child: Text('تحديث المحرك', style: TextStyle(fontSize: 12.5))),
+              if (busy)
+                const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: SafiColors.gold),
+                )
+              else
+                TextButton(
+                  onPressed: () => onUpdate(),
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    minimumSize: const Size(0, 32),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: const Text('تحديث', style: TextStyle(fontSize: 12, color: SafiColors.gold, fontWeight: FontWeight.w700)),
+                ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          Text(
+            // \u2066 و\u2069 عزل ثنائي الاتجاه: من غيرهم رقم الإصدار والتاريخ
+            // بيتقلبوا في وسط جملة عربية.
+            version == null
+                ? 'إصدار yt-dlp: غير معروف'
+                : 'إصدار yt-dlp: \u2066$version\u2069',
+            style: const TextStyle(fontSize: 10.5, color: SafiColors.muted),
+            textDirection: TextDirection.rtl,
+          ),
+          const SizedBox(height: 2),
+          Text(
+            lastUpdate == null
+                ? 'ماحصلش تحديث من التطبيق قبل كده'
+                : 'آخر تحديث: \u2066${_date(lastUpdate!)}\u2069',
+            style: const TextStyle(fontSize: 10.5, color: SafiColors.muted),
+          ),
+          if (busy) ...[
+            const SizedBox(height: 8),
+            const ClipRRect(
+              borderRadius: BorderRadius.all(Radius.circular(99)),
+              child: LinearProgressIndicator(
+                minHeight: 2,
+                backgroundColor: Color(0xFF26282C),
+                valueColor: AlwaysStoppedAnimation<Color>(SafiColors.gold),
+              ),
+            ),
+          ],
         ],
       ),
     );

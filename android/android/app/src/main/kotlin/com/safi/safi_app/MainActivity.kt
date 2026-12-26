@@ -35,6 +35,13 @@ class MainActivity : FlutterActivity() {
         pendingSharedText = sharedText(intent)
     }
 
+    /// المستخدم رجع للتطبيق (مثلًا بعد ما سمح بتثبيت التطبيقات): لو فيه نسخة
+    /// تحديث مستنية الإذن، التثبيت بيكمّل لوحده من غير ما يدوس تاني.
+    override fun onResume() {
+        super.onResume()
+        InstallGate.resumeIfReady(this)
+    }
+
     /// التطبيق شغّال في الخلفية والمستخدم عمل «مشاركة» لتاني.
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)

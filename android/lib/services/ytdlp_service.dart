@@ -225,13 +225,17 @@ class YtdlpService {
   }
 
   /// بينزّل نسخة التحديث ويسلّمها لمثبّت النظام.
-  Future<bool> installApk(String url) async {
+  ///
+  /// بيرجّع "installing" لو شاشة التثبيت فتحت، و"permission" لو النظام محتاج
+  /// إذن «تثبيت تطبيقات غير معروفة» (التطبيق بيفتح شاشة السماح والتثبيت بيكمّل
+  /// لوحده بعد الرجوع)، وأي حاجة تانية معناها فشل.
+  Future<String> installApk(String url) async {
     try {
-      return await _channel.invokeMethod<bool>('installApk', {'url': url}) ?? false;
+      return await _channel.invokeMethod<String>('installApk', {'url': url}) ?? 'failed';
     } on PlatformException {
-      return false;
+      return 'failed';
     } on MissingPluginException {
-      return false;
+      return 'failed';
     }
   }
 

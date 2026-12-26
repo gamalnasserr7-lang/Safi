@@ -5,7 +5,6 @@ import android.app.Activity
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
-import androidx.core.content.FileProvider
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -556,8 +555,9 @@ class YtdlpPlugin(
 
     /// بينزّل نسخة التحديث ويسلّمها لمثبّت النظام.
     ///
-    /// التنزيل على ثريد تاني، والملف بيروح في الكاش، والـFileProvider هو اللي
-    /// بيدي المثبّت صلاحية قراءته. النظام بيعرض شاشة التثبيت للمستخدم.
+    /// التنزيل على ثريد تاني، والملف بيروح في الكاش. التثبيت نفسه في
+    /// InstallGate: لو إذن «تثبيت تطبيقات غير معروفة» ناقص، بيفتح شاشة السماح
+    /// وبيكمّل أول ما المستخدم يرجع.
     private fun installApk(call: MethodCall, result: MethodChannel.Result) {
         val rawUrl = call.argument<String>("url")
         val url = try {
@@ -572,6 +572,7 @@ class YtdlpPlugin(
         }
         worker.execute {
             var failure: String? = null
+            var status = "failed"
             try {
                 val dir = File(context.cacheDir, "updates").apply { mkdirs() }
                 val target = File(dir, "safi-update.apk")
@@ -588,23 +589,16 @@ class YtdlpPlugin(
                 if (!target.exists() || target.length() < 1_000_000L) {
                     throw IllegalStateException("الملف اللي نزل مش نسخة تطبيق صالحة.")
                 }
-                val uri = FileProvider.getUriForFile(
-                    context,
-                    "${context.packageName}.fileprovider",
-                    target,
-                )
-                val intent = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(uri, "application/vnd.android.package-archive")
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
+                // InstallGate بيتعامل مع إذن «تثبيت تطبيقات غير معروفة»:
+                // لو ناقص بيفتح شاشة السماح، والتثبيت بيكمّل أول ما المستخدم
+                // يرجع (MainActivity.onResume).
+                status = InstallGate.install(context, target.absolutePath)
             } catch (t: Throwable) {
                 failure = describe(t)
             }
             mainHandler.post {
                 if (failure == null) {
-                    result.success(true)
+                    result.success(status)
                 } else {
                     result.error("INSTALL_FAILED", failure, null)
                 }

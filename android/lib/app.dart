@@ -810,11 +810,17 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     final info = _updateInfo;
     if (info == null || _installingUpdate) return;
     setState(() => _installingUpdate = true);
-    final opened = await _service.installApk(info.downloadUrl);
+    final status = await _service.installApk(info.downloadUrl);
     if (!mounted) return;
     setState(() => _installingUpdate = false);
-    if (!opened) {
-      _snack('مش قادر أنزّل التحديث. جرّب من صفحة التحميل.');
+    switch (status) {
+      case 'installing':
+        _snack('التثبيت بدأ، اتبع الشاشة.');
+      case 'permission':
+        // النظام بيفتح شاشة السماح بنفسه، والتثبيت بيكمّل أول ما نرجع.
+        _snack('اسمح لصافي بتثبيت التطبيقات، والتثبيت هيكمّل لوحده أول ما ترجع.');
+      default:
+        _snack('مش قادر أنزّل التحديث. جرّب من صفحة التحميل.');
     }
   }
 

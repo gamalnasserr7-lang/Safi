@@ -74,7 +74,9 @@ class DownloadRow extends StatelessWidget {
               Expanded(child: _headline(failed: failed, active: active)),
             ],
           ),
-          if (failed) ...[
+          if (failed && SafiBuild.developerTools) ...[
+            // النص التفصيلي للمطوّر بس. المستخدم العادي بيشوف إن التنزيل فشل
+            // وزرارين: إعادة المحاولة وحذف.
             const SizedBox(height: 10),
             _errorBox(context),
           ] else if (phase == DownloadPhase.done) ...[
@@ -147,16 +149,18 @@ class DownloadRow extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 3),
-        Text(
-          _subtitle(),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: failed ? 10.5 : 10,
-            color: active ? SafiColors.muted : (failed ? const Color(0xFFE8A0A0) : SafiColors.muted),
+        if (_subtitle().isNotEmpty) ...[
+          const SizedBox(height: 3),
+          Text(
+            _subtitle(),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: failed ? 10.5 : 10,
+              color: active ? SafiColors.muted : (failed ? const Color(0xFFE8A0A0) : SafiColors.muted),
+            ),
           ),
-        ),
+        ],
       ],
     );
   }
@@ -459,7 +463,8 @@ class DownloadRow extends StatelessWidget {
       case DownloadPhase.done:
         return 'محفوظ في مجلد صافي';
       case DownloadPhase.failed:
-        return 'التنزيل وقف، والملف ما اتحفظش.';
+        // سبب الفشل مايتعرضش للمستخدم العادي.
+        return SafiBuild.developerTools ? 'التنزيل وقف، والملف ما اتحفظش.' : '';
       case DownloadPhase.cancelled:
         return 'اتلغى، والملف ما اتحفظش.';
     }

@@ -53,22 +53,33 @@ void main() {
     expect(SafiBuild.developerTools, isFalse);
   });
 
-  testWidgets('التنزيل الفاشل مابيوريش نص تقني ولا زرار نسخ التقرير', (tester) async {
+  testWidgets('التنزيل الفاشل مابيوريش أي سبب للمستخدم العادي', (tester) async {
     await tester.pumpWidget(_host(DownloadRow(item: _failed())));
 
+    // ولا نص تقني، ولا سبب عربي، ولا خطوة، ولا نصيحة.
     expect(find.text('تفاصيل'), findsNothing);
     expect(find.text('نسخ تقرير الخطأ'), findsNothing);
     expect(find.textContaining('ACCESS_NETWORK_STATE'), findsNothing);
-    // السبب العربي والخطوة العملية لسه ظاهرين.
-    expect(find.text('صلاحية ناقصة في النظام'), findsOneWidget);
+    expect(find.text('صلاحية ناقصة في النظام'), findsNothing);
+    expect(find.textContaining('التنزيل وقف'), findsNothing);
   });
 
-  testWidgets('أدوات المطوّر لما تتفتح بترجّع التفاصيل وزرار النسخ', (tester) async {
+  testWidgets('التنزيل الفاشل فيه زرارين بس: إعادة المحاولة وحذف', (tester) async {
+    await tester.pumpWidget(_host(DownloadRow(item: _failed())));
+
+    expect(find.text('إعادة المحاولة'), findsOneWidget);
+    expect(find.text('حذف من القائمة'), findsOneWidget);
+    expect(find.byType(TextButton), findsNothing);
+    expect(find.byType(FilledButton), findsNothing);
+  });
+
+  testWidgets('أدوات المطوّر لما تتفتح بترجّع السبب والتفاصيل وزرار النسخ', (tester) async {
     SafiBuild.developerTools = true;
     await tester.pumpWidget(_host(DownloadRow(item: _failed())));
 
     expect(find.text('تفاصيل'), findsOneWidget);
     expect(find.text('نسخ تقرير الخطأ'), findsOneWidget);
+    expect(find.text('صلاحية ناقصة في النظام'), findsOneWidget);
   });
 
   testWidgets('الإعدادات مابتوريش الخصوصية ولا إصدار المحرك للمستخدم العادي', (tester) async {

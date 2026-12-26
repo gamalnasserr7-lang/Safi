@@ -149,8 +149,6 @@ void main() {
       expect(settings.folder, 'Download/Safi');
       expect(settings.defaultQuality, '1080p');
       expect(settings.wifiOnly, isTrue);
-      expect(settings.blockSites, isTrue);
-      expect(settings.islamicBackground, isTrue);
       expect(settings.clipboardDetection, isFalse);
     });
 
@@ -159,16 +157,12 @@ void main() {
         folder: 'Movies/Safi',
         defaultQuality: '720p',
         wifiOnly: false,
-        blockSites: false,
-        islamicBackground: false,
         clipboardDetection: true,
       ));
       final settings = await storage.loadSettings();
       expect(settings.folder, 'Movies/Safi');
       expect(settings.defaultQuality, '720p');
       expect(settings.wifiOnly, isFalse);
-      expect(settings.blockSites, isFalse);
-      expect(settings.islamicBackground, isFalse);
       expect(settings.clipboardDetection, isTrue);
       expect(await storage.hasSettings(), isTrue);
     });

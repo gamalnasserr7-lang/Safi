@@ -24,26 +24,6 @@ class SaveFolders {
   static const SaveFolders fallback = SaveFolders(video: 'Movies/Safi', audio: 'Music/Safi');
 }
 
-/// المساحة على الجهاز، بالبايت.
-class StorageSpace {
-  const StorageSpace({required this.freeBytes, required this.totalBytes});
-
-  final int freeBytes;
-  final int totalBytes;
-
-  /// القيمة اللي بنستعملها لما القراءة تفشل.
-  static const StorageSpace unknown = StorageSpace(freeBytes: 0, totalBytes: 0);
-
-  bool get isKnown => totalBytes > 0;
-
-  /// نسبة المستخدم من المساحة الكلية، بين ٠ و١.
-  double get usedFraction {
-    if (totalBytes <= 0) return 0;
-    final used = (totalBytes - freeBytes) / totalBytes;
-    return used.isFinite ? used.clamp(0.0, 1.0).toDouble() : 0;
-  }
-}
-
 /// نتيجة محاولة تحديث محرك yt-dlp من داخل التطبيق.
 class EngineUpdate {
   const EngineUpdate({required this.ok, this.status, this.version, this.error});
@@ -99,12 +79,9 @@ class YtdlpService {
     }
   }
 
-  Future<MediaInfo> probe(String url, {bool blockSites = true}) async {
+  Future<MediaInfo> probe(String url) async {
     try {
-      final raw = await _channel.invokeMapMethod<String, dynamic>(
-        'probe',
-        {'url': url, 'blockSites': blockSites},
-      );
+      final raw = await _channel.invokeMapMethod<String, dynamic>('probe', {'url': url});
       if (raw == null) {
         throw const YtdlpUnavailable('لم يرجع المحرك أي بيانات عن الرابط.');
       }
@@ -122,7 +99,6 @@ class YtdlpService {
     required FormatOption option,
     required String folder,
     bool wifiOnly = false,
-    bool blockSites = true,
     int? expectedBytes,
     String? stagingKey,
     bool resume = false,
@@ -133,7 +109,6 @@ class YtdlpService {
       final jobId = await _channel.invokeMethod<String>('download', {
         'url': url,
         'wifiOnly': wifiOnly,
-        'blockSites': blockSites,
         'expectedBytes': expectedBytes ?? option.sizeBytes,
         'mode': option.kind == FormatKind.audio ? 'audio' : 'video',
         'height': option.height,
@@ -350,22 +325,6 @@ class YtdlpService {
       return false;
     } on MissingPluginException {
       return false;
-    }
-  }
-
-  /// المساحة الفاضية والكلية. بترجّع `unknown` لو القناة مش موصولة أو
-  /// القراءة فشلت، والواجهة بتقول «غير معروف» بدل ما تعرض أرقام غلط.
-  Future<StorageSpace> storage() async {
-    if (_demo) return const StorageSpace(freeBytes: 12 * 1024 * 1024 * 1024, totalBytes: 64 * 1024 * 1024 * 1024);
-    try {
-      final raw = await _channel.invokeMapMethod<String, dynamic>('storage');
-      if (raw == null || raw['ok'] != true) return StorageSpace.unknown;
-      final free = raw['free'];
-      final total = raw['total'];
-      if (free is! num || total is! num || total <= 0) return StorageSpace.unknown;
-      return StorageSpace(freeBytes: free.toInt(), totalBytes: total.toInt());
-    } catch (_) {
-      return StorageSpace.unknown;
     }
   }
 

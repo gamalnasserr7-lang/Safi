@@ -38,14 +38,6 @@ class ErrorMapper {
     final lower = text.toLowerCase();
     bool has(List<String> needles) => needles.any((needle) => lower.contains(needle));
 
-    if (has(['مش مسموح في صافي', 'blocked_source'])) {
-      return ErrorInfo(
-        title: 'الموقع مش مسموح',
-        message: 'صافي بيرفض مواقع معروفة بس، ومابيفحصش محتوى الفيديو.',
-        action: 'جرّب رابط من موقع تاني.',
-        raw: text,
-      );
-    }
     if (has(['access_network_state', 'securityexception', 'neither user', 'permission denial'])) {
       return ErrorInfo(
         title: 'صلاحية ناقصة في النظام',
@@ -132,14 +124,9 @@ class ErrorMapper {
         raw: text,
       );
     }
-    if (has(['ffmpeg', 'ffprobe', 'postprocessing', 'post-processing', 'merger'])) {
-      return ErrorInfo(
-        title: 'مشكلة في الدمج',
-        message: 'المحرك محتاج ffmpeg عشان يدمج الصوت مع الصورة، وفيه حاجة ناقصة.',
-        action: 'حدّث المحرك من الإعدادات، وبعدها جرّب تنزيل أقل من 720p لو لسه بيحصل.',
-        raw: text,
-      );
-    }
+    // المساحة قبل أي حاجة: فشل الدمج بسبب مساحة ناقصة بييجي من ffmpeg
+    // وبيكون فيه كلمة postprocessing، فلو اتفحص بعد الـffmpeg هيتقال
+    // للمستخدم إن المشكلة في ffmpeg وهي مش كده.
     if (has([
       'no space left',
       'enospc',
@@ -150,8 +137,25 @@ class ErrorMapper {
     ])) {
       return ErrorInfo(
         title: 'المساحة خلصت',
-        message: 'مفيش مساحة كفاية على الجهاز لحفظ الملف.',
-        action: 'فضّي مساحة وامسح تنزيلات قديمة، وبعدها جرّب تاني.',
+        message: 'الجهاز مافيهوش مساحة كفاية للتنزيل والدمج.',
+        action: 'فضّي مساحة، وبعدها جرّب تاني. الدمج محتاج ضعف حجم الفيديو مؤقتًا.',
+        raw: text,
+      );
+    }
+    if (has([
+      'ffmpeg',
+      'ffprobe',
+      'postprocessing',
+      'post-processing',
+      'merger',
+      'conversion failed',
+      'could not write header',
+      'codec not currently supported',
+    ])) {
+      return ErrorInfo(
+        title: 'مشكلة في الدمج',
+        message: 'التنزيل خلص، بس دمج الصوت مع الصورة فشل.',
+        action: 'التطبيق بيحاول لوحده ينزّل نسخة واحدة جاهزة؛ لو لسه بيحصل، نزّل 720p.',
         raw: text,
       );
     }

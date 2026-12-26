@@ -307,8 +307,6 @@ class AppSettings {
     this.folder = 'Download/Safi',
     this.defaultQuality = '1080p',
     this.wifiOnly = true,
-    this.blockSites = true,
-    this.islamicBackground = true,
     this.clipboardDetection = false,
     this.concurrency = 1,
   });
@@ -316,8 +314,6 @@ class AppSettings {
   final String folder;
   final String defaultQuality;
   final bool wifiOnly;
-  final bool blockSites;
-  final bool islamicBackground;
   final bool clipboardDetection;
 
   /// عدد التنزيلات في نفس الوقت (١ إلى ٥).
@@ -327,8 +323,6 @@ class AppSettings {
     String? folder,
     String? defaultQuality,
     bool? wifiOnly,
-    bool? blockSites,
-    bool? islamicBackground,
     bool? clipboardDetection,
     int? concurrency,
   }) {
@@ -336,8 +330,6 @@ class AppSettings {
       folder: folder ?? this.folder,
       defaultQuality: defaultQuality ?? this.defaultQuality,
       wifiOnly: wifiOnly ?? this.wifiOnly,
-      blockSites: blockSites ?? this.blockSites,
-      islamicBackground: islamicBackground ?? this.islamicBackground,
       clipboardDetection: clipboardDetection ?? this.clipboardDetection,
       concurrency: concurrency ?? this.concurrency,
     );
@@ -347,8 +339,6 @@ class AppSettings {
         'folder': folder,
         'defaultQuality': defaultQuality,
         'wifiOnly': wifiOnly,
-        'blockSites': blockSites,
-        'islamicBackground': islamicBackground,
         'clipboardDetection': clipboardDetection,
         'concurrency': concurrency,
       };
@@ -362,9 +352,6 @@ class AppSettings {
       defaultQuality:
           quality is String && quality.trim().isNotEmpty ? quality : defaults.defaultQuality,
       wifiOnly: json['wifiOnly'] is bool ? json['wifiOnly'] as bool : defaults.wifiOnly,
-      blockSites: json['blockSites'] is bool ? json['blockSites'] as bool : defaults.blockSites,
-      islamicBackground:
-          json['islamicBackground'] is bool ? json['islamicBackground'] as bool : defaults.islamicBackground,
       clipboardDetection: json['clipboardDetection'] is bool
           ? json['clipboardDetection'] as bool
           : defaults.clipboardDetection,

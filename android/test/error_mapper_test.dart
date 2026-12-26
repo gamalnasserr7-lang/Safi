@@ -14,7 +14,6 @@ void main() {
       'ERROR: [youtube] abc: Sign in to confirm you are not a bot. Use --cookies': 'يوتيوب طلب تأكيد',
       'ERROR: HTTP Error 429: Too Many Requests': 'يوتيوب طلب تأكيد',
       'java.io.IOException: Permission denied': 'مش قادر أكتب الملف',
-      'الموقع ده مش مسموح في صافي': 'الموقع مش مسموح',
       'إعداد «تنزيل على Wi-Fi فقط» شغّال، والجهاز مش متوصّل بـWi-Fi.': 'مفيش نت مناسب',
       'ConnectivityService: Neither user 10427 nor current process has android.permission.ACCESS_NETWORK_STATE.': 'صلاحية ناقصة في النظام',
     };

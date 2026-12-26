@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
-import '../theme/pattern_background.dart';
 
 /// صفحة الخصوصية: كل اللي بيتحفظ وكل اللي بيطلع، بالعربي وبصراحة.
 class PrivacyScreen extends StatelessWidget {
@@ -44,9 +43,7 @@ class PrivacyScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return PatternBackground(
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
+    return Scaffold(
         appBar: AppBar(
           title: const Text('الخصوصية', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
           leading: IconButton(
@@ -86,7 +83,6 @@ class PrivacyScreen extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
+      );
   }
 }

@@ -23,6 +23,7 @@ void main() {
 
     await tester.tap(find.text('الإعدادات'));
     await tester.pump();
-    expect(find.text('حجب المواقع غير اللائقة'), findsOneWidget);
+    expect(find.text('الجودة الافتراضية'), findsOneWidget);
+    expect(find.text('حجب المواقع غير اللائقة'), findsNothing);
   });
 }

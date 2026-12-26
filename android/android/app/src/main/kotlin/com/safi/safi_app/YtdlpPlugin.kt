@@ -70,6 +70,13 @@ class YtdlpPlugin(
     private var events: EventChannel.EventSink? = null
     private var initialized = false
 
+    /// مجلد ffmpeg اللي اتفتح من الأركايف وقت التهيئة.
+    ///
+    /// yt-dlp مش بيلاقي ffmpeg لوحده على أندرويد (مفيش PATH فيه ffmpeg)، فلازم
+    /// نقوله مكانه في كل عملية. من غير السطر ده الدمج بيفشل بعد ما التنزيل
+    /// يخلص برسالة "ffmpeg not found".
+    private var ffmpegDir: File? = null
+
     /// العمليات الشغّالة دلوقتي. الخدمة الأمامية بتفضل عايشة طول ما فيها واحدة،
     /// وبعد آخر واحدة بتتقفل.
     private val activeJobs = java.util.Collections.synchronizedSet(mutableSetOf<String>())
@@ -143,13 +150,54 @@ class YtdlpPlugin(
     @Synchronized
     private fun ensureInit() {
         if (!initialized) {
+            // ffmpeg الأول قبل YoutubeDL: المكتبة بتحسب مكان ffmpeg وقت
+            // التهيئة، فلو المحرك بدأ قبل ما الأركايف يتفك بيفضل من غير مسار.
+            prepareFfmpeg()
             YoutubeDL.getInstance().init(context)
-            // ffmpeg لازم يتفعّل قبل أي دمج: فوق 720p يوتيوب بيبعت الصورة
-            // والصوت ملفين، وyt-dlp بيدمجهم بـffmpeg في آخر التنزيل. من غير
-            // السطر ده الدمج بيفشل بعد ما التنزيل يخلص.
-            FFmpeg.getInstance().init(context)
             cleanupStaleStaging()
             initialized = true
+        }
+    }
+
+    /// بيفك أركايف ffmpeg (حوالي ٣٥ م.ب) وبيتحقق إن الملف الناتج موجود.
+    ///
+    /// لو الفك فشل مرة (مساحة ناقصة مثلًا) بنحاول تاني، ولو فشل برضه بنكمل من
+    /// غير ffmpeg: التنزيل العادي شغّال، والدمج بس اللي بيحتاجه.
+    private fun prepareFfmpeg() {
+        try {
+            FFmpeg.getInstance().init(context)
+        } catch (t: Throwable) {
+            try {
+                FFmpeg.getInstance().init(context)
+            } catch (again: Throwable) {
+                // مفيش ffmpeg: هنشتغل من غيره، والتنزيل بملف واحد بيفضل شغّال.
+            }
+        }
+        ffmpegDir = findFfmpegDir()
+    }
+
+    /// بيدوّر على مكان ffmpeg اللي المكتبة فكّته.
+    ///
+    /// المكتبة بتحط الملف التنفيذي في مجلد مكتبات التطبيق أو جوه مجلد الحزم،
+    /// واسمه ممكن يكون `ffmpeg` أو `libffmpeg.so`، فبندوّر على الاتنين.
+    /// yt-dlp بيقبل المسار ده كملف تنفيذي أو كمجلد فيه ffmpeg.
+    private fun findFfmpegDir(): File? {
+        return try {
+            val packages = File(context.noBackupFilesDir, "youtubedl-android/packages")
+            if (packages.exists()) {
+                packages.walkTopDown()
+                    .firstOrNull { it.isFile && it.name == "ffmpeg" }
+                    ?.parentFile
+                    ?.let { return it }
+            }
+            val nativeDir = File(context.applicationInfo.nativeLibraryDir)
+            val nativeBin = File(nativeDir, "libffmpeg.so")
+            if (nativeBin.exists()) return nativeDir
+            val packagesFfmpeg = File(packages, "ffmpeg")
+            if (packagesFfmpeg.exists()) return packagesFfmpeg
+            null
+        } catch (t: Throwable) {
+            null
         }
     }
 
@@ -694,15 +742,6 @@ class YtdlpPlugin(
             result.error("BAD_URL", error.message, null)
             return
         }
-        // حجب المواقع بيحصل قبل أي اتصال بالشبكة، مش بعد ما المحرك يبدأ.
-        val blockSites = call.argument<Boolean>("blockSites") ?: true
-        if (blockSites) {
-            val blocked = BlockedSources.blockedDomain(target)
-            if (blocked != null) {
-                result.error("BLOCKED_SOURCE", BlockedSources.REFUSAL_MESSAGE, blocked)
-                return
-            }
-        }
         worker.execute {
             try {
                 ensureInit()
@@ -855,27 +894,21 @@ class YtdlpPlugin(
             result.error("BAD_URL", error.message, null)
             return
         }
-        val blockSites = call.argument<Boolean>("blockSites") ?: true
-        if (blockSites) {
-            val blocked = BlockedSources.blockedDomain(target)
-            if (blocked != null) {
-                result.error("BLOCKED_SOURCE", BlockedSources.REFUSAL_MESSAGE, blocked)
-                return
-            }
-        }
         val wifiOnly = call.argument<Boolean>("wifiOnly") ?: false
         val networkProblem = networkProblem(wifiOnly)
         if (networkProblem != null) {
             result.error("NO_NETWORK", networkProblem, null)
             return
         }
-        // مساحة كفاية قبل ما نبدأ: الملف المتوقع + ٥٠٪ هامش للدمج والتحويل.
-        val diskProblem = diskProblem((call.argument<Number>("expectedBytes"))?.toLong())
+        val mode = call.argument<String>("mode") ?: "video"
+        // مساحة كفاية قبل ما نبدأ. الفيديو بيتنزّل صورة وصوت وبعدين بيتدمجوا،
+        // فالمحتاج ضعف الحجم تقريبًا؛ الصوت محتاج هامش أقل.
+        val diskProblem =
+            diskProblem((call.argument<Number>("expectedBytes"))?.toLong(), mode != "audio")
         if (diskProblem != null) {
             result.error("NO_SPACE", diskProblem, null)
             return
         }
-        val mode = call.argument<String>("mode") ?: "video"
         val height = call.argument<Int>("height")
         val formatId = call.argument<String>("formatId")
         val audioFormat = call.argument<String>("audioFormat") ?: "mp3"
@@ -908,70 +941,113 @@ class YtdlpPlugin(
         downloadPool.execute {
             try {
                 ensureInit()
-                val request = YoutubeDLRequest(target)
-                request.addOption("-o", File(staging, "%(title).150B [%(id)s].%(ext)s").absolutePath)
-                request.addOption("--no-playlist")
-                request.addOption("--newline")
-                request.addOption("--windows-filenames")
-                // تكميل: نفس مجلد التنزيل المؤقت، وyt-dlp بيكمّل من آخر
-                // بايت اتكتب بدل ما يعيد من الأول.
-                if (resume) request.addOption("--continue")
+                // الطلب بيتبني في دالة محلية لأننا ممكن نعيد المحاولة بملف
+                // واحد جاهز لو الدمج فشل.
+                fun makeRequest(forceSingle: Boolean): YoutubeDLRequest {
+                    val request = YoutubeDLRequest(target)
+                    request.addOption("-o", File(staging, "%(title).150B [%(id)s].%(ext)s").absolutePath)
+                    request.addOption("--no-playlist")
+                    request.addOption("--newline")
+                    request.addOption("--windows-filenames")
+                    // تكميل: نفس مجلد التنزيل المؤقت، وyt-dlp بيكمّل من آخر
+                    // بايت اتكتب بدل ما يعيد من الأول.
+                    if (resume) request.addOption("--continue")
+                    // مكان ffmpeg اللي فكّيناه وقت التهيئة. من غيره المحرك
+                    // بيدوّر عليه في PATH الجهاز (مش موجود هناك) والدمج بيفشل
+                    // بعد ما التنزيل يخلص.
+                    ffmpegDir?.let { request.addOption("--ffmpeg-location", it.absolutePath) }
 
-                if (mode == "audio") {
-                    request.addOption("-x")
-                    request.addOption("--audio-format", audioFormat)
-                    request.addOption("--audio-quality", if (audioFormat == "mp3") "${audioQuality}K" else "0")
-                    // الصورة والبيانات جوّه الملف، عشان يبان في تطبيق الموسيقى
-                    // بالغلاف واسم الفنان مش ملف مجهول.
-                    request.addOption("--embed-thumbnail")
-                    request.addOption("--add-metadata")
-                } else {
-                    // لما نختار ستريم فيديو معيّن، بنحاول نضيف عليه أحسن صوت،
-                    // ولو الستريم فيه صوت أصلًا بنستخدمه لوحده.
-                    val selector = when {
-                        !formatId.isNullOrBlank() -> "$formatId+ba/$formatId"
-                        height != null -> "bv*[height<=$height]+ba/b[height<=$height]/b"
-                        else -> "bv*+ba/b"
+                    if (mode == "audio") {
+                        request.addOption("-x")
+                        request.addOption("--audio-format", audioFormat)
+                        request.addOption("--audio-quality", if (audioFormat == "mp3") "${audioQuality}K" else "0")
+                        // الصورة والبيانات جوّه الملف، عشان يبان في تطبيق الموسيقى
+                        // بالغلاف واسم الفنان مش ملف مجهول.
+                        request.addOption("--embed-thumbnail")
+                        request.addOption("--add-metadata")
+                    } else if (forceSingle) {
+                        // محاولة تانية بعد فشل الدمج: ملف واحد فيه الصورة
+                        // والصوت مع بعض، من غير أي خطوة دمج.
+                        request.addOption("-f", "b[ext=mp4]/b")
+                    } else {
+                        // ١) H.264 مع M4A لو متاحين: دول بيدخلوا mp4 على طول.
+                        // ٢) أي ستريم تاني بنفس الجودة، والحاوية بتتحدد حسب
+                        //    الكوديك (mp4 أو mkv): يوتيوب بيبعت 1080p و1280p
+                        //    بـVP9/AV1، والاتنين مش مسموحين في mp4، وده اللي
+                        //    كان بيوقّف الدمج.
+                        val selector = when {
+                            !formatId.isNullOrBlank() -> "$formatId+ba/$formatId"
+                            height != null ->
+                                "bv*[height<=$height][vcodec^=avc1]+ba[ext=m4a]/" +
+                                    "bv*[height<=$height]+ba/b[height<=$height]/b"
+                            else -> "bv*[vcodec^=avc1]+ba[ext=m4a]/bv*+ba/b"
+                        }
+                        request.addOption("-f", selector)
+                        request.addOption("--merge-output-format", "mp4/mkv")
                     }
-                    request.addOption("-f", selector)
-                    request.addOption("--merge-output-format", "mp4")
+
+                    // خيارات إضافية من الواجهة (ترجمة، أو جزء محدد). بتتبني في
+                    // دالة نقية في Dart، وهنا بنقبل المفاتيح المسموحة بس، فأي
+                    // حاجة تانية بتتجاهل بدل ما توصل للمحرك.
+                    val extras = call.argument<List<Map<String, String>>>("extraOptions")
+                    if (extras != null) {
+                        for (extra in extras) {
+                            val key = extra["key"]
+                            if (key == null || !allowedExtraOptions.contains(key)) continue
+                            val value = extra["value"]
+                            if (value == null) request.addOption(key) else request.addOption(key, value)
+                        }
+                    }
+
+                    // "--" لازم يبقى آخر أوبشن قبل الرابط: buildCommand بيحط
+                    // الأوبشنز بترتيب الإضافة وبعدها الرابط، فأي فلاج بعد "--"
+                    // بيتقرأ كرابط ويتجاهل. (اتأكدت من الترتيب بتشغيل
+                    // buildCommand نفسه على الـAAR.)
+                    request.addOption("--")
+                    return request
                 }
 
-                // خيارات إضافية من الواجهة (ترجمة، أو جزء محدد). بتتبني في
-                // دالة نقية في Dart، وهنا بنقبل المفاتيح المسموحة بس، فأي
-                // حاجة تانية بتتجاهل بدل ما توصل للمحرك.
-                val extras = call.argument<List<Map<String, String>>>("extraOptions")
-                if (extras != null) {
-                    for (extra in extras) {
-                        val key = extra["key"]
-                        if (key == null || !allowedExtraOptions.contains(key)) continue
-                        val value = extra["value"]
-                        if (value == null) request.addOption(key) else request.addOption(key, value)
+                fun runRequest(request: YoutubeDLRequest) {
+                    // Function3: (progress: Float, etaInSeconds: Long, line: String).
+                    var lastNotified = -1
+                    YoutubeDL.getInstance().execute(request, jobId) { progress, etaInSeconds, _ ->
+                        emit(
+                            mapOf(
+                                "jobId" to jobId,
+                                "status" to "downloading",
+                                "percent" to progress.toDouble(),
+                                "eta" to etaInSeconds,
+                            )
+                        )
+                        val percent = progress.toInt().coerceIn(0, 100)
+                        if (percent != lastNotified && percent % 2 == 0) {
+                            lastNotified = percent
+                            DownloadService.update(context, jobId, percent, etaInSeconds)
+                        }
                     }
                 }
 
-                // "--" لازم يبقى آخر أوبشن قبل الرابط: buildCommand بيحط
-                // الأوبشنز بترتيب الإضافة وبعدها الرابط، فأي فلاج بعد "--"
-                // بيتقرأ كرابط ويتجاهل. (اتأكدت من الترتيب بتشغيل
-                // buildCommand نفسه على الـAAR.)
-                request.addOption("--")
-
-                // Function3: (progress: Float, etaInSeconds: Long, line: String).
-                var lastNotified = -1
-                YoutubeDL.getInstance().execute(request, jobId) { progress, etaInSeconds, _ ->
+                var usedFallback = false
+                try {
+                    runRequest(makeRequest(false))
+                } catch (merge: Throwable) {
+                    // فشل الدمج مش فشل تنزيل: الملفين اتنزّلوا خلاص والمشكلة في
+                    // خطوة التجميع. بدل ما نرجّع للمستخدم فشل، بنحاول تاني
+                    // بملف واحد جاهز: جودة أقل شوية بس الملف بيتنزّل ويفتح.
+                    val stopped = stoppedJobs[jobId] != null
+                    if (stopped || mode == "audio" || !looksLikePostprocessing(merge.message)) throw merge
+                    clearStaging(staging)
+                    usedFallback = true
                     emit(
                         mapOf(
                             "jobId" to jobId,
                             "status" to "downloading",
-                            "percent" to progress.toDouble(),
-                            "eta" to etaInSeconds,
+                            "percent" to 0.0,
+                            "eta" to 0L,
+                            "fallback" to true,
                         )
                     )
-                    val percent = progress.toInt().coerceIn(0, 100)
-                    if (percent != lastNotified && percent % 2 == 0) {
-                        lastNotified = percent
-                        DownloadService.update(context, jobId, percent, etaInSeconds)
-                    }
+                    runRequest(makeRequest(true))
                 }
 
                 // ننقل كل ملف نزلناه للمكان العام، ونرجّع مساره النهائي.
@@ -988,6 +1064,9 @@ class YtdlpPlugin(
                         "status" to "done",
                         "percent" to 100.0,
                         "files" to published,
+                        // الملف نزل بجودة أقل لأن الدمج فشل: الواجهة بتقول ده
+                        // للمستخدم بدل ما تسيبه يفتكر إنه أخد اللي اختاره.
+                        "fallback" to usedFallback,
                     )
                 )
             } catch (error: Throwable) {
@@ -1044,16 +1123,20 @@ class YtdlpPlugin(
 
     /// فحص المساحة قبل التنزيل.
     ///
-    /// بنقارن المساحة الفاضية بالحجم المتوقع × ١.٥، لأن الدمج والتحويل
-    /// بيحتاجوا مساحة زيادة مؤقتة. لو الحجم مش معروف مابنحجزش.
-    private fun diskProblem(expectedBytes: Long?): String? {
+    /// الفيديو بيتنزّل صورة وصوت في ملفين، وبعدين ffmpeg بيكتب الملف المدموج
+    /// في نفس المجلد قبل ما الملفين المؤقتين يتشالوا، فالمساحة المطلوبة
+    /// حوالي ضعف الحجم + هامش ثابت. لو الحجم مش معروف مابنحجزش.
+    private fun diskProblem(expectedBytes: Long?, merging: Boolean): String? {
         if (expectedBytes == null || expectedBytes <= 0) return null
         return try {
             val stat = StatFs(stagingRoot().absolutePath)
             val available = stat.availableBytes
-            val needed = (expectedBytes * 1.5).toLong()
+            val needed =
+                if (merging) (expectedBytes * 2.2).toLong() + 64L * 1024 * 1024
+                else (expectedBytes * 1.5).toLong()
             if (available < needed) {
-                "المساحة مش كفاية: محتاج ${formatSize(needed)} وفاضي ${formatSize(available)}. فضّي مساحة وجرّب تاني."
+                "المساحة مش كفاية: محتاج ${formatSize(needed)} وفاضي ${formatSize(available)}. " +
+                    "فضّي مساحة (الدمج بيحتاج ضعف حجم الفيديو مؤقتًا) وجرّب تاني."
             } else {
                 null
             }
@@ -1061,6 +1144,30 @@ class YtdlpPlugin(
             // لو القياس فشل مابنمنعش التنزيل.
             null
         }
+    }
+
+    /// بيمسح محتوى مجلد التنزيل المؤقت قبل محاولة تانية.
+    private fun clearStaging(staging: File) {
+        try {
+            staging.listFiles()?.forEach { it.deleteRecursively() }
+        } catch (t: Throwable) {
+            // مش مشكلة: المحاولة التانية بتكتب فوق اللي موجود.
+        }
+    }
+
+    /// هل الخطأ جاي من خطوة الدمج/التحويل مش من التنزيل نفسه؟
+    private fun looksLikePostprocessing(message: String?): Boolean {
+        val text = message?.lowercase() ?: return false
+        return listOf(
+            "postprocessing",
+            "post-processing",
+            "ffmpeg",
+            "ffprobe",
+            "merger",
+            "conversion failed",
+            "could not write header",
+            "codec not currently supported",
+        ).any { text.contains(it) }
     }
 
     /// فحص الشبكة قبل التنزيل. بيرجّع سبب عربي أو null لو الوضع سليم.

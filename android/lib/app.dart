@@ -17,7 +17,6 @@ import 'services/update_service.dart';
 import 'services/url_validator.dart';
 import 'services/ytdlp_service.dart';
 import 'theme/app_theme.dart';
-import 'theme/pattern_background.dart';
 import 'widgets/format_sheet.dart';
 import 'widgets/playlist_sheet.dart';
 
@@ -71,8 +70,6 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   int _concurrency = 1;
 
   bool _wifiOnly = true;
-  bool _blockSites = true;
-  bool _islamicBackground = true;
   bool _clipboardDetection = false;
   String _defaultQuality = '1080p';
   EngineStatus? _engine;
@@ -123,8 +120,6 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       _folder = settings.folder;
       _defaultQuality = settings.defaultQuality;
       _wifiOnly = settings.wifiOnly;
-      _blockSites = settings.blockSites;
-      _islamicBackground = settings.islamicBackground;
       _clipboardDetection = settings.clipboardDetection;
       _concurrency = settings.concurrency;
       _queue.limit = settings.concurrency;
@@ -206,8 +201,6 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         folder: _folder,
         defaultQuality: _defaultQuality,
         wifiOnly: _wifiOnly,
-        blockSites: _blockSites,
-        islamicBackground: _islamicBackground,
         clipboardDetection: _clipboardDetection,
         concurrency: _concurrency,
       ),
@@ -296,6 +289,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       }
       return;
     }
+    final fellBack = event['fallback'] == true;
     setState(() {
       final item = _downloads[index];
       item.percent = (event['percent'] as num?)?.toDouble() ?? item.percent;
@@ -322,6 +316,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         item.etaSeconds = null;
       }
     });
+    if (fellBack && _downloads[index].phase == DownloadPhase.done) {
+      _snack('الملف نزل بجودة أقل لأن دمج الصوت مع الصورة مش متاح على الجهاز.');
+    }
     final phase = _downloads[index].phase;
     if (phase != DownloadPhase.running) {
       _persistHistory();
@@ -362,7 +359,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     if (items.isEmpty) return;
     setState(() => _probing = true);
     try {
-      final media = await _service.probe(items.first.url, blockSites: _blockSites);
+      final media = await _service.probe(items.first.url);
       if (!mounted) return;
       setState(() => _media = media);
       await showFormatSheet(
@@ -490,7 +487,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       _error = null;
     });
     try {
-      final media = await _service.probe(url, blockSites: _blockSites);
+      final media = await _service.probe(url);
       if (!mounted) return;
       setState(() {
         _media = media;
@@ -547,7 +544,6 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         option: option,
         folder: _folder,
         wifiOnly: _wifiOnly,
-        blockSites: _blockSites,
         expectedBytes: option.sizeBytes,
         stagingKey: stagingKey,
         resume: resume,
@@ -831,9 +827,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final activeCount = _downloads.where((item) => item.isActive).length;
-    return PatternBackground(
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
+    return Scaffold(
         body: SafeArea(
           bottom: false,
           child: !_onboardingDone
@@ -889,21 +883,11 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
               SettingsScreen(
                 folders: _folders,
                 wifiOnly: _wifiOnly,
-                blockSites: _blockSites,
-                islamicBackground: _islamicBackground,
                 defaultQuality: _defaultQuality,
                 concurrency: _concurrency,
                 onConcurrency: _setConcurrency,
                 onWifiOnly: (value) {
                   setState(() => _wifiOnly = value);
-                  _persistSettings();
-                },
-                onBlockSites: (value) {
-                  setState(() => _blockSites = value);
-                  _persistSettings();
-                },
-                onIslamicBackground: (value) {
-                  setState(() => _islamicBackground = value);
                   _persistSettings();
                 },
                 clipboardDetection: _clipboardDetection,
@@ -937,8 +921,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
           activeCount: activeCount,
           onChanged: (index) => setState(() => _tab = index),
         ) : null,
-      ),
-    );
+      );
   }
 }
 

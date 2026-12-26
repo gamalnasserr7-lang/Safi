@@ -3,6 +3,7 @@ package com.safi.safi_app
 import android.Manifest
 import android.app.Activity
 import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -67,6 +68,10 @@ class YtdlpPlugin(
     /// البحث هيقف مستني تنزيل شغّال. الفصل ده بيخلي البحث يرجّع على طول.
     private val searchWorker = Executors.newSingleThreadExecutor()
     private var events: EventChannel.EventSink? = null
+
+    /// نتيجة آخر فحص (probe) للنص اللي في التقرير التشخيصي.
+    @Volatile
+    private var lastProbeReport: String = ""
     private var initialized = false
 
     /// العمليات الشغّالة دلوقتي. الخدمة الأمامية بتفضل عايشة طول ما فيها واحدة،
@@ -749,10 +754,14 @@ class YtdlpPlugin(
                     "thumbnailUrl" to info.thumbnail,
                     "formats" to buildFormats(info),
                 )
+                lastProbeReport = "probe ok: title=" + (info.title ?: "") +
+                    " formats=" + (info.formats?.size ?: 0)
                 mainHandler.post { result.success(payload) }
             } catch (error: Throwable) {
                 // Throwable وليس Exception: لو مكتبة المحرك الأصلية فشلت في التحميل
                 // بيطلع UnsatisfiedLinkError وهو Error مش Exception، وكان بيقفل التطبيق.
+                lastProbeReport = "probe FAILED: " + error.javaClass.name + ": " +
+                    (error.message ?: "").take(20000)
                 mainHandler.post {
                     result.error(
                         "PROBE_FAILED",
@@ -936,8 +945,36 @@ class YtdlpPlugin(
             // لو الملف فضل في مجلد التنزيل المؤقت (نقل لـMediaStore فشل)،
             // مابنمسحش المجلد: مسحه معناه إن المستخدم يشوف «تم» والملف مش موجود.
             var keepStaging = false
+            // تقرير التشخيص: بيتكتب في ملف لما المحاولة تفشل، عشان يتبعت زي ما هو
+            // بدل لقطة شاشة.
+            val report = StringBuilder()
+            fun note(line: String) {
+                if (report.length < 400_000) report.append(line).append('\n')
+            }
             try {
                 ensureInit()
+                note(environmentReport())
+                note("--- last probe ---")
+                note(lastProbeReport.ifEmpty { "(no probe in this session)" })
+                // أهم سطر في التقرير: هل Python وyt-dlp بيشتغلوا على الجهاز؟
+                // من غير السطر ده أي فشل تاني مش معروف سببه.
+                try {
+                    val versionRun = YoutubeDL.getInstance()
+                        .execute(YoutubeDLRequest("https://example.com").addOption("--version"))
+                    note(
+                        "selftest --version: exit=" + versionRun.exitCode +
+                            " out=" + versionRun.out.trim() +
+                            " err=" + versionRun.err.trim().take(2000),
+                    )
+                } catch (t: Throwable) {
+                    note("selftest --version FAILED: " + t.javaClass.name + ": " + t.message?.take(2000))
+                }
+                note(
+                    "request: url=$target mode=$mode formatId=$formatId height=$height " +
+                        "audioFormat=$audioFormat audioQuality=$audioQuality resume=$resume " +
+                        "expectedBytes=${call.argument<Number>("expectedBytes")} " +
+                        "staging=${staging.absolutePath}",
+                )
                 // الطلب بيتبني في دالة محلية لأننا ممكن نعيد المحاولة بملف
                 // واحد جاهز لو الدمج فشل.
                 fun makeRequest(forceSingle: Boolean, outDir: File): YoutubeDLRequest {
@@ -1004,10 +1041,13 @@ class YtdlpPlugin(
                     return request
                 }
 
-                fun runRequest(request: YoutubeDLRequest) {
+                fun runRequest(request: YoutubeDLRequest, label: String) {
+                    note("=== $label ===")
+                    note("args (ours): " + request.buildCommand().joinToString(" "))
                     // Function3: (progress: Float, etaInSeconds: Long, line: String).
                     var lastNotified = -1
-                    YoutubeDL.getInstance().execute(request, jobId) { progress, etaInSeconds, _ ->
+                    val response = YoutubeDL.getInstance().execute(request, jobId) { progress, etaInSeconds, line ->
+                        if (line.isNotBlank()) note("engine> " + line)
                         emit(
                             mapOf(
                                 "jobId" to jobId,
@@ -1022,6 +1062,14 @@ class YtdlpPlugin(
                             DownloadService.update(context, jobId, percent, etaInSeconds)
                         }
                     }
+                    // الأمر الكامل زي ما اتنفّذ فعلًا: المكتبة بتضيف خياراتها
+                    // (--js-runtimes و--ffmpeg-location) بعد خياراتنا.
+                    note("args (full, with the library's own): " + response.command.joinToString(" "))
+                    note("exitCode: " + response.exitCode)
+                    note("stdout:")
+                    note(response.out.takeLast(200_000))
+                    note("stderr:")
+                    note(response.err.takeLast(200_000))
                 }
 
                 /// ملفات المحاولة اللي خلصت فعلًا (من غير المؤقتات).
@@ -1033,7 +1081,7 @@ class YtdlpPlugin(
                 // المحاولة الأولى: اللي المستخدم اختاره بالظبط.
                 var firstError: Throwable? = null
                 try {
-                    runRequest(makeRequest(false, staging))
+                    runRequest(makeRequest(false, staging), "attempt 1 (as chosen)")
                 } catch (t: Throwable) {
                     // المستخدم وقف: ده مش فشل، ومفيش داعي لأي محاولة تانية.
                     if (stoppedJobs[jobId] != null) throw t
@@ -1042,6 +1090,7 @@ class YtdlpPlugin(
 
                 // لو المشكلة في الفيديو نفسه (خاص، محجوب، مش موجود)، إعادة
                 // المحاولة بملف واحد مش هتغيّر حاجة، فبنرجّع الفشل على طول.
+                if (firstError != null) note("attempt 1 threw: " + firstError.javaClass.name + ": " + firstError.message)
                 if (firstError != null && hopeless(firstError.message)) throw firstError
 
                 // المحاولة التانية (ملف واحد جاهز، من غير دمج ولا ffmpeg) لما:
@@ -1075,7 +1124,7 @@ class YtdlpPlugin(
                         )
                     )
                     try {
-                        runRequest(makeRequest(true, single))
+                        runRequest(makeRequest(true, single), "attempt 2 (single file)")
                     } catch (t: Throwable) {
                         if (stoppedJobs[jobId] != null) throw t
                         // الاحتياطي فشل كمان: لو فيه أي ملف من المحاولة الأولى
@@ -1096,6 +1145,8 @@ class YtdlpPlugin(
                     throw firstError ?: IllegalStateException("التنزيل خلص من غير أي ملف.")
                 }
                 keepStaging = published.any { it.startsWith(staging.absolutePath) }
+                note("staged before publish: " + stagedFiles(publishFrom).joinToString { it.name })
+                note("published: " + published.joinToString(", "))
 
                 emit(
                     mapOf(
@@ -1111,11 +1162,40 @@ class YtdlpPlugin(
                     // وقف المستخدم بيفصل العملية، وده مش فشل.
                     emit(mapOf("jobId" to jobId, "status" to stopReason))
                 } else {
+                    note("RESULT: failed")
+                    note("exception: " + error.javaClass.name + ": " + error.message)
+                    note("stack:")
+                    note(error.stackTraceToString().take(8000))
+                    // نفس الرابط من غير تنزيل: بيفرّق بين «الفورمات مش موجودة»
+                    // و«الملف نفسه مرفوض وقت التنزيل».
+                    try {
+                        val check = YoutubeDLRequest(target)
+                        check.addOption("--simulate")
+                        check.addOption("--dump-json")
+                        check.addOption("--no-playlist")
+                        val selector = if (mode == "audio") {
+                            "ba[ext=m4a]/ba"
+                        } else if (!formatId.isNullOrBlank()) {
+                            "$formatId+ba/$formatId"
+                        } else {
+                            null
+                        }
+                        if (selector != null) check.addOption("-f", selector)
+                        val run = YoutubeDL.getInstance().execute(check)
+                        note("simulate: exit=" + run.exitCode + " jsonBytes=" + run.out.length + " selector=" + selector)
+                        note("simulate stderr:")
+                        note(run.err.takeLast(20000))
+                    } catch (t: Throwable) {
+                        note("simulate FAILED: " + t.javaClass.name + ": " + t.message?.take(4000))
+                    }
+                    val where = writeDiagnostic(report.toString())
+                    note("report written to: " + where)
                     emit(
                         mapOf(
                             "jobId" to jobId,
                             "status" to "error",
-                            "message" to (error.message ?: "فشل التنزيل."),
+                            "message" to uiMessage(error),
+                            "reportPath" to where,
                         )
                     )
                 }
@@ -1134,6 +1214,90 @@ class YtdlpPlugin(
                     }
                 }
             }
+        }
+    }
+
+    /// أول سطور التقرير: إصدار التطبيق، الجهاز، المحرك، وffmpeg.
+    private fun environmentReport(): String = buildString {
+        val info = try {
+            context.packageManager.getPackageInfo(context.packageName, 0)
+        } catch (t: Throwable) {
+            null
+        }
+        val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info?.longVersionCode ?: 0L
+        } else {
+            (info?.versionCode ?: 0).toLong()
+        }
+        append("safi ").append(info?.versionName ?: "?").append(" (versionCode ").append(code).append(")\n")
+        append("android ").append(Build.VERSION.RELEASE).append(" (sdk ").append(Build.VERSION.SDK_INT)
+        append("), ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
+        append(", abi=").append(Build.SUPPORTED_ABIS.joinToString(",")).append("\n")
+        append("yt-dlp: ").append(try { YoutubeDL.version(context) } catch (t: Throwable) { "?" }).append("\n")
+        val bin = File(context.applicationInfo.nativeLibraryDir)
+        for (name in listOf("libpython.so", "libpython.zip.so", "libffmpeg.so", "libffmpeg.zip.so", "libqjs.so")) {
+            val file = File(bin, name)
+            append(name).append(": exists=").append(file.exists()).append(" size=").append(file.length()).append("\n")
+        }
+        val packages = File(File(context.noBackupFilesDir, "youtubedl-android"), "packages")
+        val ffmpegDir = File(packages, "ffmpeg")
+        append("ffmpeg extracted: ").append(ffmpegDir.absolutePath)
+        append(" exists=").append(ffmpegDir.exists()).append("\n")
+        append("ffmpeg usr/bin: ").append(File(ffmpegDir, "usr/bin").list()?.joinToString(",") ?: "missing").append("\n")
+        append("ffmpeg usr/lib: ").append(File(ffmpegDir, "usr/lib").list()?.joinToString(",") ?: "missing").append("\n")
+        val pythonDir = File(packages, "python")
+        append("python extracted: exists=").append(pythonDir.exists())
+        append(" usr=").append(File(pythonDir, "usr").exists()).append("\n")
+        val stagingDir = stagingRoot()
+        append("staging root: ").append(stagingDir.absolutePath)
+        append(" free=").append(try { StatFs(stagingDir.absolutePath).availableBytes } catch (t: Throwable) { -1L })
+        append("\n")
+    }
+
+    /// الرسالة اللي بتظهر في الواجهة: آخر جزء من الخطأ، لأن التفاصيل الكاملة
+    /// بتبقى في الملف.
+    private fun uiMessage(error: Throwable): String {
+        val full = error.message?.trim().orEmpty()
+        if (full.isEmpty()) return "فشل التنزيل."
+        return if (full.length > 1200) "…" + full.takeLast(1200) else full
+    }
+
+    /// بيكتب التقرير في Downloads العام، ولو مش ممكن في مجلد التطبيق.
+    private fun writeDiagnostic(text: String): String {
+        val name = "safi-last-error.txt"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                val resolver = context.contentResolver
+                val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                try {
+                    resolver.delete(collection, MediaStore.MediaColumns.DISPLAY_NAME + "=?", arrayOf(name))
+                } catch (t: Throwable) {
+                    // مفيش نسخة قديمة، أو مش مسموح يمسحها: هنكتب نسخة جديدة.
+                }
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                    put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                val uri = resolver.insert(collection, values)
+                if (uri != null) {
+                    resolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) }
+                    val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+                    resolver.update(uri, done, null, null)
+                    return "Download/$name"
+                }
+            } catch (t: Throwable) {
+                // بنكمّل للخطة الاحتياطية.
+            }
+        }
+        return try {
+            val dir = context.getExternalFilesDir(null) ?: context.filesDir
+            val out = File(dir, name)
+            out.writeText(text)
+            out.absolutePath
+        } catch (t: Throwable) {
+            ""
         }
     }
 

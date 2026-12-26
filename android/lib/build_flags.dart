@@ -12,5 +12,5 @@ class SafiBuild {
   ///
   /// مش `const` عن قصد، عشان الـanalyzer مايعتبرش الفروع اللي عليها كود ميت،
   /// وعشان تتغيّر في وقت التشغيل لو اتعمل مفتاح مخفي في الإعدادات.
-  static bool developerTools = false;
+  static bool developerTools = true;
 }

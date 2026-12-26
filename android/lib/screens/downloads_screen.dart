@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 
 import '../models/models.dart';
+import '../services/ytdlp_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/download_row.dart';
 
 class DownloadsScreen extends StatefulWidget {
   const DownloadsScreen({
     super.key,
+    required this.folders,
     required this.items,
     required this.onCancel,
     required this.onRemove,
@@ -15,6 +17,7 @@ class DownloadsScreen extends StatefulWidget {
     required this.onShare,
   });
 
+  final SaveFolders folders;
   final List<DownloadItem> items;
   final ValueChanged<DownloadItem> onCancel;
   final ValueChanged<DownloadItem> onRemove;
@@ -101,11 +104,14 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                         onOpen: () => widget.onOpen(item),
                         onShare: () => widget.onShare(item),
                       ),
-                    const Padding(
-                      padding: EdgeInsets.fromLTRB(18, 16, 18, 0),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 16, 18, 0),
                       child: Text(
-                        'الملفات في مجلد Download/Safi على الجهاز. «إلغاء» بيوقف التنزيل الشغّال، و«حذف» بيشيل العنصر من القائمة بس، والملفات اللي خلصت بتفضل على الجهاز. مفيش أي حاجة بتترفع لأي سيرفر.',
-                        style: TextStyle(fontSize: 10.5, height: 1.7, color: SafiColors.muted),
+                        'الملفات اللي خلصت: الفيديو في ${widget.folders.video} وبيظهر في الجاليري، '
+                        'والصوت في ${widget.folders.audio} وبيظهر في تطبيق الموسيقى وفي الملفات. '
+                        '«إلغاء» بيوقف التنزيل الشغّال، و«حذف» بيشيل العنصر من القائمة بس. '
+                        'مفيش أي حاجة بتترفع لأي سيرفر.',
+                        style: const TextStyle(fontSize: 10.5, height: 1.7, color: SafiColors.muted),
                       ),
                     ),
                   ],

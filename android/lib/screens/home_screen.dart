@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../models/models.dart';
+import '../services/ytdlp_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/format_sheet.dart';
 import '../widgets/media_card.dart';
@@ -19,6 +20,7 @@ class HomeScreen extends StatelessWidget {
     required this.onFetch,
     required this.onStartDownload,
     required this.folder,
+    required this.folders,
     required this.onFolderTap,
     required this.onOpenDownloads,
     required this.isDemo,
@@ -38,6 +40,7 @@ class HomeScreen extends StatelessWidget {
   final ValueChanged<String> onFetch;
   final ValueChanged<FormatOption> onStartDownload;
   final String folder;
+  final SaveFolders folders;
   final VoidCallback onFolderTap;
   final VoidCallback onOpenDownloads;
   final bool isDemo;
@@ -122,6 +125,7 @@ class HomeScreen extends StatelessWidget {
                 context: context,
                 media: media!,
                 folder: folder,
+                folders: folders,
                 onStart: onStartDownload,
               ),
               onOpenDownloads: onOpenDownloads,
@@ -132,7 +136,7 @@ class HomeScreen extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 18),
             child: Text(
-              'التنزيلات بتتحفظ في مجلد ${folder == '' ? 'Safi' : folder} · بدون إعلانات ولا تتبع',
+              'الفيديو في ${folders.video} (الجاليري) والصوت في ${folders.audio} (الموسيقى والملفات) · بدون إعلانات ولا تتبع',
               textAlign: TextAlign.center,
               style: const TextStyle(fontSize: 10.5, color: SafiColors.muted),
             ),

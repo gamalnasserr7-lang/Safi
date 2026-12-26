@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import androidx.core.content.FileProvider
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -25,6 +26,8 @@ import io.flutter.plugin.common.MethodChannel
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.UUID
 import java.util.concurrent.Executors
 
@@ -89,7 +92,10 @@ class YtdlpPlugin(
             "engineVersion" -> engineVersion(result)
             "updateEngine" -> updateEngine(result)
             "deviceInfo" -> deviceInfo(result)
+            "appInfo" -> appInfo(result)
+            "installApk" -> installApk(call, result)
             "defaultFolder" -> defaultFolderSafe(result)
+            "saveFolders" -> saveFoldersSafe(result)
             else -> result.notImplemented()
         }
     }
@@ -344,6 +350,80 @@ class YtdlpPlugin(
         }
     }
 
+    /// إصدار التطبيق اللي شغّال، اللي بيتقارن بيه إصدار GitHub.
+    private fun appInfo(result: MethodChannel.Result) {
+        try {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            val code = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                info.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                info.versionCode.toLong()
+            }
+            result.success(mapOf("versionName" to (info.versionName ?: ""), "versionCode" to code))
+        } catch (t: Throwable) {
+            result.success(mapOf("versionName" to "", "versionCode" to 0L))
+        }
+    }
+
+    /// بينزّل نسخة التحديث ويسلّمها لمثبّت النظام.
+    ///
+    /// التنزيل على ثريد تاني، والملف بيروح في الكاش، والـFileProvider هو اللي
+    /// بيدي المثبّت صلاحية قراءته. النظام بيعرض شاشة التثبيت للمستخدم.
+    private fun installApk(call: MethodCall, result: MethodChannel.Result) {
+        val rawUrl = call.argument<String>("url")
+        val url = try {
+            UrlValidator.check(rawUrl)
+        } catch (error: IllegalArgumentException) {
+            result.error("BAD_URL", error.message, null)
+            return
+        }
+        if (!url.startsWith("https://")) {
+            result.error("BAD_URL", "تحديث التطبيق لازم يكون من https.", null)
+            return
+        }
+        worker.execute {
+            var failure: String? = null
+            try {
+                val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+                val target = File(dir, "safi-update.apk")
+                val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 20_000
+                    readTimeout = 60_000
+                    instanceFollowRedirects = true
+                    requestMethod = "GET"
+                }
+                connection.inputStream.use { input ->
+                    target.outputStream().use { output -> input.copyTo(output) }
+                }
+                connection.disconnect()
+                if (!target.exists() || target.length() < 1_000_000L) {
+                    throw IllegalStateException("الملف اللي نزل مش نسخة تطبيق صالحة.")
+                }
+                val uri = FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    target,
+                )
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+            } catch (t: Throwable) {
+                failure = describe(t)
+            }
+            mainHandler.post {
+                if (failure == null) {
+                    result.success(true)
+                } else {
+                    result.error("INSTALL_FAILED", failure, null)
+                }
+            }
+        }
+    }
+
     /// معلومة الجهاز اللي بتتحط في تقرير الخطأ: الموديل وإصدار أندرويد وبس.
     private fun deviceInfo(result: MethodChannel.Result) {
         val model = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
@@ -368,6 +448,30 @@ class YtdlpPlugin(
         } catch (t: Throwable) {
             result.success("Download/Safi")
         }
+    }
+
+    /// أسماء مكان الحفظ اللي المستخدم بيدوّر فيه فعليًا.
+    private fun saveFoldersSafe(result: MethodChannel.Result) {
+        try {
+            result.success(saveFolders())
+        } catch (t: Throwable) {
+            result.success(mapOf("video" to "Movies/Safi", "audio" to "Music/Safi"))
+        }
+    }
+
+    /// الفيديو بيتسلّم لـMediaStore في Movies/Safi، والصوت في Music/Safi.
+    /// قبل أندرويد 10 مفيش MediaStore عام، فالملفات بتفضل في مجلد التطبيق،
+    /// وبنقول المكان الحقيقي بدل ما نعدّي معلومة غلط.
+    private fun saveFolders(): Map<String, String> {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            return mapOf("video" to "Movies/Safi", "audio" to "Music/Safi")
+        }
+        val movies = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: context.filesDir
+        val music = context.getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: context.filesDir
+        return mapOf(
+            "video" to File(movies, "Safi").absolutePath,
+            "audio" to File(music, "Safi").absolutePath,
+        )
     }
 
     private fun defaultFolder(): File {

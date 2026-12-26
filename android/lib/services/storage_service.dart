@@ -13,6 +13,7 @@ class StorageService {
   static const String settingsKey = 'settings.v1';
   static const String engineUpdatedKey = 'engine.lastUpdate.v1';
   static const String engineVersionKey = 'engine.version.v1';
+  static const String onboardingKey = 'onboarding.done.v1';
 
   /// أقصى عدد عناصر في السجل. الأقدم بيتمسح أول.
   static const int maxHistory = 200;
@@ -62,6 +63,17 @@ class StorageService {
   Future<void> clearHistory() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(historyKey);
+  }
+
+  /// هل شاشة أول تشغيل اتعرّضت قبل كده؟
+  Future<bool> isOnboardingDone() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(onboardingKey) ?? false;
+  }
+
+  Future<void> markOnboardingDone() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(onboardingKey, true);
   }
 
   /// هل فيه إعدادات محفوظة أصلًا؟ أول تشغيل لأ.

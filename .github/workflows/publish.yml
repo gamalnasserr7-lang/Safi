@@ -295,4 +295,6 @@ jobs:
             | ويندوز (بدون تثبيت) | Safi-Portable.exe |
             | أندرويد | app-release.apk |
 
+            versionCode: ${{ github.event.workflow_run.run_number }}
+
             اللينكات دي بتتحدّث لوحدها مع كل تعديل في الريبو.

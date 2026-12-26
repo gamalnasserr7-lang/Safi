@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 
+import '../format_utils.dart';
+import '../services/update_service.dart';
 import '../services/ytdlp_service.dart';
+import 'privacy_screen.dart';
 import '../theme/app_theme.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({
     super.key,
-    required this.folder,
+    required this.folders,
     required this.wifiOnly,
     required this.blockSites,
     required this.islamicBackground,
@@ -23,9 +26,16 @@ class SettingsScreen extends StatelessWidget {
     required this.engineUpdatedAt,
     required this.updatingEngine,
     required this.onUpdateEngine,
+    required this.appVersion,
+    required this.updateStatus,
+    required this.updateInfo,
+    required this.updateError,
+    required this.installingUpdate,
+    required this.onCheckUpdate,
+    required this.onInstallUpdate,
   });
 
-  final String folder;
+  final SaveFolders folders;
   final bool wifiOnly;
   final bool blockSites;
   final bool islamicBackground;
@@ -42,24 +52,34 @@ class SettingsScreen extends StatelessWidget {
   final DateTime? engineUpdatedAt;
   final bool updatingEngine;
   final Future<void> Function() onUpdateEngine;
+  final String appVersion;
+  final UpdateCheckStatus updateStatus;
+  final UpdateInfo? updateInfo;
+  final String? updateError;
+  final bool installingUpdate;
+  final Future<void> Function() onCheckUpdate;
+  final Future<void> Function() onInstallUpdate;
 
   void _showFolder(BuildContext context) {
     showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         backgroundColor: const Color(0xFF14110A),
-        title: const Text('مجلد الحفظ', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+        title: const Text('مكان الملفات', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(folder, style: const TextStyle(fontSize: 13, color: SafiColors.gold), textDirection: TextDirection.ltr),
+            Text('فيديو: ${folders.video}',
+                style: const TextStyle(fontSize: 13, color: SafiColors.gold), textDirection: TextDirection.ltr),
+            const SizedBox(height: 4),
+            Text('صوت: ${folders.audio}',
+                style: const TextStyle(fontSize: 13, color: SafiColors.gold), textDirection: TextDirection.ltr),
             const SizedBox(height: 10),
             const Text(
-              'الملفات بتتحفظ هنا على ذاكرة الجهاز. '
-              'أندرويد بيمنع التطبيقات من الكتابة في أي مجلد عشوائي، '
-              'فالتطبيق بيكتب في مجلد التنزيلات المسموح بيه بس، '
-              'ومن هناك تقدر تنقل الملف لأي مكان.',
+              'الفيديو بيروح Movies/Safi وبيظهر في الجاليري، والصوت بيروح Music/Safi '
+              'وبيظهر في تطبيق الموسيقى وفي تطبيق الملفات. '
+              'التطبيقات ممنوعة من الكتابة في أي مجلد عشوائي، فالمكانين دول هما المسموح بيهم.',
               style: TextStyle(fontSize: 11.5, height: 1.7, color: SafiColors.muted),
             ),
           ],
@@ -150,7 +170,10 @@ class SettingsScreen extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               const Text('الإعدادات', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-              const Text('صافي 0.1.0', style: TextStyle(fontSize: 11, color: SafiColors.muted)),
+              Text(
+                appVersion.isEmpty ? 'صافي' : 'صافي $appVersion',
+                style: const TextStyle(fontSize: 11, color: SafiColors.muted),
+              ),
             ],
           ),
         ),
@@ -158,8 +181,13 @@ class SettingsScreen extends StatelessWidget {
           title: 'التنزيل',
           children: [
             _ValueRow(
-              label: 'مجلد الحفظ',
-              value: folder,
+              label: 'مجلد الفيديو',
+              value: folders.video,
+              onTap: () => _showFolder(context),
+            ),
+            _ValueRow(
+              label: 'مجلد الصوت',
+              value: folders.audio,
               onTap: () => _showFolder(context),
             ),
             _ValueRow(
@@ -208,6 +236,14 @@ class SettingsScreen extends StatelessWidget {
           title: 'عن التطبيق',
           children: [
             const _ValueRow(label: 'بدون إعلانات ولا تتبع', value: 'دائمًا'),
+            _ActionRow(
+              label: 'الخصوصية',
+              hint: 'إيه اللي بيتحفظ، وإيه اللي بيطلع من الجهاز',
+              icon: Icons.shield_outlined,
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const PrivacyScreen()),
+              ),
+            ),
             _EngineRow(engine: engine),
             _EngineUpdateRow(
               version: engineVersion,
@@ -215,7 +251,15 @@ class SettingsScreen extends StatelessWidget {
               busy: updatingEngine,
               onUpdate: onUpdateEngine,
             ),
-            const _ValueRow(label: 'الإصدار', value: '0.1.0'),
+            _UpdateRow(
+              appVersion: appVersion,
+              status: updateStatus,
+              info: updateInfo,
+              error: updateError,
+              installing: installingUpdate,
+              onCheck: onCheckUpdate,
+              onInstall: onInstallUpdate,
+            ),
           ],
         ),
         const Padding(
@@ -292,6 +336,128 @@ class _ValueRow extends StatelessWidget {
           Text(value, style: const TextStyle(fontSize: 11, color: SafiColors.muted)),
           const SizedBox(width: 4),
           const Icon(Icons.chevron_left, size: 16, color: SafiColors.muted),
+        ],
+      ),
+    );
+  }
+}
+
+/// صف تحديث التطبيق نفسه.
+///
+/// أربع حالات واضحة: لسه مافيش فحص، بيفحص، محدّث، أو فيه إصدار جديد بالحجم
+/// وزرار تنزيل. ولو الفحص فشل بيقول إنه فشل، مابيدّعيش إن التطبيق محدّث.
+class _UpdateRow extends StatelessWidget {
+  const _UpdateRow({
+    required this.appVersion,
+    required this.status,
+    required this.info,
+    required this.error,
+    required this.installing,
+    required this.onCheck,
+    required this.onInstall,
+  });
+
+  final String appVersion;
+  final UpdateCheckStatus status;
+  final UpdateInfo? info;
+  final String? error;
+  final bool installing;
+  final Future<void> Function() onCheck;
+  final Future<void> Function() onInstall;
+
+  @override
+  Widget build(BuildContext context) {
+    final checking = status == UpdateCheckStatus.checking;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: SafiColors.line)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Expanded(child: Text('تحديث التطبيق', style: TextStyle(fontSize: 12.5))),
+              if (checking)
+                const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: SafiColors.gold),
+                )
+              else
+                TextButton(
+                  onPressed: () => onCheck(),
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    minimumSize: const Size(0, 32),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: Text(
+                    status == UpdateCheckStatus.idle ? 'تحقق' : 'تحقق تاني',
+                    style: const TextStyle(fontSize: 12, color: SafiColors.gold, fontWeight: FontWeight.w700),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          Text(
+            appVersion.isEmpty ? 'الإصدار: غير معروف' : 'الإصدار الحالي: \u2066$appVersion\u2069',
+            style: const TextStyle(fontSize: 10.5, color: SafiColors.muted),
+          ),
+          if (status == UpdateCheckStatus.upToDate) ...[
+            const SizedBox(height: 6),
+            const Row(
+              children: [
+                Icon(Icons.check_circle_outline, size: 14, color: SafiColors.green),
+                SizedBox(width: 5),
+                Text('التطبيق محدّث', style: TextStyle(fontSize: 11, color: SafiColors.green)),
+              ],
+            ),
+          ],
+          if (status == UpdateCheckStatus.available && info != null) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.fromLTRB(10, 9, 10, 10),
+              decoration: BoxDecoration(
+                color: SafiColors.goldDim,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0x33FFC61A)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'فيه إصدار جديد · \u2066${formatBytes(info!.sizeBytes)}\u2069',
+                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: SafiColors.gold),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    height: 34,
+                    child: FilledButton(
+                      onPressed: installing ? null : () => onInstall(),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: SafiColors.gold,
+                        foregroundColor: Colors.black,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+                      ),
+                      child: Text(
+                        installing ? 'بينزّل…' : 'تنزيل وتثبيت',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          if (status == UpdateCheckStatus.failed) ...[
+            const SizedBox(height: 6),
+            Text(
+              error ?? 'تعذّر التحقق من التحديث.',
+              style: const TextStyle(fontSize: 10.5, height: 1.6, color: Color(0xFFFCA5A5)),
+            ),
+          ],
         ],
       ),
     );

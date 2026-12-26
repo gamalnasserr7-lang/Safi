@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- المسارات اللي الـFileProvider بيسمح بتسليمها. الحاجة الوحيدة اللي بتطلع
+     من هنا هي نسخة التحديث في مجلد الكاش. -->
+<paths>
+    <cache-path name="updates" path="updates/" />
+</paths>

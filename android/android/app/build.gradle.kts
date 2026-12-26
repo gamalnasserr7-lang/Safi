@@ -62,6 +62,10 @@ android {
 }
 
 dependencies {
+    // FileProvider بيجي من androidx.core، وبنصرّح بيه بدل ما نتّكل على إن
+    // Flutter بيجيبه معاه.
+    implementation("androidx.core:core-ktx:1.13.1")
+
     // محرك التنزيل: yt-dlp + Python داخل المكتبة (GPL-3.0).
     implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
     implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")

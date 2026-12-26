@@ -10,6 +10,20 @@ class EngineStatus {
   final String? error;
 }
 
+/// مكان الملفات اللي خلصت، بالاسم اللي المستخدم بيدوّر بيه في الجهاز.
+///
+/// الفيديو بيروح Movies/Safi والصوت Music/Safi عن طريق MediaStore، وعلى
+/// الأجهزة اللي قبل أندرويد 10 بيفضل في مجلد التطبيق. القيم بتيجي من
+/// الجانب الأصلي، والـfallback هنا للعرض بس لو القناة مش موصولة.
+class SaveFolders {
+  const SaveFolders({required this.video, required this.audio});
+
+  final String video;
+  final String audio;
+
+  static const SaveFolders fallback = SaveFolders(video: 'Movies/Safi', audio: 'Music/Safi');
+}
+
 /// نتيجة محاولة تحديث محرك yt-dlp من داخل التطبيق.
 class EngineUpdate {
   const EngineUpdate({required this.ok, this.status, this.version, this.error});
@@ -158,6 +172,38 @@ class YtdlpService {
     }
   }
 
+  /// رقم إصدار التطبيق اللي شغّال، اللي بيتقارن بيه التحديث.
+  Future<int> appVersionCode() async {
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>('appInfo');
+      final code = raw?['versionCode'];
+      return code is num ? code.toInt() : 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  Future<String> appVersionName() async {
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>('appInfo');
+      final name = raw?['versionName'] as String?;
+      return name == null || name.isEmpty ? '' : name;
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /// بينزّل نسخة التحديث ويسلّمها لمثبّت النظام.
+  Future<bool> installApk(String url) async {
+    try {
+      return await _channel.invokeMethod<bool>('installApk', {'url': url}) ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   /// فتح الملف اللي خلص في تطبيق المشاهدة أو الموسيقى. بيرجّع false لو
   /// الملف مش موجود في MediaStore.
   Future<bool> openFile(String path, {required bool isAudio}) async {
@@ -224,6 +270,22 @@ class YtdlpService {
     } on MissingPluginException {
       _demo = true;
       return 'Download/Safi';
+    }
+  }
+
+  /// مكان الحفظ الحقيقي للفيديو والصوت، عشان الواجهة تقول المكان الصح.
+  Future<SaveFolders> saveFolders() async {
+    if (_demo) return SaveFolders.fallback;
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>('saveFolders');
+      final video = raw?['video'];
+      final audio = raw?['audio'];
+      if (video is String && audio is String && video.isNotEmpty && audio.isNotEmpty) {
+        return SaveFolders(video: video, audio: audio);
+      }
+      return SaveFolders.fallback;
+    } catch (_) {
+      return SaveFolders.fallback;
     }
   }
 

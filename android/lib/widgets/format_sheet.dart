@@ -2,12 +2,14 @@ import 'package:flutter/material.dart';
 
 import '../format_utils.dart';
 import '../models/models.dart';
+import '../services/ytdlp_service.dart';
 import '../theme/app_theme.dart';
 
 Future<void> showFormatSheet({
   required BuildContext context,
   required MediaInfo media,
   required String folder,
+  required SaveFolders folders,
   required ValueChanged<FormatOption> onStart,
   bool preferAudio = false,
 }) {
@@ -98,7 +100,7 @@ Future<void> showFormatSheet({
                       children: [
                         const Text('تنزيل بصيغة', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
                         Text(
-                          'المجلد: ${shortenFolder(folder)}',
+                          '${shortenFolder(folders.video)} · ${shortenFolder(folders.audio)}',
                           style: const TextStyle(fontSize: 10.5, color: SafiColors.muted),
                         ),
                       ],

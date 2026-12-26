@@ -6,11 +6,13 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'models/models.dart';
 import 'screens/downloads_screen.dart';
+import 'screens/first_run_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/settings_screen.dart';
 import 'services/app_launcher.dart';
 import 'services/share_service.dart';
 import 'services/storage_service.dart';
+import 'services/update_service.dart';
 import 'services/url_validator.dart';
 import 'services/ytdlp_service.dart';
 import 'theme/app_theme.dart';
@@ -59,6 +61,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   MediaInfo? _media;
   String? _error;
   String _folder = 'Download/Safi';
+  SaveFolders _folders = SaveFolders.fallback;
   final List<DownloadItem> _downloads = <DownloadItem>[];
 
   bool _wifiOnly = true;
@@ -68,11 +71,17 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   String _defaultQuality = '1080p';
   EngineStatus? _engine;
   String? _lastClipboardUrl;
+  bool _onboardingDone = true;
   bool _searching = false;
   List<SearchResult> _searchResults = <SearchResult>[];
   String? _engineVersion;
   DateTime? _engineUpdatedAt;
   bool _updatingEngine = false;
+  String _appVersion = '';
+  UpdateCheckStatus _updateStatus = UpdateCheckStatus.idle;
+  UpdateInfo? _updateInfo;
+  String? _updateError;
+  bool _installingUpdate = false;
 
   @override
   void initState() {
@@ -98,8 +107,11 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     final settings = await _storage.loadSettings();
     final hadSettings = await _storage.hasSettings();
     final history = await _storage.loadHistory();
+    final appVersion = await _service.appVersionName();
+    final onboardingDone = await _storage.isOnboardingDone();
     final engineVersion = await _storage.loadEngineVersion();
     final engineUpdatedAt = await _storage.loadEngineUpdateDate();
+    final folders = await _service.saveFolders();
     if (!mounted) return;
     setState(() {
       _folder = settings.folder;
@@ -108,6 +120,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       _blockSites = settings.blockSites;
       _islamicBackground = settings.islamicBackground;
       _clipboardDetection = settings.clipboardDetection;
+      _folders = folders;
+      _appVersion = appVersion;
+      _onboardingDone = onboardingDone;
       _engineVersion = engineVersion;
       _engineUpdatedAt = engineUpdatedAt;
       _downloads
@@ -463,6 +478,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       context: context,
       media: media,
       folder: _folder,
+      folders: _folders,
       preferAudio: preferAudio,
       onStart: _startDownload,
     );
@@ -526,6 +542,45 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     }
   }
 
+  /// نهاية شاشة أول تشغيل: بنحفظ الاختيارات ونعلّم إنها اتعرضت.
+  Future<void> _finishOnboarding({required String quality, required bool clipboardDetection}) async {
+    setState(() {
+      _defaultQuality = quality;
+      _clipboardDetection = clipboardDetection;
+      _onboardingDone = true;
+    });
+    _persistSettings();
+    await _storage.markOnboardingDone();
+  }
+
+  /// فحص التحديث من صفحة الإصدارات. لو الفحص فشل بنقول إنه فشل، مابنقولش
+  /// إن التطبيق محدّث.
+  Future<void> _checkForUpdate() async {
+    setState(() {
+      _updateStatus = UpdateCheckStatus.checking;
+      _updateError = null;
+    });
+    final result = await UpdateService().check();
+    if (!mounted) return;
+    setState(() {
+      _updateStatus = result.status;
+      _updateInfo = result.info;
+      _updateError = result.error;
+    });
+  }
+
+  Future<void> _installUpdate() async {
+    final info = _updateInfo;
+    if (info == null || _installingUpdate) return;
+    setState(() => _installingUpdate = true);
+    final opened = await _service.installApk(info.downloadUrl);
+    if (!mounted) return;
+    setState(() => _installingUpdate = false);
+    if (!opened) {
+      _snack('مش قادر أنزّل التحديث. جرّب من صفحة التحميل.');
+    }
+  }
+
   void _clearHistory() {
     setState(_downloads.clear);
     _storage.clearHistory();
@@ -540,10 +595,18 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         backgroundColor: Colors.transparent,
         body: SafeArea(
           bottom: false,
-          child: IndexedStack(
+          child: !_onboardingDone
+              ? FirstRunScreen(
+                  folders: _folders,
+                  initialQuality: _defaultQuality,
+                  initialClipboard: _clipboardDetection,
+                  onFinish: _finishOnboarding,
+                )
+              : IndexedStack(
             index: _tab,
             children: [
               HomeScreen(
+                folders: _folders,
                 media: _media,
                 probing: _probing,
                 error: _error,
@@ -567,6 +630,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
                 onPickResult: _pickResult,
               ),
               DownloadsScreen(
+                folders: _folders,
                 items: _downloads,
                 onCancel: _cancelDownload,
                 onRemove: _removeDownload,
@@ -575,7 +639,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
                 onShare: _shareItem,
               ),
               SettingsScreen(
-                folder: _folder,
+                folders: _folders,
                 wifiOnly: _wifiOnly,
                 blockSites: _blockSites,
                 islamicBackground: _islamicBackground,
@@ -598,6 +662,13 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
                   _persistSettings();
                 },
                 engine: _engine,
+                appVersion: _appVersion,
+                updateStatus: _updateStatus,
+                updateInfo: _updateInfo,
+                updateError: _updateError,
+                installingUpdate: _installingUpdate,
+                onCheckUpdate: _checkForUpdate,
+                onInstallUpdate: _installUpdate,
                 engineVersion: _engineVersion,
                 engineUpdatedAt: _engineUpdatedAt,
                 updatingEngine: _updatingEngine,
@@ -611,11 +682,11 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
             ],
           ),
         ),
-        bottomNavigationBar: _BottomNav(
+        bottomNavigationBar: _onboardingDone ? _BottomNav(
           index: _tab,
           activeCount: activeCount,
           onChanged: (index) => setState(() => _tab = index),
-        ),
+        ) : null,
       ),
     );
   }

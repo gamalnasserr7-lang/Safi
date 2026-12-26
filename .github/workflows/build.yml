@@ -104,7 +104,10 @@ jobs:
       - name: Build release APK
         id: full
         continue-on-error: true
-        run: flutter build apk --release --target-platform android-arm64
+        # The build number is the run number, so every APK that leaves CI has a
+        # higher versionCode than the one before it. The in-app update check
+        # compares against this number.
+        run: flutter build apk --release --target-platform android-arm64 --build-number=${{ github.run_number }}
 
       # If the download engine does not compile, he still gets an installable
       # APK: the two engine dependencies are commented out, the plugin is
@@ -165,7 +168,7 @@ jobs:
           print('engine dependencies disabled')
           PY
           flutter clean
-          flutter build apk --release --target-platform android-arm64
+          flutter build apk --release --target-platform android-arm64 --build-number=${{ github.run_number }}
 
       - name: Record which APK this run produced
         id: mode

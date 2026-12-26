@@ -132,7 +132,14 @@ class ErrorMapper {
         raw: text,
       );
     }
-    if (has(['no space left', 'enospc', 'disk full', 'not enough space', 'insufficient storage'])) {
+    if (has([
+      'no space left',
+      'enospc',
+      'disk full',
+      'not enough space',
+      'insufficient storage',
+      'المساحة مش كفاية',
+    ])) {
       return ErrorInfo(
         title: 'المساحة خلصت',
         message: 'مفيش مساحة كفاية على الجهاز لحفظ الملف.',

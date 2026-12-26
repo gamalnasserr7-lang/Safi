@@ -10,11 +10,17 @@ class DownloadsScreen extends StatefulWidget {
     required this.items,
     required this.onCancel,
     required this.onRemove,
+    required this.onRetry,
+    required this.onOpen,
+    required this.onShare,
   });
 
   final List<DownloadItem> items;
   final ValueChanged<DownloadItem> onCancel;
   final ValueChanged<DownloadItem> onRemove;
+  final ValueChanged<DownloadItem> onRetry;
+  final ValueChanged<DownloadItem> onOpen;
+  final ValueChanged<DownloadItem> onShare;
 
   @override
   State<DownloadsScreen> createState() => _DownloadsScreenState();
@@ -91,6 +97,9 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                         item: item,
                         onCancel: () => widget.onCancel(item),
                         onRemove: () => widget.onRemove(item),
+                        onRetry: () => widget.onRetry(item),
+                        onOpen: () => widget.onOpen(item),
+                        onShare: () => widget.onShare(item),
                       ),
                     const Padding(
                       padding: EdgeInsets.fromLTRB(18, 16, 18, 0),

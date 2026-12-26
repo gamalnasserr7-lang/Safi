@@ -2,12 +2,16 @@ package com.safi.safi_app
 
 import android.Manifest
 import android.app.Activity
+import android.content.ContentUris
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.provider.MediaStore
 import android.os.Environment
+import android.os.StatFs
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -18,6 +22,8 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -44,6 +50,12 @@ class YtdlpPlugin(
     private val eventChannel = EventChannel(messenger, "safi/ytdlp/progress")
     private val mainHandler = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
+
+    /// ثريد تاني للبحث.
+    ///
+    /// البحث والـprobe والتنزيل كلهم على نفس المكتبة، ولو استخدموا نفس الثريد
+    /// البحث هيقف مستني تنزيل شغّال. الفصل ده بيخلي البحث يرجّع على طول.
+    private val searchWorker = Executors.newSingleThreadExecutor()
     private var events: EventChannel.EventSink? = null
     private var initialized = false
 
@@ -70,6 +82,9 @@ class YtdlpPlugin(
             "probe" -> probe(call, result)
             "download" -> download(call, result)
             "cancel" -> cancel(call.argument<String>("jobId"), result)
+            "search" -> search(call, result)
+            "openFile" -> openFile(call, result)
+            "shareFile" -> shareFile(call, result)
             "engine" -> engine(result)
             "engineVersion" -> engineVersion(result)
             "updateEngine" -> updateEngine(result)
@@ -104,6 +119,183 @@ class YtdlpPlugin(
             }
             mainHandler.post { result.success(payload) }
         }
+    }
+
+    /// فتح الملف اللي خلص في تطبيق المشاهدة أو الموسيقى.
+    private fun openFile(call: MethodCall, result: MethodChannel.Result) {
+        val path = call.argument<String>("path")
+        val isAudio = call.argument<Boolean>("isAudio") ?: false
+        val uri = resolveMediaUri(path, isAudio)
+        if (uri == null) {
+            result.success(false)
+            return
+        }
+        try {
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mimeForPath(path, isAudio))
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            result.success(true)
+        } catch (t: Throwable) {
+            result.success(false)
+        }
+    }
+
+    /// مشاركة الملف اللي خلص مع تطبيق تاني.
+    private fun shareFile(call: MethodCall, result: MethodChannel.Result) {
+        val path = call.argument<String>("path")
+        val isAudio = call.argument<Boolean>("isAudio") ?: false
+        val uri = resolveMediaUri(path, isAudio)
+        if (uri == null) {
+            result.success(false)
+            return
+        }
+        try {
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = mimeForPath(path, isAudio)
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(send, "مشاركة الملف").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+            result.success(true)
+        } catch (t: Throwable) {
+            result.success(false)
+        }
+    }
+
+    /// بيحوّل مسار الملف لـcontent URI من MediaStore.
+    ///
+    /// الملفات بتتحفظ في Movies/Safi أو Music/Safi عن طريق MediaStore، فمفيش
+    /// FileProvider هنا: بنسأل MediaStore عن الاسم والمجلد وناخد الـid.
+    private fun resolveMediaUri(path: String?, isAudio: Boolean): Uri? {
+        if (path.isNullOrBlank()) return null
+        val name = File(path).name
+        if (name.isEmpty()) return null
+        val relative = path.substringBeforeLast('/', "")
+        val relativePath = when {
+            relative.isEmpty() -> null
+            relative.endsWith("/") -> relative
+            else -> "$relative/"
+        }
+        val collection = if (isAudio) {
+            MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        } else {
+            MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        }
+        val projection = arrayOf(MediaStore.MediaColumns._ID)
+        val selection = if (relativePath == null) {
+            "${MediaStore.MediaColumns.DISPLAY_NAME}=?"
+        } else {
+            "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=?"
+        }
+        val args = if (relativePath == null) arrayOf(name) else arrayOf(name, relativePath)
+        return try {
+            context.contentResolver.query(collection, projection, selection, args, null)?.use { cursor ->
+                if (cursor.moveToFirst()) ContentUris.withAppendedId(collection, cursor.getLong(0)) else null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+    }
+
+    private fun mimeForPath(path: String?, isAudio: Boolean): String {
+        return when (File(path ?: "").extension.lowercase()) {
+            "mp4" -> "video/mp4"
+            "mkv" -> "video/x-matroska"
+            "webm" -> "video/webm"
+            "m4a" -> "audio/mp4"
+            "mp3" -> "audio/mpeg"
+            "opus" -> "audio/opus"
+            "ogg" -> "audio/ogg"
+            "aac" -> "audio/aac"
+            else -> if (isAudio) "audio/*" else "video/*"
+        }
+    }
+
+    /// بحث جوّه يوتيوب بـytsearch، بيرجّع نتائج بسيطة للواجهة.
+    ///
+    /// `--flat-playlist` بيخلي yt-dlp مابيحلّش جودات كل فيديو، فالبحث بيبقى
+    /// طلب واحد سريع بدل عشر عمليات كاملة.
+    private fun search(call: MethodCall, result: MethodChannel.Result) {
+        val query = call.argument<String>("query")?.trim().orEmpty()
+        if (query.isEmpty()) {
+            result.error("BAD_QUERY", "اكتب كلمة أو اسم للبحث.", null)
+            return
+        }
+        val limit = (call.argument<Int>("limit") ?: 10).coerceIn(1, 25)
+        searchWorker.execute {
+            val payload: Map<String, Any?> = try {
+                ensureInit()
+                val request = YoutubeDLRequest("ytsearch$limit:$query")
+                request.addOption("--flat-playlist")
+                request.addOption("--dump-single-json")
+                request.addOption("--no-warnings")
+                request.addOption("--")
+                val response = YoutubeDL.getInstance().execute(request, null)
+                mapOf(
+                    "ok" to true,
+                    "results" to parseSearchResults(response?.out.orEmpty()),
+                    "error" to null,
+                )
+            } catch (t: Throwable) {
+                val message = (t.message ?: "") + " " + (t.cause?.message ?: "")
+                val botChallenge = message.contains("confirm you", true) ||
+                    message.contains("not a bot", true) ||
+                    message.contains("Sign in to confirm", true) ||
+                    message.contains("cookies", true)
+                mapOf(
+                    "ok" to false,
+                    "results" to emptyList<Map<String, Any?>>(),
+                    "botChallenge" to botChallenge,
+                    "error" to if (botChallenge) {
+                        "يوتيوب طلب تأكيد إنك مش بوت. حدّث المحرك من الإعدادات، واستنى شوية، وجرّب تاني."
+                    } else {
+                        describe(t)
+                    },
+                )
+            }
+            mainHandler.post { result.success(payload) }
+        }
+    }
+
+    /// بيقرأ JSON بتاع ytsearch ويطلّع منه اللي الواجهة محتاجاه.
+    private fun parseSearchResults(raw: String): List<Map<String, Any?>> {
+        val text = raw.trim()
+        if (text.isEmpty()) return emptyList()
+        val results = mutableListOf<Map<String, Any?>>()
+        try {
+            val entries = JSONObject(text).optJSONArray("entries") ?: JSONArray()
+            for (index in 0 until entries.length()) {
+                val entry = entries.optJSONObject(index) ?: continue
+                val id = entry.optString("id")
+                if (id.isEmpty()) continue
+                val thumbnails = entry.optJSONArray("thumbnails")
+                val thumb = if (thumbnails != null && thumbnails.length() > 0) {
+                    thumbnails.optJSONObject(thumbnails.length() - 1)?.optString("url").orEmpty()
+                } else {
+                    ""
+                }
+                val channel = entry.optString("uploader").ifEmpty { entry.optString("channel") }
+                results.add(
+                    mapOf(
+                        "id" to id,
+                        "title" to entry.optString("title", "بدون عنوان"),
+                        "duration" to if (entry.has("duration")) entry.optInt("duration") else null,
+                        "uploader" to channel,
+                        "thumbnail" to thumb.ifEmpty { "https://i.ytimg.com/vi/$id/mqdefault.jpg" },
+                        "url" to entry.optString("url").ifEmpty { "https://www.youtube.com/watch?v=$id" },
+                    )
+                )
+            }
+        } catch (t: Throwable) {
+            return emptyList()
+        }
+        return results
     }
 
     /// تحديث yt-dlp من داخل التطبيق.
@@ -232,62 +424,117 @@ class YtdlpPlugin(
      * يبني قائمة الجودات اللي الواجهة بتعرضها: فيديو حسب الارتفاع، وصوت ثابت.
      * الأرقام تقديرية لما الموقع مايدّيش حجم الملف.
      */
+    /// بيبني قائمة الجودات من بيانات الموقع الحقيقية: أعلى جودة لكل ارتفاع،
+    /// بالحجم الحقيقي وعدد الإطارات والكوديك، والصوت منفصل بأحجامه.
     private fun buildFormats(info: com.yausername.youtubedl_android.mapper.VideoInfo): List<Map<String, Any?>> {
         val formats = mutableListOf<Map<String, Any?>>()
-        val audio = listOf(
-            Triple("MP3 320", "320", 320_000),
-            Triple("MP3 192", "192", 192_000),
-            Triple("MP3 128", "128", 128_000),
-        )
+        val all = info.formats.orEmpty()
         val duration = info.duration.toDouble()
-        for ((label, quality, kbps) in audio) {
+
+        // ---- فيديو: أعلى معدل بت لكل ارتفاع ----
+        val video = all
+            .filter { it.height > 0 && !it.vcodec.isNullOrEmpty() && it.vcodec != "none" }
+            .groupBy { it.height }
+            .mapNotNull { (_, list) -> list.maxByOrNull { videoScore(it) } }
+            .sortedByDescending { it.height }
+
+        for (format in video.take(8)) {
+            val size = format.fileSize ?: format.fileSizeApproximate
+            val parts = mutableListOf("${format.height}p")
+            if (size != null && size > 0) parts.add(formatSize(size))
+            if ((format.fps ?: 0) > 0) parts.add("${format.fps} إطار/ث")
+            if (!format.vcodec.isNullOrEmpty() && format.vcodec != "none") parts.add(format.vcodec!!)
             formats.add(
                 mapOf(
-                    "id" to "mp3-$quality",
-                    "label" to label,
-                    "sub" to "صوت",
-                    "kind" to "audio",
-                    "sizeBytes" to if (duration > 0) ((kbps / 8) * duration).toLong() else null,
-                    "audioFormat" to "mp3",
-                    "audioQuality" to quality,
+                    "id" to (format.formatId ?: format.height.toString()),
+                    "label" to "${format.height}p",
+                    "sub" to parts.joinToString(" · "),
+                    "kind" to "video",
+                    "height" to format.height,
+                    "formatId" to format.formatId,
+                    "fps" to format.fps,
+                    "vcodec" to format.vcodec,
+                    "acodec" to format.acodec,
+                    "sizeBytes" to size,
                 )
             )
         }
+
+        // ---- صوت ----
+        // أحسن بث صوتي موجود: حجمه الحقيقي معروف، وده اللي بيتحفظ زي ما هو في M4A.
+        val bestAudio = all
+            .filter {
+                (it.vcodec.isNullOrEmpty() || it.vcodec == "none") &&
+                    !it.acodec.isNullOrEmpty() && it.acodec != "none"
+            }
+            .maxByOrNull { audioScore(it) }
+        val realAudioSize = bestAudio?.fileSize ?: bestAudio?.fileSizeApproximate
+
         formats.add(
             mapOf(
                 "id" to "m4a",
                 "label" to "M4A",
-                "sub" to "بدون تحويل",
+                "sub" to buildString {
+                    append("بدون تحويل")
+                    if (realAudioSize != null && realAudioSize > 0) {
+                        append(" · ")
+                        append(formatSize(realAudioSize))
+                    }
+                },
                 "kind" to "audio",
+                "sizeBytes" to realAudioSize,
                 "audioFormat" to "m4a",
                 "audioQuality" to "0",
             )
         )
 
-        val heights = info.formats
-            ?.map { it.height }
-            ?.filter { it > 0 }
-            ?.distinct()
-            ?.sortedDescending()
-            ?: emptyList()
-
-        for (height in heights.take(8)) {
-            val best = info.formats
-                ?.filter { it.height in 1..height }
-                ?.maxByOrNull { it.height }
-            val size = best?.fileSize
+        // MP3 بيتحوّل، فالحجم تقديري من مدة الفيديو ومعدل البت.
+        val mp3 = listOf(
+            Triple("MP3 320", "320", 320_000),
+            Triple("MP3 192", "192", 192_000),
+            Triple("MP3 128", "128", 128_000),
+        )
+        for ((label, quality, kbps) in mp3) {
+            val estimated = if (duration > 0) ((kbps / 8) * duration).toLong() else null
             formats.add(
                 mapOf(
-                    "id" to height.toString(),
-                    "label" to "${height}p",
-                    "sub" to (best?.formatNote ?: "MP4"),
-                    "kind" to "video",
-                    "height" to height,
-                    "sizeBytes" to if (size != null && size > 0) size else null,
+                    "id" to "mp3-$quality",
+                    "label" to label,
+                    "sub" to if (estimated != null) "تقديري · ${formatSize(estimated)}" else "تحويل",
+                    "kind" to "audio",
+                    "sizeBytes" to estimated,
+                    "audioFormat" to "mp3",
+                    "audioQuality" to quality,
                 )
             )
         }
+
         return formats
+    }
+
+    /// معدل بت الفيديو، وإلا صفر.
+    private fun videoScore(format: com.yausername.youtubedl_android.mapper.VideoFormat): Double =
+        format.tbr?.toDouble() ?: 0.0
+
+    /// معدل بت الصوت: abr لو موجود، وإلا tbr، وإلا صفر.
+    private fun audioScore(format: com.yausername.youtubedl_android.mapper.VideoFormat): Double {
+        val abr = format.abr?.toDouble() ?: 0.0
+        if (abr > 0) return abr
+        return format.tbr?.toDouble() ?: 0.0
+    }
+
+    /// حجم مقروء بالعربي، بنفس الوحدات اللي الواجهة بتستخدمها.
+    private fun formatSize(bytes: Long): String {
+        if (bytes <= 0) return "—"
+        val units = listOf("بايت", "ك.ب", "م.ب", "ج.ب")
+        var value = bytes.toDouble()
+        var unit = 0
+        while (value >= 1024 && unit < units.size - 1) {
+            value /= 1024
+            unit++
+        }
+        val digits = if (value >= 100 || unit == 0) 0 else 1
+        return String.format("%.${digits}f %s", value, units[unit])
     }
 
     private fun download(call: MethodCall, result: MethodChannel.Result) {
@@ -309,6 +556,12 @@ class YtdlpPlugin(
         val networkProblem = networkProblem(wifiOnly)
         if (networkProblem != null) {
             result.error("NO_NETWORK", networkProblem, null)
+            return
+        }
+        // مساحة كفاية قبل ما نبدأ: الملف المتوقع + ٥٠٪ هامش للدمج والتحويل.
+        val diskProblem = diskProblem((call.argument<Number>("expectedBytes"))?.toLong())
+        if (diskProblem != null) {
+            result.error("NO_SPACE", diskProblem, null)
             return
         }
         val mode = call.argument<String>("mode") ?: "video"
@@ -350,9 +603,15 @@ class YtdlpPlugin(
                     request.addOption("-x")
                     request.addOption("--audio-format", audioFormat)
                     request.addOption("--audio-quality", if (audioFormat == "mp3") "${audioQuality}K" else "0")
+                    // الصورة والبيانات جوّه الملف، عشان يبان في تطبيق الموسيقى
+                    // بالغلاف واسم الفنان مش ملف مجهول.
+                    request.addOption("--embed-thumbnail")
+                    request.addOption("--add-metadata")
                 } else {
+                    // لما نختار ستريم فيديو معيّن، بنحاول نضيف عليه أحسن صوت،
+                    // ولو الستريم فيه صوت أصلًا بنستخدمه لوحده.
                     val selector = when {
-                        !formatId.isNullOrBlank() -> formatId
+                        !formatId.isNullOrBlank() -> "$formatId+ba/$formatId"
                         height != null -> "bv*[height<=$height]+ba/b[height<=$height]/b"
                         else -> "bv*+ba/b"
                     }
@@ -433,6 +692,27 @@ class YtdlpPlugin(
             }
         } catch (t: Throwable) {
             // التنظيف كماليات، ومينفعش يوقف التطبيق.
+        }
+    }
+
+    /// فحص المساحة قبل التنزيل.
+    ///
+    /// بنقارن المساحة الفاضية بالحجم المتوقع × ١.٥، لأن الدمج والتحويل
+    /// بيحتاجوا مساحة زيادة مؤقتة. لو الحجم مش معروف مابنحجزش.
+    private fun diskProblem(expectedBytes: Long?): String? {
+        if (expectedBytes == null || expectedBytes <= 0) return null
+        return try {
+            val stat = StatFs(stagingRoot().absolutePath)
+            val available = stat.availableBytes
+            val needed = (expectedBytes * 1.5).toLong()
+            if (available < needed) {
+                "المساحة مش كفاية: محتاج ${formatSize(needed)} وفاضي ${formatSize(available)}. فضّي مساحة وجرّب تاني."
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            // لو القياس فشل مابنمنعش التنزيل.
+            null
         }
     }
 

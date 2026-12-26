@@ -6,6 +6,7 @@ import '../theme/app_theme.dart';
 import '../widgets/format_sheet.dart';
 import '../widgets/media_card.dart';
 import '../widgets/search_field.dart';
+import '../widgets/search_results.dart';
 import '../widgets/site_row.dart';
 
 class HomeScreen extends StatelessWidget {
@@ -25,6 +26,9 @@ class HomeScreen extends StatelessWidget {
     required this.onAudioMode,
     required this.onMore,
     required this.onSearch,
+    required this.searching,
+    required this.searchResults,
+    required this.onPickResult,
   });
 
   final MediaInfo? media;
@@ -41,6 +45,9 @@ class HomeScreen extends StatelessWidget {
   final VoidCallback onAudioMode;
   final VoidCallback onMore;
   final VoidCallback onSearch;
+  final bool searching;
+  final List<SearchResult> searchResults;
+  final ValueChanged<SearchResult> onPickResult;
 
   @override
   Widget build(BuildContext context) {
@@ -81,6 +88,23 @@ class HomeScreen extends StatelessWidget {
           ),
           if (isDemo || kIsWeb) const _DemoBanner(),
           if (error != null) _ErrorBox(message: error!),
+          if (searching)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(18, 16, 18, 0),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: SafiColors.gold),
+                  ),
+                  SizedBox(width: 8),
+                  Text('بيدوّر…', style: TextStyle(fontSize: 11.5, color: SafiColors.muted)),
+                ],
+              ),
+            ),
+          if (!searching && searchResults.isNotEmpty)
+            SearchResultsList(results: searchResults, onPick: onPickResult),
           const SizedBox(height: 18),
           const Padding(
             padding: EdgeInsets.symmetric(horizontal: 18),

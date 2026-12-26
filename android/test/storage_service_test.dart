@@ -82,6 +82,45 @@ void main() {
       expect(loaded.single.message, contains('اتقطع'));
     });
 
+    test('بيانات إعادة المحاولة والملف بتفضل بعد إعادة التشغيل', () async {
+      await storage.saveHistory([
+        DownloadItem(
+          id: 'failed-1',
+          title: 'فاشل',
+          label: '1080p · MP4',
+          phase: DownloadPhase.failed,
+          percent: 100,
+          message: 'ERROR: HTTP Error 403',
+          url: 'https://www.youtube.com/watch?v=abc123',
+          formatId: '137',
+          height: 1080,
+          kind: FormatKind.video,
+        ),
+        DownloadItem(
+          id: 'done-1',
+          title: 'خلص',
+          label: 'MP3 320 · صوت',
+          phase: DownloadPhase.done,
+          percent: 100,
+          url: 'https://youtu.be/xyz',
+          audioFormat: 'mp3',
+          audioQuality: '320',
+          kind: FormatKind.audio,
+          isAudio: true,
+          savedPath: 'Music/Safi/xyz.mp3',
+        ),
+      ]);
+      final loaded = await storage.loadHistory();
+      expect(loaded[0].url, 'https://www.youtube.com/watch?v=abc123');
+      expect(loaded[0].formatId, '137');
+      expect(loaded[0].height, 1080);
+      expect(loaded[0].kind, FormatKind.video);
+      expect(loaded[1].savedPath, 'Music/Safi/xyz.mp3');
+      expect(loaded[1].isAudio, isTrue);
+      expect(loaded[1].audioFormat, 'mp3');
+      expect(loaded[1].audioQuality, '320');
+    });
+
     test('ملف تالف بيرجع قائمة فاضية بدل ما يقع', () async {
       SharedPreferences.setMockInitialValues(<String, Object>{
         StorageService.historyKey: '{مش JSON',

@@ -89,6 +89,7 @@ class YtdlpService {
     required String folder,
     bool wifiOnly = false,
     bool blockSites = true,
+    int? expectedBytes,
   }) async {
     if (_demo) return 'demo-${DateTime.now().millisecondsSinceEpoch}';
     try {
@@ -96,6 +97,7 @@ class YtdlpService {
         'url': url,
         'wifiOnly': wifiOnly,
         'blockSites': blockSites,
+        'expectedBytes': expectedBytes ?? option.sizeBytes,
         'mode': option.kind == FormatKind.audio ? 'audio' : 'video',
         'height': option.height,
         'formatId': option.formatId,
@@ -109,6 +111,29 @@ class YtdlpService {
       return 'demo-${DateTime.now().millisecondsSinceEpoch}';
     } on PlatformException catch (error) {
       throw YtdlpUnavailable(error.message ?? 'تعذّر بدء التنزيل.');
+    }
+  }
+
+  /// بحث جوّه يوتيوب. بيرمي YtdlpUnavailable برسالة عربية لو فشل.
+  Future<List<SearchResult>> search(String query, {int limit = 10}) async {
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>('search', {
+        'query': query,
+        'limit': limit,
+      });
+      if (raw == null) throw const YtdlpUnavailable('البحث مارجّعش أي نتيجة.');
+      if (raw['ok'] != true) {
+        throw YtdlpUnavailable((raw['error'] as String?) ?? 'تعذّر البحث.');
+      }
+      final list = raw['results'] as List<dynamic>? ?? const [];
+      return list
+          .whereType<Map>()
+          .map((entry) => SearchResult.fromMap(Map<String, dynamic>.from(entry)))
+          .toList();
+    } on MissingPluginException {
+      throw const YtdlpUnavailable('المحرك غير موصول في هذا البناء.');
+    } on PlatformException catch (error) {
+      throw YtdlpUnavailable(error.message ?? 'تعذّر البحث.');
     }
   }
 
@@ -130,6 +155,25 @@ class YtdlpService {
       return const EngineUpdate(ok: false, error: 'المحرك غير موصول في هذا البناء');
     } on PlatformException catch (error) {
       return EngineUpdate(ok: false, error: error.message ?? 'تعذّر تحديث المحرك.');
+    }
+  }
+
+  /// فتح الملف اللي خلص في تطبيق المشاهدة أو الموسيقى. بيرجّع false لو
+  /// الملف مش موجود في MediaStore.
+  Future<bool> openFile(String path, {required bool isAudio}) async {
+    try {
+      return await _channel.invokeMethod<bool>('openFile', {'path': path, 'isAudio': isAudio}) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// مشاركة الملف مع تطبيق تاني.
+  Future<bool> shareFile(String path, {required bool isAudio}) async {
+    try {
+      return await _channel.invokeMethod<bool>('shareFile', {'path': path, 'isAudio': isAudio}) ?? false;
+    } catch (_) {
+      return false;
     }
   }
 

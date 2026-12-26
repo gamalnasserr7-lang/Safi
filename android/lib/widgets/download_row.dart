@@ -10,11 +10,22 @@ import '../theme/app_theme.dart';
 /// أربع حالات: شغّال (زرار إلغاء كبير)، تم، فشل (كارت أكبر بأيقونة خطأ ونص
 /// السبب كامل)، وملغي. وفي كل حالة فيه زرار واحد واضح: إلغاء أو حذف.
 class DownloadRow extends StatelessWidget {
-  const DownloadRow({super.key, required this.item, this.onCancel, this.onRemove});
+  const DownloadRow({
+    super.key,
+    required this.item,
+    this.onCancel,
+    this.onRemove,
+    this.onRetry,
+    this.onOpen,
+    this.onShare,
+  });
 
   final DownloadItem item;
   final VoidCallback? onCancel;
   final VoidCallback? onRemove;
+  final VoidCallback? onRetry;
+  final VoidCallback? onOpen;
+  final VoidCallback? onShare;
 
   @override
   Widget build(BuildContext context) {
@@ -277,10 +288,62 @@ class DownloadRow extends StatelessWidget {
         onTap: onCancel,
       );
     }
+    if (failed) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _RowButton(
+            icon: Icons.refresh,
+            label: 'إعادة المحاولة',
+            color: SafiColors.gold,
+            onTap: onRetry,
+          ),
+          const SizedBox(height: 6),
+          _RowButton(
+            icon: Icons.delete_outline,
+            label: 'حذف من القائمة',
+            color: SafiColors.red,
+            onTap: onRemove,
+          ),
+        ],
+      );
+    }
+    if (item.phase == DownloadPhase.done) {
+      return Row(
+        children: [
+          Expanded(
+            child: _CompactButton(
+              icon: Icons.play_arrow,
+              label: 'فتح',
+              color: SafiColors.gold,
+              onTap: onOpen,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: _CompactButton(
+              icon: Icons.ios_share,
+              label: 'مشاركة',
+              color: SafiColors.muted,
+              onTap: onShare,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: _CompactButton(
+              icon: Icons.delete_outline,
+              label: 'حذف',
+              color: SafiColors.muted,
+              onTap: onRemove,
+            ),
+          ),
+        ],
+      );
+    }
     return _RowButton(
       icon: Icons.delete_outline,
-      label: failed ? 'حذف من القائمة' : 'حذف',
-      color: failed ? SafiColors.red : SafiColors.muted,
+      label: 'حذف',
+      color: SafiColors.muted,
       onTap: onRemove,
     );
   }
@@ -357,6 +420,53 @@ class _RowButton extends StatelessWidget {
             Icon(icon, size: 17, color: color),
             const SizedBox(width: 6),
             Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: color)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// زرار صغير جنب زرارين تانيين، في صف واحد.
+class _CompactButton extends StatelessWidget {
+  const _CompactButton({
+    required this.icon,
+    required this.label,
+    required this.color,
+    this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color color;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(9),
+      child: Container(
+        height: 34,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(9),
+          border: Border.all(color: color.withValues(alpha: 0.45)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 15, color: color),
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: color),
+              ),
+            ),
           ],
         ),
       ),

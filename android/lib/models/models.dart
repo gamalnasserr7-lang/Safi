@@ -57,6 +57,14 @@ class DownloadItem {
     this.etaSeconds,
     this.message,
     this.isDemo = false,
+    this.url,
+    this.formatId,
+    this.height,
+    this.kind,
+    this.audioFormat,
+    this.audioQuality,
+    this.savedPath,
+    this.isAudio = false,
   });
 
   String id;
@@ -68,6 +76,18 @@ class DownloadItem {
   int? etaSeconds;
   String? message;
   final bool isDemo;
+
+  /// بيانات كافية لإعادة المحاولة بعد ما التطبيق يتقفل ويتفتح.
+  final String? url;
+  final String? formatId;
+  final int? height;
+  final FormatKind? kind;
+  final String? audioFormat;
+  final String? audioQuality;
+
+  /// مكان الملف بعد ما اتحفظ، لو التنزيل خلص.
+  String? savedPath;
+  bool isAudio;
 
   bool get isActive => phase == DownloadPhase.running;
 
@@ -81,6 +101,14 @@ class DownloadItem {
         'percent': percent,
         'message': message,
         'isDemo': isDemo,
+        'url': url,
+        'formatId': formatId,
+        'height': height,
+        'kind': kind?.name,
+        'audioFormat': audioFormat,
+        'audioQuality': audioQuality,
+        'savedPath': savedPath,
+        'isAudio': isAudio,
       };
 
   /// قراءة متسامحة: أي حقل ناقص أو نوعه غلط بياخد قيمة افتراضية بدل ما
@@ -104,11 +132,59 @@ class DownloadItem {
       percent: percent.isFinite ? percent.clamp(0, 100).toDouble() : 0,
       message: json['message'] is String ? json['message'] as String : null,
       isDemo: json['isDemo'] == true,
+      url: json['url'] is String ? json['url'] as String : null,
+      formatId: json['formatId'] is String ? json['formatId'] as String : null,
+      height: json['height'] is num ? (json['height'] as num).toInt() : null,
+      kind: FormatKind.values.firstWhere(
+        (value) => value.name == json['kind'],
+        orElse: () => FormatKind.video,
+      ),
+      audioFormat: json['audioFormat'] is String ? json['audioFormat'] as String : null,
+      audioQuality: json['audioQuality'] is String ? json['audioQuality'] as String : null,
+      savedPath: json['savedPath'] is String ? json['savedPath'] as String : null,
+      isAudio: json['isAudio'] == true,
     );
   }
 
   static String _text(Object? value, String fallback) =>
       value is String && value.trim().isNotEmpty ? value : fallback;
+}
+
+/// نتيجة بحث واحدة.
+class SearchResult {
+  const SearchResult({
+    required this.id,
+    required this.title,
+    required this.url,
+    required this.thumbnailUrl,
+    this.durationSeconds,
+    this.uploader = '',
+  });
+
+  final String id;
+  final String title;
+  final String url;
+  final String thumbnailUrl;
+  final int? durationSeconds;
+  final String uploader;
+
+  factory SearchResult.fromMap(Map<String, dynamic> map) {
+    final id = (map['id'] as String?) ?? '';
+    return SearchResult(
+      id: id,
+      title: (map['title'] as String?)?.trim().isNotEmpty == true
+          ? map['title'] as String
+          : 'بدون عنوان',
+      url: (map['url'] as String?)?.trim().isNotEmpty == true
+          ? map['url'] as String
+          : 'https://www.youtube.com/watch?v=$id',
+      thumbnailUrl: (map['thumbnail'] as String?)?.trim().isNotEmpty == true
+          ? map['thumbnail'] as String
+          : 'https://i.ytimg.com/vi/$id/mqdefault.jpg',
+      durationSeconds: (map['duration'] as num?)?.toInt(),
+      uploader: (map['uploader'] as String?) ?? '',
+    );
+  }
 }
 
 /// إعدادات التطبيق، محفوظة على الجهاز.

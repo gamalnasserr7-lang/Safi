@@ -9,6 +9,7 @@ import 'screens/downloads_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/settings_screen.dart';
 import 'services/app_launcher.dart';
+import 'services/share_service.dart';
 import 'services/storage_service.dart';
 import 'services/url_validator.dart';
 import 'services/ytdlp_service.dart';
@@ -49,6 +50,7 @@ class RootShell extends StatefulWidget {
 class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   final YtdlpService _service = YtdlpService();
   final StorageService _storage = StorageService();
+  final ShareService _share = ShareService();
   StreamSubscription<Map<String, dynamic>>? _progressSub;
   Timer? _demoTimer;
 
@@ -66,6 +68,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   String _defaultQuality = '1080p';
   EngineStatus? _engine;
   String? _lastClipboardUrl;
+  bool _searching = false;
+  List<SearchResult> _searchResults = <SearchResult>[];
   String? _engineVersion;
   DateTime? _engineUpdatedAt;
   bool _updatingEngine = false;
@@ -76,6 +80,11 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _progressSub = _service.progress.listen(_onProgress);
     _restore();
+    // المشاركة من تطبيق تاني: التطبيق ممكن يفتح بيها، أو تستقبلها وهو شغّال.
+    _share.listen(_handleShared);
+    _share.initialText().then((text) {
+      if (text != null && text.isNotEmpty) _handleShared(text);
+    });
     // فحص المحرك مرة واحدة عند البدء: نتيجته بتظهر في الإعدادات، وفشله
     // ما بيكسرش التطبيق.
     _service.engineCheck().then((status) {
@@ -194,6 +203,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       if (status == 'done') {
         item.phase = DownloadPhase.done;
         item.percent = 100;
+        final files = event['files'];
+        if (files is List && files.isNotEmpty && files.first is String) {
+          item.savedPath = files.first as String;
+        }
       } else if (status == 'error') {
         item.phase = DownloadPhase.failed;
         item.message = event['message'] as String?;
@@ -203,7 +216,63 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     if (phase != DownloadPhase.running) _persistHistory();
   }
 
-  Future<void> _probe(String url) async {
+  /// نص جاي من «مشاركة»: بنطلّع أول رابط منه، وبعد الفحص بنفتح شيت الجودة
+  /// على طول عشان المستخدم مايعملش خطوة زيادة.
+  void _handleShared(String text) {
+    final url = firstUrlIn(text);
+    if (url == null) {
+      _snack('النص اللي اتبعت مفيهوش رابط.');
+      return;
+    }
+    if (UrlValidator.problem(url) != null) {
+      _snack('الرابط اللي اتبعت مش مسموح.');
+      return;
+    }
+    _setUrl(url);
+    _probe(url, openSheet: true);
+  }
+
+  /// زرار البحث: رابط يعني فحص، وكلام عادي يعني بحث جوّه صافي.
+  Future<void> _submit(String input) async {
+    final text = input.trim();
+    if (text.isEmpty) return;
+    if (UrlValidator.isAllowed(text)) {
+      _setUrl(text);
+      return _probe(text);
+    }
+    if (text.contains('://')) {
+      setState(() => _error = UrlValidator.problem(text));
+      return;
+    }
+    return _search(text);
+  }
+
+  Future<void> _search(String query) async {
+    setState(() {
+      _searching = true;
+      _error = null;
+      _searchResults = <SearchResult>[];
+      _media = null;
+    });
+    try {
+      final results = await _service.search(query);
+      if (!mounted) return;
+      setState(() => _searchResults = results);
+      if (results.isEmpty && mounted) _snack('مفيش نتائج للبحث ده.');
+    } on YtdlpUnavailable catch (error) {
+      if (!mounted) return;
+      setState(() => _error = error.message);
+    } finally {
+      if (mounted) setState(() => _searching = false);
+    }
+  }
+
+  void _pickResult(SearchResult result) {
+    _setUrl(result.url);
+    _probe(result.url, openSheet: true);
+  }
+
+  Future<void> _probe(String url, {bool openSheet = false}) async {
     // الفحص بيحصل هنا كمان، مش بس في الكوتلن، عشان المستخدم يشوف السبب
     // فورًا من غير ما المحرك يشتغل أصلًا.
     final problem = UrlValidator.problem(url);
@@ -221,7 +290,11 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     try {
       final media = await _service.probe(url, blockSites: _blockSites);
       if (!mounted) return;
-      setState(() => _media = media);
+      setState(() {
+        _media = media;
+        _searchResults = <SearchResult>[];
+      });
+      if (openSheet) await _openQualitySheet();
     } on YtdlpUnavailable catch (error) {
       if (!mounted) return;
       setState(() => _error = error.message);
@@ -239,29 +312,95 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       label: option.kind == FormatKind.audio ? '${option.label} · صوت' : '${option.label} · MP4',
       phase: DownloadPhase.running,
       isDemo: media.isDemo,
+      url: _lastUrl,
+      formatId: option.formatId,
+      height: option.height,
+      kind: option.kind,
+      audioFormat: option.audioFormat,
+      audioQuality: option.audioQuality,
+      isAudio: option.kind == FormatKind.audio,
     );
     setState(() => _downloads.insert(0, item));
     _persistHistory();
+    await _run(item, option);
+  }
 
-    if (media.isDemo) {
+  /// بينفّذ التنزيل لعنصر موجود بالفعل، سواء جديد أو بعد إعادة محاولة.
+  Future<void> _run(DownloadItem item, FormatOption option) async {
+    if (item.isDemo) {
       _simulateProgress(item);
       return;
     }
     try {
       final jobId = await _service.startDownload(
-        url: _lastUrl,
+        url: item.url ?? _lastUrl,
         option: option,
         folder: _folder,
         wifiOnly: _wifiOnly,
         blockSites: _blockSites,
+        expectedBytes: option.sizeBytes,
       );
+      if (!mounted) return;
       setState(() => item.id = jobId);
+      _persistHistory();
     } on YtdlpUnavailable catch (error) {
+      if (!mounted) return;
       setState(() {
         item.phase = DownloadPhase.failed;
         item.message = error.message;
       });
+      _persistHistory();
     }
+  }
+
+  /// إعادة محاولة تنزيل فاشل بنفس الرابط ونفس الجودة.
+  Future<void> _retry(DownloadItem item) async {
+    final url = item.url;
+    if (url == null || url.isEmpty) {
+      _snack('الرابط مش محفوظ، الصقه من جديد.');
+      return;
+    }
+    final option = FormatOption(
+      id: item.formatId ?? item.height?.toString() ?? '',
+      label: item.label,
+      sub: '',
+      kind: item.kind ?? FormatKind.video,
+      height: item.height,
+      formatId: item.formatId,
+      audioFormat: item.audioFormat,
+      audioQuality: item.audioQuality,
+    );
+    setState(() {
+      item.id = 'pending-${DateTime.now().microsecondsSinceEpoch}';
+      item.phase = DownloadPhase.running;
+      item.percent = 0;
+      item.message = null;
+      item.savedPath = null;
+    });
+    _persistHistory();
+    await _run(item, option);
+  }
+
+  /// فتح الملف اللي خلص.
+  Future<void> _openItem(DownloadItem item) async {
+    final path = item.savedPath;
+    if (path == null || path.isEmpty) {
+      _snack('مسار الملف مش معروف.');
+      return;
+    }
+    final opened = await _service.openFile(path, isAudio: item.isAudio);
+    if (!opened) _snack('مش لاقي الملف على الجهاز، يمكن اتمسح.');
+  }
+
+  /// مشاركة الملف اللي خلص مع تطبيق تاني.
+  Future<void> _shareItem(DownloadItem item) async {
+    final path = item.savedPath;
+    if (path == null || path.isEmpty) {
+      _snack('مسار الملف مش معروف.');
+      return;
+    }
+    final shared = await _service.shareFile(path, isAudio: item.isAudio);
+    if (!shared) _snack('مش لاقي الملف على الجهاز، يمكن اتمسح.');
   }
 
   /// تقدّم تجريبي، بيشتغل بس في وضع العرض لما المحرك مش موصول.
@@ -409,7 +548,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
                 probing: _probing,
                 error: _error,
                 onUrlChanged: _setUrl,
-                onFetch: _probe,
+                onFetch: _submit,
                 onStartDownload: _startDownload,
                 folder: _folder,
                 onFolderTap: () => setState(() => _folder = 'Download/Safi'),
@@ -421,12 +560,19 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
                 onSearch: () => setState(() {
                   _media = null;
                   _error = null;
+                  _searchResults = <SearchResult>[];
                 }),
+                searching: _searching,
+                searchResults: _searchResults,
+                onPickResult: _pickResult,
               ),
               DownloadsScreen(
                 items: _downloads,
                 onCancel: _cancelDownload,
                 onRemove: _removeDownload,
+                onRetry: _retry,
+                onOpen: _openItem,
+                onShare: _shareItem,
               ),
               SettingsScreen(
                 folder: _folder,

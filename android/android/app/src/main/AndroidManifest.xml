@@ -31,6 +31,13 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- المشاركة من يوتيوب أو تيك توك أو غيرهما: التطبيق بيستقبل نص
+                 فيه الرابط، بيطلّع أول رابط منه، وبيفتح شيت الجودة على طول. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="text/plain"/>
+            </intent-filter>
         </activity>
         <!-- خدمة التنزيل: بتخلي التطبيق شغّال طول ما فيه تنزيل جاري. -->
         <service

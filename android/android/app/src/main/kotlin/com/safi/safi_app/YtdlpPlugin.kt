@@ -83,6 +83,16 @@ class YtdlpPlugin(
         /// مجلدات التنزيل المؤقتة الأقدم من كده بتتمسح عند بدء التطبيق.
         const val STAGING_MAX_AGE_MS = 24L * 60 * 60 * 1000
 
+        /// الخيارات الإضافية المسموحة. أي مفتاح تاني بيتجاهل.
+        val allowedExtraOptions = setOf(
+            "--write-subs",
+            "--write-auto-subs",
+            "--sub-langs",
+            "--embed-subs",
+            "--download-sections",
+            "--force-keyframes-at-cuts",
+        )
+
         /// أقصى عدد تنزيلات في نفس الوقت. الواجهة بتحصر الاختيار في ١ إلى ٥،
         /// والرقم هنا لازم يفضل مساوي أو أكبر.
         const val MAX_PARALLEL_DOWNLOADS = 5
@@ -112,6 +122,7 @@ class YtdlpPlugin(
             "cancel" -> cancel(call.argument<String>("jobId"), result)
             "pause" -> pause(call.argument<String>("jobId"), result)
             "search" -> search(call, result)
+            "playlist" -> playlist(call, result)
             "openFile" -> openFile(call, result)
             "shareFile" -> shareFile(call, result)
             "engine" -> engine(result)
@@ -294,6 +305,105 @@ class YtdlpPlugin(
             }
             mainHandler.post { result.success(payload) }
         }
+    }
+
+    /// عناصر playlist أو قناة.
+    ///
+    /// نفس أسلوب البحث: `--flat-playlist --dump-single-json` على
+    /// `searchWorker`، فالقايمة بتتقري والتنزيلات الشغّالة مكمّلة في مكانها.
+    private fun playlist(call: MethodCall, result: MethodChannel.Result) {
+        val target = try {
+            UrlValidator.check(call.argument<String>("url"))
+        } catch (error: IllegalArgumentException) {
+            result.error("BAD_URL", error.message, null)
+            return
+        }
+        val limit = (call.argument<Int>("limit") ?: 200).coerceIn(1, 500)
+        searchWorker.execute {
+            val payload: Map<String, Any?> = try {
+                ensureInit()
+                val request = YoutubeDLRequest(target)
+                request.addOption("--flat-playlist")
+                request.addOption("--dump-single-json")
+                request.addOption("--no-warnings")
+                request.addOption("--playlist-end", limit.toString())
+                request.addOption("--")
+                val response = YoutubeDL.getInstance().execute(request, null)
+                val raw = response?.out.orEmpty()
+                val parsed = parsePlaylistItems(raw)
+                mapOf(
+                    "ok" to true,
+                    "title" to playlistTitle(raw),
+                    "items" to parsed,
+                    "error" to null,
+                )
+            } catch (t: Throwable) {
+                val message = (t.message ?: "") + " " + (t.cause?.message ?: "")
+                val botChallenge = message.contains("confirm you", true) ||
+                    message.contains("not a bot", true) ||
+                    message.contains("Sign in to confirm", true) ||
+                    message.contains("cookies", true)
+                mapOf(
+                    "ok" to false,
+                    "items" to emptyList<Map<String, Any?>>(),
+                    "title" to "",
+                    "botChallenge" to botChallenge,
+                    "error" to if (botChallenge) {
+                        "يوتيوب طلب تأكيد إنك مش بوت. حدّث المحرك من الإعدادات، واستنى شوية، وجرّب تاني."
+                    } else {
+                        describe(t)
+                    },
+                )
+            }
+            mainHandler.post { result.success(payload) }
+        }
+    }
+
+    /// اسم القائمة أو القناة، ولو مش موجود بنسيب الواجهة تسميه.
+    private fun playlistTitle(raw: String): String {
+        return try {
+            JSONObject(raw.trim()).optString("title").ifEmpty {
+                JSONObject(raw.trim()).optString("uploader")
+            }
+        } catch (t: Throwable) {
+            ""
+        }
+    }
+
+    /// بيقرأ JSON بتاع playlist ويطلّع عناصره. نفس حقول البحث بالظبط، عشان
+    /// الواجهة تتعامل مع الاتنين بنفس الشكل.
+    private fun parsePlaylistItems(raw: String): List<Map<String, Any?>> {
+        val text = raw.trim()
+        if (text.isEmpty()) return emptyList()
+        val items = mutableListOf<Map<String, Any?>>()
+        try {
+            val root = JSONObject(text)
+            val entries = root.optJSONArray("entries") ?: JSONArray()
+            for (index in 0 until entries.length()) {
+                val entry = entries.optJSONObject(index) ?: continue
+                val id = entry.optString("id")
+                if (id.isEmpty()) continue
+                val thumbnails = entry.optJSONArray("thumbnails")
+                val thumb = if (thumbnails != null && thumbnails.length() > 0) {
+                    thumbnails.optJSONObject(thumbnails.length() - 1)?.optString("url").orEmpty()
+                } else {
+                    ""
+                }
+                val url = entry.optString("url").ifEmpty { "https://www.youtube.com/watch?v=$id" }
+                items.add(
+                    mapOf(
+                        "id" to id,
+                        "title" to entry.optString("title", "بدون عنوان"),
+                        "duration" to if (entry.has("duration")) entry.optInt("duration") else null,
+                        "thumbnail" to thumb.ifEmpty { "https://i.ytimg.com/vi/$id/mqdefault.jpg" },
+                        "url" to if (url.startsWith("http")) url else "https://www.youtube.com/watch?v=$id",
+                    )
+                )
+            }
+        } catch (t: Throwable) {
+            return emptyList()
+        }
+        return items
     }
 
     /// بيقرأ JSON بتاع ytsearch ويطلّع منه اللي الواجهة محتاجاه.
@@ -736,10 +846,6 @@ class YtdlpPlugin(
                 // تكميل: نفس مجلد التنزيل المؤقت، وyt-dlp بيكمّل من آخر
                 // بايت اتكتب بدل ما يعيد من الأول.
                 if (resume) request.addOption("--continue")
-                // "--" بيقفل قراءة الأوبشنز، فأي حاجة بعدها رابط وخلاص. حتى لو
-                // الرابط بدأ بشرطة مش هيتقرأ كـflag. (buildCommand بيحط
-                // الأوبشنز الأول وبعدها الروابط، فالترتيب هنا صح.)
-                request.addOption("--")
 
                 if (mode == "audio") {
                     request.addOption("-x")
@@ -760,6 +866,25 @@ class YtdlpPlugin(
                     request.addOption("-f", selector)
                     request.addOption("--merge-output-format", "mp4")
                 }
+
+                // خيارات إضافية من الواجهة (ترجمة، أو جزء محدد). بتتبني في
+                // دالة نقية في Dart، وهنا بنقبل المفاتيح المسموحة بس، فأي
+                // حاجة تانية بتتجاهل بدل ما توصل للمحرك.
+                val extras = call.argument<List<Map<String, String>>>("extraOptions")
+                if (extras != null) {
+                    for (extra in extras) {
+                        val key = extra["key"]
+                        if (key == null || !allowedExtraOptions.contains(key)) continue
+                        val value = extra["value"]
+                        if (value == null) request.addOption(key) else request.addOption(key, value)
+                    }
+                }
+
+                // "--" لازم يبقى آخر أوبشن قبل الرابط: buildCommand بيحط
+                // الأوبشنز بترتيب الإضافة وبعدها الرابط، فأي فلاج بعد "--"
+                // بيتقرأ كرابط ويتجاهل. (اتأكدت من الترتيب بتشغيل
+                // buildCommand نفسه على الـAAR.)
+                request.addOption("--")
 
                 // Function3: (progress: Float, etaInSeconds: Long, line: String).
                 var lastNotified = -1

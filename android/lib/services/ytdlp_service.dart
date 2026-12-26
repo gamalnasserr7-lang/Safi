@@ -106,6 +106,7 @@ class YtdlpService {
     int? expectedBytes,
     String? stagingKey,
     bool resume = false,
+    List<DownloadOption> extras = const <DownloadOption>[],
   }) async {
     if (_demo) return 'demo-${DateTime.now().millisecondsSinceEpoch}';
     try {
@@ -122,6 +123,7 @@ class YtdlpService {
         'folder': folder,
         'stagingKey': stagingKey,
         'resume': resume,
+        'extraOptions': extras.map((option) => option.toJson()).toList(),
       });
       return jobId ?? 'job-unknown';
     } on MissingPluginException {
@@ -129,6 +131,36 @@ class YtdlpService {
       return 'demo-${DateTime.now().millisecondsSinceEpoch}';
     } on PlatformException catch (error) {
       throw YtdlpUnavailable(error.message ?? 'تعذّر بدء التنزيل.');
+    }
+  }
+
+  /// عناصر playlist أو قناة، بنفس أسلوب البحث: `--flat-playlist` على
+  /// `searchWorker` عشان التنزيلات الشغّالة ماتوقفش القايمة.
+  Future<PlaylistInfo> playlist(String url, {int limit = 200}) async {
+    if (_demo) return const PlaylistInfo(title: 'عرض', items: <PlaylistItem>[]);
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>('playlist', {
+        'url': url,
+        'limit': limit,
+      });
+      if (raw == null) throw const YtdlpUnavailable('القائمة مارجّعتش أي حاجة.');
+      if (raw['ok'] != true) {
+        throw YtdlpUnavailable((raw['error'] as String?) ?? 'تعذّر قراءة القائمة.');
+      }
+      final list = raw['items'] as List<dynamic>? ?? const [];
+      return PlaylistInfo(
+        title: (raw['title'] as String?)?.trim().isNotEmpty == true
+            ? raw['title'] as String
+            : 'قائمة',
+        items: list
+            .whereType<Map>()
+            .map((entry) => PlaylistItem.fromMap(Map<String, dynamic>.from(entry)))
+            .toList(),
+      );
+    } on MissingPluginException {
+      throw const YtdlpUnavailable('المحرك غير موصول في هذا البناء.');
+    } on PlatformException catch (error) {
+      throw YtdlpUnavailable(error.message ?? 'تعذّر قراءة القائمة.');
     }
   }
 

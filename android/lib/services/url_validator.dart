@@ -37,6 +37,21 @@ class UrlValidator {
 
   static bool isAllowed(String? raw) => problem(raw) == null;
 
+  /// هل الرابط ده playlist أو قناة؟
+  ///
+  /// العلامات: `list=` في الاستعلام، أو مسار `/playlist`، أو مسار قناة على
+  /// يوتيوب (`/@handle` أو `/channel/` أو `/c/` أو `/user/`). الرابط العادي
+  /// اللي فيه `list=` كجزء من تشغيل قائمة بيتعامل كـplaylist، وده المقصود.
+  static bool looksLikePlaylist(String? raw) {
+    final uri = Uri.tryParse((raw ?? '').trim());
+    if (uri == null || uri.host.isEmpty) return false;
+    if (uri.queryParameters.containsKey('list')) return true;
+    final path = uri.path.toLowerCase();
+    if (path.startsWith('/playlist')) return true;
+    if (path.startsWith('/@')) return true;
+    return path.startsWith('/channel/') || path.startsWith('/c/') || path.startsWith('/user/');
+  }
+
   /// localhost و127/8 و10/8 و172.16/12 و192.168/16 و169.254/16 و::1.
   static bool isLocalOrPrivateHost(String host) {
     var h = host.toLowerCase().trim();

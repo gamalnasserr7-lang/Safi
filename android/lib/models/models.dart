@@ -69,6 +69,7 @@ class DownloadItem {
     this.isAudio = false,
     this.expectedBytes,
     this.stagingKey,
+    this.extras = const <DownloadOption>[],
   });
 
   String id;
@@ -96,6 +97,9 @@ class DownloadItem {
   /// الحجم المتوقع وقت الاختيار. بيتحفظ عشان فحص المساحة يشتغل للعنصر
   /// اللي بيبدأ من الطابور أو بعد ما التطبيق يتقفل ويتفتح.
   int? expectedBytes;
+
+  /// خيارات إضافية بتتنفّذ مع التنزيل: ترجمة، أو جزء محدد من الفيديو.
+  final List<DownloadOption> extras;
 
   /// اسم مجلد التنزيل المؤقت بتاع العنصر.
   ///
@@ -137,6 +141,7 @@ class DownloadItem {
         'isAudio': isAudio,
         'expectedBytes': expectedBytes,
         'stagingKey': stagingKey,
+        'extras': extras.map((option) => option.toJson()).toList(),
       };
 
   /// قراءة متسامحة: أي حقل ناقص أو نوعه غلط بياخد قيمة افتراضية بدل ما
@@ -173,6 +178,12 @@ class DownloadItem {
       isAudio: json['isAudio'] == true,
       expectedBytes: json['expectedBytes'] is num ? (json['expectedBytes'] as num).toInt() : null,
       stagingKey: json['stagingKey'] is String ? json['stagingKey'] as String : null,
+      extras: json['extras'] is List
+          ? (json['extras'] as List)
+              .map(DownloadOption.fromJson)
+              .whereType<DownloadOption>()
+              .toList()
+          : const <DownloadOption>[],
     );
   }
 
@@ -215,6 +226,79 @@ class SearchResult {
       uploader: (map['uploader'] as String?) ?? '',
     );
   }
+}
+
+/// خيار إضافي بيتنفّذ على التنزيل: مفتاح للمحرك وقيمة اختيارية.
+///
+/// الشكل ده عشان يتخزن مع العنصر ويتطبق تاني في التكميل وإعادة المحاولة،
+/// وكمان عشان الفلاجز تتولد في دالة نقية تتختبر.
+class DownloadOption {
+  const DownloadOption(this.key, [this.value]);
+
+  final String key;
+  final String? value;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{'key': key, 'value': value};
+
+  /// قراءة متسامحة: أي عنصر مش مفهوم بيترجع null ويتم تجاهله.
+  static DownloadOption? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final key = raw['key'];
+    if (key is! String || key.trim().isEmpty) return null;
+    final value = raw['value'];
+    return DownloadOption(key, value is String ? value : null);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is DownloadOption && other.key == key && other.value == value;
+
+  @override
+  int get hashCode => Object.hash(key, value);
+
+  @override
+  String toString() => value == null ? key : '$key $value';
+}
+
+/// عنصر واحد في playlist أو قناة.
+class PlaylistItem {
+  const PlaylistItem({
+    required this.id,
+    required this.title,
+    required this.url,
+    this.durationSeconds,
+    this.thumbnailUrl = '',
+  });
+
+  final String id;
+  final String title;
+  final String url;
+  final int? durationSeconds;
+  final String thumbnailUrl;
+
+  factory PlaylistItem.fromMap(Map<String, dynamic> map) {
+    final id = (map['id'] as String?) ?? '';
+    final url = (map['url'] as String?)?.trim() ?? '';
+    return PlaylistItem(
+      id: id,
+      title: (map['title'] as String?)?.trim().isNotEmpty == true
+          ? map['title'] as String
+          : 'بدون عنوان',
+      url: url.isNotEmpty ? url : 'https://www.youtube.com/watch?v=$id',
+      durationSeconds: (map['duration'] as num?)?.toInt(),
+      thumbnailUrl: (map['thumbnail'] as String?) ?? '',
+    );
+  }
+}
+
+/// قائمة عناصر جاية من رابط playlist أو قناة.
+class PlaylistInfo {
+  const PlaylistInfo({required this.title, required this.items});
+
+  final String title;
+  final List<PlaylistItem> items;
+
+  int get totalSeconds => items.fold(0, (sum, item) => sum + (item.durationSeconds ?? 0));
 }
 
 /// إعدادات التطبيق، محفوظة على الجهاز.

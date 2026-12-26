@@ -38,7 +38,7 @@ class HomeScreen extends StatelessWidget {
   final String? error;
   final ValueChanged<String> onUrlChanged;
   final ValueChanged<String> onFetch;
-  final ValueChanged<FormatOption> onStartDownload;
+  final void Function(FormatOption option, List<DownloadOption> extras) onStartDownload;
   final String folder;
   final SaveFolders folders;
   final VoidCallback onFolderTap;

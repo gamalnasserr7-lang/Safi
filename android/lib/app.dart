@@ -19,6 +19,7 @@ import 'services/ytdlp_service.dart';
 import 'theme/app_theme.dart';
 import 'theme/pattern_background.dart';
 import 'widgets/format_sheet.dart';
+import 'widgets/playlist_sheet.dart';
 
 class SafiApp extends StatelessWidget {
   const SafiApp({super.key});
@@ -329,6 +330,89 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     }
   }
 
+  /// قراءة عناصر playlist أو قناة وفتح شيت الاختيار.
+  Future<void> _openPlaylist(String url) async {
+    setState(() {
+      _probing = true;
+      _error = null;
+    });
+    try {
+      final playlist = await _service.playlist(url);
+      if (!mounted) return;
+      if (playlist.items.isEmpty) {
+        setState(() => _error = 'القائمة دي مفيهاش عناصر أقدر أوصلها.');
+        return;
+      }
+      await showPlaylistSheet(
+        context: context,
+        playlist: playlist,
+        onNext: (items) => _pickPlaylistQuality(items),
+      );
+    } on YtdlpUnavailable catch (error) {
+      if (!mounted) return;
+      setState(() => _error = error.message);
+    } finally {
+      if (mounted) setState(() => _probing = false);
+    }
+  }
+
+  /// جودة واحدة لكل عناصر القائمة: بنفحص أول عنصر عشان الشيت يبقى فيه
+  /// الجودات الحقيقية، وبعدها بنضيف الكل للطابور بنفس الاختيار.
+  Future<void> _pickPlaylistQuality(List<PlaylistItem> items) async {
+    if (items.isEmpty) return;
+    setState(() => _probing = true);
+    try {
+      final media = await _service.probe(items.first.url, blockSites: _blockSites);
+      if (!mounted) return;
+      setState(() => _media = media);
+      await showFormatSheet(
+        context: context,
+        media: media,
+        folder: _folder,
+        folders: _folders,
+        onStart: (option, extras) => _enqueuePlaylist(items, option, extras),
+      );
+    } on YtdlpUnavailable catch (error) {
+      if (!mounted) return;
+      _snack(error.message);
+    } finally {
+      if (mounted) setState(() => _probing = false);
+    }
+  }
+
+  /// إضافة عناصر القائمة للطابور بجودة واحدة. كل عنصر بياخد مجلد تنزيل
+  /// مؤقت لوحده، فالتنضيف بعد كل عنصر بيحصل لوحده.
+  void _enqueuePlaylist(
+    List<PlaylistItem> items,
+    FormatOption option,
+    List<DownloadOption> extras,
+  ) {
+    final label = option.kind == FormatKind.audio ? '${option.label} · صوت' : '${option.label} · MP4';
+    setState(() {
+      for (final item in items) {
+        _downloads.add(DownloadItem(
+          id: 'pending-${DateTime.now().microsecondsSinceEpoch}-${_downloads.length}',
+          title: item.title,
+          label: label,
+          phase: DownloadPhase.queued,
+          url: item.url,
+          formatId: option.formatId,
+          height: option.height,
+          kind: option.kind,
+          audioFormat: option.audioFormat,
+          audioQuality: option.audioQuality,
+          isAudio: option.kind == FormatKind.audio,
+          expectedBytes: option.sizeBytes,
+          extras: extras,
+        ));
+      }
+      _tab = 1;
+    });
+    _persistHistory();
+    _pumpQueue();
+    _snack('اتضاف ${items.length} للطابور.');
+  }
+
   /// نص جاي من «مشاركة»: بنطلّع أول رابط منه، وبعد الفحص بنفتح شيت الجودة
   /// على طول عشان المستخدم مايعملش خطوة زيادة.
   void _handleShared(String text) {
@@ -396,6 +480,11 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       });
       return;
     }
+    // playlist أو قناة: مسار تاني خالص، شيت اختيار وبعدها جودة واحدة للكل.
+    if (UrlValidator.looksLikePlaylist(url)) {
+      await _openPlaylist(url);
+      return;
+    }
     setState(() {
       _probing = true;
       _error = null;
@@ -416,7 +505,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _startDownload(FormatOption option) async {
+  Future<void> _startDownload(FormatOption option, List<DownloadOption> extras) async {
     final media = _media;
     if (media == null) return;
     final item = DownloadItem(
@@ -433,6 +522,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       audioQuality: option.audioQuality,
       isAudio: option.kind == FormatKind.audio,
       expectedBytes: option.sizeBytes,
+      extras: extras,
     );
     // العنصر بيتضاف في آخر القائمة، فترتيب القائمة هو ترتيب الطابور.
     setState(() => _downloads.add(item));
@@ -461,6 +551,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         expectedBytes: option.sizeBytes,
         stagingKey: stagingKey,
         resume: resume,
+        extras: item.extras,
       );
       if (!mounted) return;
       setState(() => item.id = jobId);

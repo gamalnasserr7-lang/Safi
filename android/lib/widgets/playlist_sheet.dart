@@ -18,7 +18,13 @@ Future<void> showPlaylistSheet({
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
+    useSafeArea: true,
     backgroundColor: Colors.transparent,
+    // فتح وقفل أسرع من الافتراضي، عشان الإحساس يبقى فوري.
+    sheetAnimationStyle: const AnimationStyle(
+      duration: Duration(milliseconds: 200),
+      reverseDuration: Duration(milliseconds: 150),
+    ),
     builder: (sheetContext) {
       return StatefulBuilder(
         builder: (context, setSheetState) {

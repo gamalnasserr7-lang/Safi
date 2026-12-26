@@ -629,6 +629,13 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     if (!opened) _snack('مش لاقي الملف على الجهاز، يمكن اتمسح.');
   }
 
+  /// فتح مجلد الملف في تطبيق الملفات: فيديو في Movies/Safi أو صوت في
+  /// Music/Safi، حسب نوع العنصر.
+  Future<void> _openFolder(DownloadItem item) async {
+    final opened = await _service.openFolder(isAudio: item.isAudio);
+    if (!opened) _snack('مش لاقي تطبيق على الجهاز يفتح المجلد.');
+  }
+
   /// مشاركة الملف اللي خلص مع تطبيق تاني.
   Future<void> _shareItem(DownloadItem item) async {
     final path = item.savedPath;
@@ -676,6 +683,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
 
   void _snack(String message) {
     if (!mounted) return;
+    // قصير وسريع: الرسالة بتظهر على طول، وبتقعد ١.٨ ثانية، وبتشيل اللي
+    // قبلها بدل ما يستنى دوره.
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
@@ -683,6 +692,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
           content: Text(message, style: const TextStyle(fontSize: 12.5)),
           backgroundColor: const Color(0xFF1B1C1F),
           behavior: SnackBarBehavior.floating,
+          duration: const Duration(milliseconds: 1800),
+          elevation: 0,
+          margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         ),
       );
   }
@@ -865,6 +878,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
                 onRetry: _retry,
                 onOpen: _openItem,
                 onShare: _shareItem,
+                onOpenFolder: _openFolder,
                 onPause: _pauseDownload,
                 onResume: _resumeDownload,
                 onMoveUp: (item) => _moveQueued(item, -1),

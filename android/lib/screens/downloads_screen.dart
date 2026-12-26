@@ -15,6 +15,7 @@ class DownloadsScreen extends StatefulWidget {
     required this.onRetry,
     required this.onOpen,
     required this.onShare,
+    required this.onOpenFolder,
     required this.onPause,
     required this.onResume,
     required this.onMoveUp,
@@ -30,6 +31,7 @@ class DownloadsScreen extends StatefulWidget {
   final ValueChanged<DownloadItem> onRetry;
   final ValueChanged<DownloadItem> onOpen;
   final ValueChanged<DownloadItem> onShare;
+  final ValueChanged<DownloadItem> onOpenFolder;
   final ValueChanged<DownloadItem> onPause;
   final ValueChanged<DownloadItem> onResume;
   final ValueChanged<DownloadItem> onMoveUp;
@@ -115,6 +117,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                         onRetry: () => widget.onRetry(item),
                         onOpen: () => widget.onOpen(item),
                         onShare: () => widget.onShare(item),
+                        onOpenFolder: () => widget.onOpenFolder(item),
                         onPause: () => widget.onPause(item),
                         onResume: () => widget.onResume(item),
                         onMoveUp: widget.canMoveUp(item) ? () => widget.onMoveUp(item) : null,

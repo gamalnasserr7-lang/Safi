@@ -18,6 +18,7 @@ class DownloadRow extends StatelessWidget {
     this.onRetry,
     this.onOpen,
     this.onShare,
+    this.onOpenFolder,
     this.onPause,
     this.onResume,
     this.onMoveUp,
@@ -30,6 +31,7 @@ class DownloadRow extends StatelessWidget {
   final VoidCallback? onRetry;
   final VoidCallback? onOpen;
   final VoidCallback? onShare;
+  final VoidCallback? onOpenFolder;
 
   /// إيقاف مؤقت وتكميل. بيظهروا للشغّال والمتوقف بالترتيب.
   final VoidCallback? onPause;
@@ -387,33 +389,45 @@ class DownloadRow extends StatelessWidget {
       );
     }
     if (item.phase == DownloadPhase.done) {
-      return Row(
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(
-            child: _CompactButton(
-              icon: Icons.play_arrow,
-              label: 'فتح',
-              color: SafiColors.gold,
-              onTap: onOpen,
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: _CompactButton(
+                  icon: Icons.play_arrow,
+                  label: 'فتح',
+                  color: SafiColors.gold,
+                  onTap: onOpen,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: _CompactButton(
+                  icon: Icons.ios_share,
+                  label: 'مشاركة',
+                  color: SafiColors.muted,
+                  onTap: onShare,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: _CompactButton(
+                  icon: Icons.folder_open,
+                  label: 'المجلد',
+                  color: SafiColors.muted,
+                  onTap: onOpenFolder,
+                ),
+              ),
+            ],
           ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: _CompactButton(
-              icon: Icons.ios_share,
-              label: 'مشاركة',
-              color: SafiColors.muted,
-              onTap: onShare,
-            ),
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: _CompactButton(
-              icon: Icons.delete_outline,
-              label: 'حذف',
-              color: SafiColors.muted,
-              onTap: onRemove,
-            ),
+          const SizedBox(height: 6),
+          _CompactButton(
+            icon: Icons.delete_outline,
+            label: 'حذف من القائمة',
+            color: SafiColors.muted,
+            onTap: onRemove,
           ),
         ],
       );

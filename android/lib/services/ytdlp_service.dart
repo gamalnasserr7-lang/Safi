@@ -24,6 +24,26 @@ class SaveFolders {
   static const SaveFolders fallback = SaveFolders(video: 'Movies/Safi', audio: 'Music/Safi');
 }
 
+/// المساحة على الجهاز، بالبايت.
+class StorageSpace {
+  const StorageSpace({required this.freeBytes, required this.totalBytes});
+
+  final int freeBytes;
+  final int totalBytes;
+
+  /// القيمة اللي بنستعملها لما القراءة تفشل.
+  static const StorageSpace unknown = StorageSpace(freeBytes: 0, totalBytes: 0);
+
+  bool get isKnown => totalBytes > 0;
+
+  /// نسبة المستخدم من المساحة الكلية، بين ٠ و١.
+  double get usedFraction {
+    if (totalBytes <= 0) return 0;
+    final used = (totalBytes - freeBytes) / totalBytes;
+    return used.isFinite ? used.clamp(0.0, 1.0).toDouble() : 0;
+  }
+}
+
 /// نتيجة محاولة تحديث محرك yt-dlp من داخل التطبيق.
 class EngineUpdate {
   const EngineUpdate({required this.ok, this.status, this.version, this.error});
@@ -317,6 +337,35 @@ class YtdlpService {
     } on MissingPluginException {
       _demo = true;
       return 'Download/Safi';
+    }
+  }
+
+  /// فتح مجلد الملفات في تطبيق الملفات: Movies/Safi للفيديو أو Music/Safi
+  /// للصوت. بيرجّع false لو مفيش تطبيق على الجهاز بيفتح المجلد.
+  Future<bool> openFolder({required bool isAudio}) async {
+    if (_demo) return true;
+    try {
+      return await _channel.invokeMethod<bool>('openFolder', {'isAudio': isAudio}) ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// المساحة الفاضية والكلية. بترجّع `unknown` لو القناة مش موصولة أو
+  /// القراءة فشلت، والواجهة بتقول «غير معروف» بدل ما تعرض أرقام غلط.
+  Future<StorageSpace> storage() async {
+    if (_demo) return const StorageSpace(freeBytes: 12 * 1024 * 1024 * 1024, totalBytes: 64 * 1024 * 1024 * 1024);
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>('storage');
+      if (raw == null || raw['ok'] != true) return StorageSpace.unknown;
+      final free = raw['free'];
+      final total = raw['total'];
+      if (free is! num || total is! num || total <= 0) return StorageSpace.unknown;
+      return StorageSpace(freeBytes: free.toInt(), totalBytes: total.toInt());
+    } catch (_) {
+      return StorageSpace.unknown;
     }
   }
 

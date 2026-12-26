@@ -33,6 +33,12 @@ ThemeData buildTheme() {
       elevation: 0,
       centerTitle: false,
     ),
-    splashFactory: InkSparkle.splashFactory,
+    // Ripple أخف من Sparkle على الأجهزة الضعيفة، فالتفاعل بيحس أسرع.
+    splashFactory: InkRipple.splashFactory,
+    pageTransitionsTheme: const PageTransitionsTheme(
+      builders: <TargetPlatform, PageTransitionsBuilder>{
+        TargetPlatform.android: FadeForwardsPageTransitionsBuilder(),
+      },
+    ),
   );
 }

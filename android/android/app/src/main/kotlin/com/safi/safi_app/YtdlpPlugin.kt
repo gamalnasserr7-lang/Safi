@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.os.Environment
 import android.os.StatFs
@@ -133,6 +134,8 @@ class YtdlpPlugin(
             "installApk" -> installApk(call, result)
             "defaultFolder" -> defaultFolderSafe(result)
             "saveFolders" -> saveFoldersSafe(result)
+            "storage" -> storage(result)
+            "openFolder" -> openFolder(call.argument<Boolean>("isAudio") ?: false, result)
             else -> result.notImplemented()
         }
     }
@@ -585,6 +588,73 @@ class YtdlpPlugin(
         } catch (t: Throwable) {
             result.success("Download/Safi")
         }
+    }
+
+    /// فتح مجلد الملفات في تطبيق الملفات على الجهاز.
+    ///
+    /// بنجرّب الأول مجلد MediaStore نفسه عن طريق DocumentsProvider (ده اللي
+    /// بيفتح تطبيق «الملفات» على المجلد بالظبط)، ولو الجهاز مش عنده، بنفتح
+    /// مجموعة الفيديو أو الصوت في المعرض أو تطبيق الموسيقى.
+    private fun openFolder(isAudio: Boolean, result: MethodChannel.Result) {
+        val folder = if (isAudio) "Music/Safi" else "Movies/Safi"
+        val attempts = listOf<() -> Unit>(
+            {
+                val uri = DocumentsContract.buildDocumentUri(
+                    "com.android.externalstorage.documents",
+                    "primary:$folder",
+                )
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, DocumentsContract.Document.MIME_TYPE_DIR)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                )
+            },
+            {
+                val collection = if (isAudio) {
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                } else {
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                }
+                val mime = if (isAudio) "vnd.android.cursor.dir/audio" else "vnd.android.cursor.dir/video"
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(collection, mime)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+            },
+        )
+        for (attempt in attempts) {
+            try {
+                attempt()
+                result.success(true)
+                return
+            } catch (t: Throwable) {
+                // جرّب اللي بعده.
+            }
+        }
+        result.success(false)
+    }
+
+    /// المساحة الفاضية والكلية على مساحة التطبيق الخارجية.
+    ///
+    /// StatFs على نفس المجلد اللي التنزيل بيتم فيه، فالرقم اللي المستخدم
+    /// شايفه هو اللي بيتأثر بالتنزيل فعلًا.
+    private fun storage(result: MethodChannel.Result) {
+        val payload: Map<String, Any?> = try {
+            val path = context.getExternalFilesDir(null)?.absolutePath ?: context.filesDir.absolutePath
+            val stats = StatFs(path)
+            mapOf(
+                "ok" to true,
+                "free" to stats.availableBytes,
+                "total" to stats.totalBytes,
+                "error" to null,
+            )
+        } catch (t: Throwable) {
+            mapOf("ok" to false, "free" to 0L, "total" to 0L, "error" to describe(t))
+        }
+        result.success(payload)
     }
 
     /// أسماء مكان الحفظ اللي المستخدم بيدوّر فيه فعليًا.

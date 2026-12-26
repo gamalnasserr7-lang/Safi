@@ -227,6 +227,10 @@ class SettingsScreen extends StatelessWidget {
             ],
           ),
         ),
+        const _Group(
+          title: 'المساحة',
+          children: [StorageCard()],
+        ),
         _Group(
           title: 'التنزيل',
           children: [
@@ -739,6 +743,108 @@ class _SwitchRow extends StatelessWidget {
             inactiveThumbColor: Colors.white,
             inactiveTrackColor: const Color(0xFF33363B),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// كارت المساحة: الفاضي والكلي، وشريط بيوضّح المستخدم من الكل.
+///
+/// بيقرا من الجانب الأصلي (StatFs على مساحة التطبيق) لما يظهر، وبيقدر
+/// يحدّث نفسه من زرار صغير، فمابيحتاجش إعادة تشغيل التطبيق.
+class StorageCard extends StatefulWidget {
+  const StorageCard({super.key, this.loader});
+
+  /// طريقة القراءة. الافتراضي الجانب الأصلي، والاختبارات بتقدر تحقن أرقام.
+  final Future<StorageSpace> Function()? loader;
+
+  @override
+  State<StorageCard> createState() => _StorageCardState();
+}
+
+class _StorageCardState extends State<StorageCard> {
+  final YtdlpService _service = YtdlpService();
+  StorageSpace _space = StorageSpace.unknown;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    if (mounted) setState(() => _loading = true);
+    final space = await (widget.loader?.call() ?? _service.storage());
+    if (!mounted) return;
+    setState(() {
+      _space = space;
+      _loading = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final known = _space.isKnown;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: SafiColors.line)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text('المساحة على الجهاز', style: TextStyle(fontSize: 12.5)),
+              ),
+              if (_loading)
+                const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: SafiColors.gold),
+                )
+              else
+                InkWell(
+                  onTap: _load,
+                  borderRadius: BorderRadius.circular(99),
+                  child: const Padding(
+                    padding: EdgeInsets.all(4),
+                    child: Icon(Icons.refresh, size: 16, color: SafiColors.muted),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            known
+                ? 'فاضي ${formatBytes(_space.freeBytes)} من ${formatBytes(_space.totalBytes)}'
+                : 'المساحة غير معروفة على الجهاز ده.',
+            style: TextStyle(
+              fontSize: known ? 12.5 : 11,
+              fontWeight: known ? FontWeight.w800 : FontWeight.w400,
+              color: known ? SafiColors.gold : SafiColors.muted,
+            ),
+          ),
+          if (known) ...[
+            const SizedBox(height: 8),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(99),
+              child: LinearProgressIndicator(
+                value: _space.usedFraction,
+                minHeight: 7,
+                backgroundColor: const Color(0xFF2A2C30),
+                valueColor: const AlwaysStoppedAnimation<Color>(SafiColors.gold),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'المستخدم ${(_space.usedFraction * 100).round()}% · الفاضي ${formatBytes(_space.freeBytes)}',
+              style: const TextStyle(fontSize: 10.5, color: SafiColors.muted),
+            ),
+          ],
         ],
       ),
     );

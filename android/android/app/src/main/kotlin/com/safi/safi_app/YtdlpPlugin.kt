@@ -151,6 +151,21 @@ class YtdlpPlugin(
         }
     }
 
+    /// أخطاء معناها إن المشكلة في الفيديو نفسه مش في طريقة التنزيل.
+    private fun hopeless(message: String?): Boolean {
+        val text = message?.lowercase() ?: return false
+        return listOf(
+            "private video",
+            "video unavailable",
+            "not available in your country",
+            "geo restricted",
+            "sign in to confirm",
+            "http error 404",
+            "is not a valid url",
+            "unsupported url",
+        ).any { text.contains(it) }
+    }
+
     /// بيفك أركايف ffmpeg (حوالي ٣٥ م.ب) قبل تشغيل المحرك.
     ///
     /// المكتبة نفسها هي اللي بتقول للمحرك مكان ffmpeg (`--ffmpeg-location` في
@@ -907,9 +922,9 @@ class YtdlpPlugin(
                 ensureInit()
                 // الطلب بيتبني في دالة محلية لأننا ممكن نعيد المحاولة بملف
                 // واحد جاهز لو الدمج فشل.
-                fun makeRequest(forceSingle: Boolean): YoutubeDLRequest {
+                fun makeRequest(forceSingle: Boolean, outDir: File): YoutubeDLRequest {
                     val request = YoutubeDLRequest(target)
-                    request.addOption("-o", File(staging, "%(title).150B [%(id)s].%(ext)s").absolutePath)
+                    request.addOption("-o", File(outDir, "%(title).150B [%(id)s].%(ext)s").absolutePath)
                     request.addOption("--no-playlist")
                     request.addOption("--newline")
                     request.addOption("--windows-filenames")
@@ -991,17 +1006,35 @@ class YtdlpPlugin(
                     }
                 }
 
-                var usedFallback = false
+                /// ملفات المحاولة اللي خلصت فعلًا (من غير المؤقتات).
+                fun stagedFiles(dir: File): List<File> =
+                    dir.listFiles()?.filter {
+                        it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl")
+                    } ?: emptyList()
+
+                // المحاولة الأولى: اللي المستخدم اختاره بالظبط.
+                var firstError: Throwable? = null
                 try {
-                    runRequest(makeRequest(false))
-                } catch (merge: Throwable) {
-                    // فشل الدمج مش فشل تنزيل: الملفين اتنزّلوا خلاص والمشكلة في
-                    // خطوة التجميع. بدل ما نرجّع للمستخدم فشل، بنحاول تاني
-                    // بملف واحد جاهز: جودة أقل شوية بس الملف بيتنزّل ويفتح.
-                    val stopped = stoppedJobs[jobId] != null
-                    if (stopped || !looksLikePostprocessing(merge.message)) throw merge
-                    clearStaging(staging)
-                    usedFallback = true
+                    runRequest(makeRequest(false, staging))
+                } catch (t: Throwable) {
+                    // المستخدم وقف: ده مش فشل، ومفيش داعي لأي محاولة تانية.
+                    if (stoppedJobs[jobId] != null) throw t
+                    firstError = t
+                }
+
+                // لو المشكلة في الفيديو نفسه (خاص، محجوب، مش موجود)، إعادة
+                // المحاولة بملف واحد مش هتغيّر حاجة، فبنرجّع الفشل على طول.
+                if (firstError != null && hopeless(firstError.message)) throw firstError
+
+                // المحاولة التانية (ملف واحد جاهز، من غير دمج ولا ffmpeg) لما:
+                // ١) المحاولة الأولى تفشل، أو
+                // ٢) الفيديو ينزل ستريمين منفصلين لأن الدمج مش متاح — وده
+                //    مش ملف يتفتح، فبنعتبره فشل حتى لو yt-dlp رجّع نجاح.
+                val single = File(staging, "single")
+                val needsFallback = firstError != null ||
+                    (mode != "audio" && stagedFiles(staging).size != 1)
+                if (needsFallback) {
+                    single.mkdirs()
                     emit(
                         mapOf(
                             "jobId" to jobId,
@@ -1011,15 +1044,26 @@ class YtdlpPlugin(
                             "fallback" to true,
                         )
                     )
-                    runRequest(makeRequest(true))
+                    try {
+                        runRequest(makeRequest(true, single))
+                    } catch (t: Throwable) {
+                        if (stoppedJobs[jobId] != null) throw t
+                        // الاحتياطي فشل كمان: لو فيه أي ملف من المحاولة الأولى
+                        // بننشره، ومابنرجّعش فشل غير لما مفيش أي ملف خالص.
+                        if (stagedFiles(staging).isEmpty() && stagedFiles(single).isEmpty()) {
+                            throw firstError ?: t
+                        }
+                    }
                 }
 
-                // ننقل كل ملف نزلناه للمكان العام، ونرجّع مساره النهائي.
+                // ننقل اللي نزل للمكان العام، ونرجّع مساره النهائي.
+                val publishFrom = if (stagedFiles(single).isNotEmpty()) single else staging
                 val published = mutableListOf<String>()
-                staging.listFiles()?.forEach { file ->
-                    if (file.isFile && !file.name.endsWith(".part") && !file.name.endsWith(".ytdl")) {
-                        published.add(MediaStoreSaver.publish(context, file, isAudio))
-                    }
+                stagedFiles(publishFrom).forEach { file ->
+                    published.add(MediaStoreSaver.publish(context, file, isAudio))
+                }
+                if (published.isEmpty()) {
+                    throw firstError ?: IllegalStateException("التنزيل خلص من غير أي ملف.")
                 }
 
                 emit(
@@ -1028,9 +1072,6 @@ class YtdlpPlugin(
                         "status" to "done",
                         "percent" to 100.0,
                         "files" to published,
-                        // الملف نزل بجودة أقل لأن الدمج فشل: الواجهة بتقول ده
-                        // للمستخدم بدل ما تسيبه يفتكر إنه أخد اللي اختاره.
-                        "fallback" to usedFallback,
                     )
                 )
             } catch (error: Throwable) {
@@ -1108,30 +1149,6 @@ class YtdlpPlugin(
             // لو القياس فشل مابنمنعش التنزيل.
             null
         }
-    }
-
-    /// بيمسح محتوى مجلد التنزيل المؤقت قبل محاولة تانية.
-    private fun clearStaging(staging: File) {
-        try {
-            staging.listFiles()?.forEach { it.deleteRecursively() }
-        } catch (t: Throwable) {
-            // مش مشكلة: المحاولة التانية بتكتب فوق اللي موجود.
-        }
-    }
-
-    /// هل الخطأ جاي من خطوة الدمج/التحويل مش من التنزيل نفسه؟
-    private fun looksLikePostprocessing(message: String?): Boolean {
-        val text = message?.lowercase() ?: return false
-        return listOf(
-            "postprocessing",
-            "post-processing",
-            "ffmpeg",
-            "ffprobe",
-            "merger",
-            "conversion failed",
-            "could not write header",
-            "codec not currently supported",
-        ).any { text.contains(it) }
     }
 
     /// فحص الشبكة قبل التنزيل. بيرجّع سبب عربي أو null لو الوضع سليم.

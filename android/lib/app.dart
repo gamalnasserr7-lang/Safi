@@ -289,7 +289,6 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       }
       return;
     }
-    final fellBack = event['fallback'] == true;
     setState(() {
       final item = _downloads[index];
       item.percent = (event['percent'] as num?)?.toDouble() ?? item.percent;
@@ -316,9 +315,6 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         item.etaSeconds = null;
       }
     });
-    if (fellBack && _downloads[index].phase == DownloadPhase.done) {
-      _snack('الملف نزل بجودة أقل لأن دمج الصوت مع الصورة مش متاح على الجهاز.');
-    }
     final phase = _downloads[index].phase;
     if (phase != DownloadPhase.running) {
       _persistHistory();

@@ -18,6 +18,10 @@ class DownloadRow extends StatelessWidget {
     this.onRetry,
     this.onOpen,
     this.onShare,
+    this.onPause,
+    this.onResume,
+    this.onMoveUp,
+    this.onMoveDown,
   });
 
   final DownloadItem item;
@@ -26,6 +30,14 @@ class DownloadRow extends StatelessWidget {
   final VoidCallback? onRetry;
   final VoidCallback? onOpen;
   final VoidCallback? onShare;
+
+  /// إيقاف مؤقت وتكميل. بيظهروا للشغّال والمتوقف بالترتيب.
+  final VoidCallback? onPause;
+  final VoidCallback? onResume;
+
+  /// تحريك العنصر في الطابور. بيظهر بس للعناصر اللي في الانتظار.
+  final VoidCallback? onMoveUp;
+  final VoidCallback? onMoveDown;
 
   @override
   Widget build(BuildContext context) {
@@ -78,7 +90,9 @@ class DownloadRow extends StatelessWidget {
 
   Widget _headline({required bool failed, required bool active}) {
     final (label, color) = switch (item.phase) {
+      DownloadPhase.queued => ('في الانتظار', SafiColors.muted),
       DownloadPhase.running => ('تنزيل', SafiColors.gold),
+      DownloadPhase.paused => ('متوقف', SafiColors.gold),
       DownloadPhase.done => ('تم', SafiColors.green),
       DownloadPhase.failed => ('فشل', SafiColors.red),
       DownloadPhase.cancelled => ('ملغي', SafiColors.muted),
@@ -281,11 +295,75 @@ class DownloadRow extends StatelessWidget {
 
   Widget _actions({required bool failed, required bool active}) {
     if (active) {
-      return _RowButton(
-        icon: Icons.stop_circle_outlined,
-        label: 'إلغاء التنزيل',
-        color: SafiColors.gold,
-        onTap: onCancel,
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _RowButton(
+            icon: Icons.pause_circle_outline,
+            label: 'إيقاف مؤقت',
+            color: SafiColors.gold,
+            onTap: onPause,
+          ),
+          const SizedBox(height: 6),
+          _RowButton(
+            icon: Icons.stop_circle_outlined,
+            label: 'إلغاء التنزيل',
+            color: SafiColors.muted,
+            onTap: onCancel,
+          ),
+        ],
+      );
+    }
+    if (item.isPaused) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _RowButton(
+            icon: Icons.play_arrow,
+            label: 'استكمال',
+            color: SafiColors.gold,
+            onTap: onResume,
+          ),
+          const SizedBox(height: 6),
+          _RowButton(
+            icon: Icons.delete_outline,
+            label: 'حذف من القائمة',
+            color: SafiColors.muted,
+            onTap: onRemove,
+          ),
+        ],
+      );
+    }
+    if (item.isQueued) {
+      return Row(
+        children: [
+          Expanded(
+            child: _CompactButton(
+              icon: Icons.arrow_upward,
+              label: 'قدّم',
+              color: SafiColors.gold,
+              onTap: onMoveUp,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: _CompactButton(
+              icon: Icons.arrow_downward,
+              label: 'أخّر',
+              color: SafiColors.muted,
+              onTap: onMoveDown,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: _CompactButton(
+              icon: Icons.delete_outline,
+              label: 'حذف',
+              color: SafiColors.muted,
+              onTap: onRemove,
+            ),
+          ),
+        ],
       );
     }
     if (failed) {
@@ -350,6 +428,10 @@ class DownloadRow extends StatelessWidget {
 
   String _subtitle() {
     switch (item.phase) {
+      case DownloadPhase.queued:
+        return 'مستني دوره في الطابور.';
+      case DownloadPhase.paused:
+        return 'متوقف مؤقتًا عند ${item.percent.toStringAsFixed(0)}%، والتكميل بيكمّل من نفس النقطة.';
       case DownloadPhase.running:
         final parts = <String>[
           '${item.percent.toStringAsFixed(0)}%',

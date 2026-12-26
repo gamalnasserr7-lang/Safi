@@ -104,6 +104,8 @@ class YtdlpService {
     bool wifiOnly = false,
     bool blockSites = true,
     int? expectedBytes,
+    String? stagingKey,
+    bool resume = false,
   }) async {
     if (_demo) return 'demo-${DateTime.now().millisecondsSinceEpoch}';
     try {
@@ -118,6 +120,8 @@ class YtdlpService {
         'audioFormat': option.audioFormat,
         'audioQuality': option.audioQuality,
         'folder': folder,
+        'stagingKey': stagingKey,
+        'resume': resume,
       });
       return jobId ?? 'job-unknown';
     } on MissingPluginException {
@@ -252,6 +256,17 @@ class YtdlpService {
   }
 
   String? _deviceLabel;
+
+  /// إيقاف مؤقت: بيوقف العملية ويسيب مجلد التنزيل المؤقت مكانه، عشان
+  /// التكميل يكمّل من نفس النقطة بدل ما يبدأ من الأول.
+  Future<void> pause(String jobId) async {
+    if (_demo) return;
+    try {
+      await _channel.invokeMethod<void>('pause', {'jobId': jobId});
+    } on MissingPluginException {
+      // المحرك غير موصول: مفيش عملية نشطة أصلًا.
+    }
+  }
 
   Future<void> cancel(String jobId) async {
     if (_demo) return;

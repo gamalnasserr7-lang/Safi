@@ -54,6 +54,13 @@ class YtdlpPlugin(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
 
+    /// التنزيلات بتشتغل على pool حقيقي.
+    ///
+    /// الطابور في الواجهة بيسمح بحد أقصى ٣ تنزيلات في نفس الوقت، ولو كلهم
+    /// على ثريد واحد الرقم ده مالوش معنى: كل عملية بتنزّل في عملية yt-dlp
+    /// لوحدها، فمفيش سبب يخلّيهم يستنوا بعض. البحث ليه ثريد لوحده أصلًا.
+    private val downloadPool = Executors.newFixedThreadPool(MAX_PARALLEL_DOWNLOADS)
+
     /// ثريد تاني للبحث.
     ///
     /// البحث والـprobe والتنزيل كلهم على نفس المكتبة، ولو استخدموا نفس الثريد
@@ -62,14 +69,32 @@ class YtdlpPlugin(
     private var events: EventChannel.EventSink? = null
     private var initialized = false
 
+    /// العمليات الشغّالة دلوقتي. الخدمة الأمامية بتفضل عايشة طول ما فيها واحدة،
+    /// وبعد آخر واحدة بتتقفل.
+    private val activeJobs = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+    /// العمليات اللي وقفها المستخدم، وسبب الوقفة: "paused" أو "cancelled".
+    ///
+    /// محتاجينها عشان نعرف نفرّق بين الفشل الحقيقي ووقف المستخدم، ونعرف
+    /// مجلد التنزيل المؤقت يتشال ولا يفضل للتكميل.
+    private val stoppedJobs = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     private companion object {
         /// مجلدات التنزيل المؤقتة الأقدم من كده بتتمسح عند بدء التطبيق.
         const val STAGING_MAX_AGE_MS = 24L * 60 * 60 * 1000
+
+        /// أقصى عدد تنزيلات في نفس الوقت. الواجهة بتحصر الاختيار في ١ إلى ٥،
+        /// والرقم هنا لازم يفضل مساوي أو أكبر.
+        const val MAX_PARALLEL_DOWNLOADS = 5
+
     }
 
     fun register() {
         methodChannel.setMethodCallHandler(this)
         eventChannel.setStreamHandler(this)
+        // زرار «إلغاء» في الإشعار بيرجع هنا، لأن الـplugin هو اللي عارف
+        // العمليات الشغّالة.
+        DownloadCancelBridge.handler = { jobId -> cancelFromNotification(jobId) }
     }
 
     override fun onListen(arguments: Any?, sink: EventChannel.EventSink?) {
@@ -85,6 +110,7 @@ class YtdlpPlugin(
             "probe" -> probe(call, result)
             "download" -> download(call, result)
             "cancel" -> cancel(call.argument<String>("jobId"), result)
+            "pause" -> pause(call.argument<String>("jobId"), result)
             "search" -> search(call, result)
             "openFile" -> openFile(call, result)
             "shareFile" -> shareFile(call, result)
@@ -100,6 +126,7 @@ class YtdlpPlugin(
         }
     }
 
+    @Synchronized
     private fun ensureInit() {
         if (!initialized) {
             YoutubeDL.getInstance().init(context)
@@ -677,7 +704,14 @@ class YtdlpPlugin(
 
         // بننزّل في مساحة التطبيق الأول (مضمونة على كل النسخ)، وبعد ما يخلص
         // بننقله لـMediaStore عشان يبان في الجاليري أو تطبيق الموسيقى.
-        val staging = File(stagingRoot(), System.currentTimeMillis().toString())
+        //
+        // اسم المجلد بييجي من الواجهة، فالتكميل بعد الإيقاف المؤقت (أو بعد
+        // إعادة تشغيل التطبيق) بيرجع لنفس المجلد بدل ما يبدأ من الأول.
+        val resume = call.argument<Boolean>("resume") ?: false
+        val requestedKey = call.argument<String>("stagingKey")
+        val stagingKey = requestedKey?.takeIf { it.matches(Regex("[0-9]{6,20}")) }
+            ?: System.currentTimeMillis().toString()
+        val staging = File(stagingRoot(), stagingKey)
         staging.mkdirs()
 
         val jobId = UUID.randomUUID().toString()
@@ -688,9 +722,10 @@ class YtdlpPlugin(
         requestNotificationPermission()
 
         // خدمة أمامية: التنزيل بيكمّل والشاشة مقفولة.
+        activeJobs.add(jobId)
         DownloadService.start(context, jobId)
 
-        worker.execute {
+        downloadPool.execute {
             try {
                 ensureInit()
                 val request = YoutubeDLRequest(target)
@@ -698,6 +733,9 @@ class YtdlpPlugin(
                 request.addOption("--no-playlist")
                 request.addOption("--newline")
                 request.addOption("--windows-filenames")
+                // تكميل: نفس مجلد التنزيل المؤقت، وyt-dlp بيكمّل من آخر
+                // بايت اتكتب بدل ما يعيد من الأول.
+                if (resume) request.addOption("--continue")
                 // "--" بيقفل قراءة الأوبشنز، فأي حاجة بعدها رابط وخلاص. حتى لو
                 // الرابط بدأ بشرطة مش هيتقرأ كـflag. (buildCommand بيحط
                 // الأوبشنز الأول وبعدها الروابط، فالترتيب هنا صح.)
@@ -737,7 +775,7 @@ class YtdlpPlugin(
                     val percent = progress.toInt().coerceIn(0, 100)
                     if (percent != lastNotified && percent % 2 == 0) {
                         lastNotified = percent
-                        DownloadService.update(context, jobId, percent)
+                        DownloadService.update(context, jobId, percent, etaInSeconds)
                     }
                 }
 
@@ -758,19 +796,29 @@ class YtdlpPlugin(
                     )
                 )
             } catch (error: Throwable) {
-                emit(
-                    mapOf(
-                        "jobId" to jobId,
-                        "status" to "error",
-                        "message" to (error.message ?: "فشل التنزيل."),
+                val stopReason = stoppedJobs[jobId]
+                if (stopReason != null) {
+                    // وقف المستخدم بيفصل العملية، وده مش فشل.
+                    emit(mapOf("jobId" to jobId, "status" to stopReason))
+                } else {
+                    emit(
+                        mapOf(
+                            "jobId" to jobId,
+                            "status" to "error",
+                            "message" to (error.message ?: "فشل التنزيل."),
+                        )
                     )
-                )
+                }
             } finally {
-                DownloadService.stop(context)
-                try {
-                    staging.deleteRecursively()
-                } catch (t: Throwable) {
-                    // ملفات مؤقتة، مش مشكلة لو فضلت.
+                activeJobs.remove(jobId)
+                if (activeJobs.isEmpty()) DownloadService.stop(context)
+                // المتوقف مؤقتًا بيسيب مجلده، والباقي بيتنضف.
+                if (stoppedJobs.remove(jobId) != "paused") {
+                    try {
+                        staging.deleteRecursively()
+                    } catch (t: Throwable) {
+                        // ملفات مؤقتة، مش مشكلة لو فضلت.
+                    }
                 }
             }
         }
@@ -854,16 +902,45 @@ class YtdlpPlugin(
         }
     }
 
+    /// إيقاف مؤقت: بنعلّم العملية إنها متوقفة (فمجلدها يفضل)، وبعدها بنفصلها.
+    /// التكميل بعد كده بينادي download تاني بنفس stagingKey وresume=true.
+    private fun pause(jobId: String?, result: MethodChannel.Result) {
+        if (jobId.isNullOrBlank()) {
+            result.error("BAD_JOB", "رقم العملية فاضي.", null)
+            return
+        }
+        stoppedJobs[jobId] = "paused"
+        try {
+            YoutubeDL.getInstance().destroyProcessById(jobId)
+            result.success(null)
+        } catch (error: Throwable) {
+            stoppedJobs.remove(jobId)
+            result.error("PAUSE_FAILED", error.message, null)
+        }
+    }
+
     private fun cancel(jobId: String?, result: MethodChannel.Result) {
         if (jobId.isNullOrBlank()) {
             result.error("BAD_JOB", "رقم العملية فاضي.", null)
             return
         }
+        stoppedJobs[jobId] = "cancelled"
         try {
             YoutubeDL.getInstance().destroyProcessById(jobId)
             result.success(null)
         } catch (error: Throwable) {
             result.error("CANCEL_FAILED", error.message, null)
+        }
+    }
+
+    /// إلغاء من زرار الإشعار: نفس مسار الإلغاء من التطبيق، عشان العنصر
+    /// يتعلّم «ملغي» مش «فشل»، والخدمة الأمامية تقفل صح.
+    private fun cancelFromNotification(jobId: String) {
+        stoppedJobs[jobId] = "cancelled"
+        try {
+            YoutubeDL.getInstance().destroyProcessById(jobId)
+        } catch (t: Throwable) {
+            // العملية خلصت قبل كده.
         }
     }
 

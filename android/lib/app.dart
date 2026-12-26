@@ -10,6 +10,7 @@ import 'screens/first_run_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/settings_screen.dart';
 import 'services/app_launcher.dart';
+import 'services/queue_manager.dart';
 import 'services/share_service.dart';
 import 'services/storage_service.dart';
 import 'services/update_service.dart';
@@ -63,6 +64,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   String _folder = 'Download/Safi';
   SaveFolders _folders = SaveFolders.fallback;
   final List<DownloadItem> _downloads = <DownloadItem>[];
+
+  /// الطابور: بيحدد مين يبدأ ومين يستنى، وبيرتّب اللي في الانتظار.
+  late final QueueManager _queue = QueueManager(onStart: _startQueued, limit: _concurrency);
+  int _concurrency = 1;
 
   bool _wifiOnly = true;
   bool _blockSites = true;
@@ -120,6 +125,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       _blockSites = settings.blockSites;
       _islamicBackground = settings.islamicBackground;
       _clipboardDetection = settings.clipboardDetection;
+      _concurrency = settings.concurrency;
+      _queue.limit = settings.concurrency;
       _folders = folders;
       _appVersion = appVersion;
       _onboardingDone = onboardingDone;
@@ -129,6 +136,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         ..clear()
         ..addAll(history);
     });
+    // الطابور بيفضل زي ما هو بعد ما التطبيق يتقفل: اللي كان مستني بيكمّل
+    // انتظاره، والمتوقف مؤقتًا بيفضل مستني المستخدم.
+    _pumpQueue();
     // أول تشغيل: مجلد الحفظ بييجي من المحرك، وبعدها بنحفظه.
     if (!hadSettings) {
       final folder = await _service.defaultFolder();
@@ -198,17 +208,93 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         blockSites: _blockSites,
         islamicBackground: _islamicBackground,
         clipboardDetection: _clipboardDetection,
+        concurrency: _concurrency,
       ),
     );
   }
+
+  /// بيحرّك الطابور خطوة: بيبدأ اللي دوره، وبعدها بيحفظ.
+  void _pumpQueue() {
+    _queue.pump(_downloads);
+    if (mounted) setState(() {});
+    _persistHistory();
+  }
+
+  /// ترتيب العرض: الشغّال الأول، وبعده اللي في الانتظار بترتيب الطابور،
+  /// وبعده المتوقف مؤقتًا، وفي الآخر اللي خلص (الأحدث فوق).
+  List<DownloadItem> get _sortedDownloads {
+    final live = <DownloadItem>[];
+    final finished = <DownloadItem>[];
+    for (final item in _downloads) {
+      if (item.isLive) {
+        live.add(item);
+      } else {
+        finished.add(item);
+      }
+    }
+    int rank(DownloadItem item) => item.isActive ? 0 : (item.isQueued ? 1 : 2);
+    live.sort((a, b) {
+      final byRank = rank(a).compareTo(rank(b));
+      if (byRank != 0) return byRank;
+      return _downloads.indexOf(a).compareTo(_downloads.indexOf(b));
+    });
+    finished.sort((a, b) => _downloads.indexOf(b).compareTo(_downloads.indexOf(a)));
+    return <DownloadItem>[...live, ...finished];
+  }
+
+  /// تحريك عنصر في الطابور خطوة لفوق أو لتحت.
+  void _moveQueued(DownloadItem item, int delta) {
+    if (!_queue.move(_downloads, item, delta)) return;
+    setState(() {});
+    _persistHistory();
+  }
+
+  /// عدد التنزيلات في نفس الوقت: بيتحفظ، ولو الرقم زاد الطابور بيبدأ
+  /// العناصر اللي مستنية على طول.
+  void _setConcurrency(int value) {
+    setState(() => _concurrency = value);
+    _queue.limit = value;
+    _persistSettings();
+    _pumpQueue();
+  }
+
+  /// بيتنادى من الطابور لما عنصر يبقى دوره. العنصر بيكون بقى `running`.
+  ///
+  /// لو العنصر ليه مجلد تنزيل مؤقت من محاولة قبل كده، بنكمّل منه بـ
+  /// `--continue` بدل ما نبدأ من الأول.
+  void _startQueued(DownloadItem item) {
+    _run(item, _optionFor(item), resume: item.stagingKey != null);
+  }
+
+  /// خيار الجودة لعنصر محفوظ: بنعيد بناءه من الحقول اللي في السجل، عشان
+  /// الطابور وإعادة المحاولة يشتغلوا بعد إعادة التشغيل.
+  FormatOption _optionFor(DownloadItem item) => FormatOption(
+        id: item.formatId ?? item.height?.toString() ?? '',
+        label: item.label,
+        sub: '',
+        kind: item.kind ?? FormatKind.video,
+        sizeBytes: item.expectedBytes,
+        height: item.height,
+        formatId: item.formatId,
+        audioFormat: item.audioFormat,
+        audioQuality: item.audioQuality,
+      );
 
   void _onProgress(Map<String, dynamic> event) {
     final jobId = event['jobId'] as String?;
     if (jobId == null) return;
     final index = _downloads.indexWhere((item) => item.id == jobId);
     if (index == -1) return;
-    // المستخدم ألغى: أي حدث بييجي بعد كده من المحرك مابيغيّرش الحالة.
-    if (_downloads[index].phase == DownloadPhase.cancelled) return;
+    // المستخدم أوقف أو ألغى (من التطبيق أو من زرار الإشعار): الحالة بتفضل
+    // زي ما هي، بس المكان اللي فضل فاضي في الطابور بيتفتح للي بعده.
+    if (_downloads[index].phase == DownloadPhase.cancelled ||
+        _downloads[index].phase == DownloadPhase.paused) {
+      final stopped = event['status'] as String?;
+      if (stopped == 'done' || stopped == 'error' || stopped == 'paused' || stopped == 'cancelled') {
+        _pumpQueue();
+      }
+      return;
+    }
     setState(() {
       final item = _downloads[index];
       item.percent = (event['percent'] as num?)?.toDouble() ?? item.percent;
@@ -225,10 +311,22 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       } else if (status == 'error') {
         item.phase = DownloadPhase.failed;
         item.message = event['message'] as String?;
+      } else if (status == 'cancelled') {
+        item.phase = DownloadPhase.cancelled;
+        item.speedBytesPerSecond = null;
+        item.etaSeconds = null;
+      } else if (status == 'paused') {
+        item.phase = DownloadPhase.paused;
+        item.speedBytesPerSecond = null;
+        item.etaSeconds = null;
       }
     });
     final phase = _downloads[index].phase;
-    if (phase != DownloadPhase.running) _persistHistory();
+    if (phase != DownloadPhase.running) {
+      _persistHistory();
+      // خلص أو فشل: الطابور بيدخل اللي بعده.
+      _pumpQueue();
+    }
   }
 
   /// نص جاي من «مشاركة»: بنطلّع أول رابط منه، وبعد الفحص بنفتح شيت الجودة
@@ -325,7 +423,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       id: 'pending-${DateTime.now().microsecondsSinceEpoch}',
       title: media.title,
       label: option.kind == FormatKind.audio ? '${option.label} · صوت' : '${option.label} · MP4',
-      phase: DownloadPhase.running,
+      phase: DownloadPhase.queued,
       isDemo: media.isDemo,
       url: _lastUrl,
       formatId: option.formatId,
@@ -334,18 +432,25 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       audioFormat: option.audioFormat,
       audioQuality: option.audioQuality,
       isAudio: option.kind == FormatKind.audio,
+      expectedBytes: option.sizeBytes,
     );
-    setState(() => _downloads.insert(0, item));
+    // العنصر بيتضاف في آخر القائمة، فترتيب القائمة هو ترتيب الطابور.
+    setState(() => _downloads.add(item));
     _persistHistory();
-    await _run(item, option);
+    // الطابور بيقرر: لو فيه مكان بيبدأ فورًا، وإلا بيفضل «في الانتظار».
+    _pumpQueue();
   }
 
   /// بينفّذ التنزيل لعنصر موجود بالفعل، سواء جديد أو بعد إعادة محاولة.
-  Future<void> _run(DownloadItem item, FormatOption option) async {
+  Future<void> _run(DownloadItem item, FormatOption option, {bool resume = false}) async {
     if (item.isDemo) {
       _simulateProgress(item);
       return;
     }
+    // مفتاح مجلد التنزيل المؤقت: بيتولد مرة واحدة ويفضل مع العنصر، عشان
+    // التكميل يستخدم نفس المجلد.
+    final stagingKey = item.stagingKey ?? DateTime.now().millisecondsSinceEpoch.toString();
+    item.stagingKey = stagingKey;
     try {
       final jobId = await _service.startDownload(
         url: item.url ?? _lastUrl,
@@ -354,6 +459,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         wifiOnly: _wifiOnly,
         blockSites: _blockSites,
         expectedBytes: option.sizeBytes,
+        stagingKey: stagingKey,
+        resume: resume,
       );
       if (!mounted) return;
       setState(() => item.id = jobId);
@@ -368,6 +475,38 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     }
   }
 
+  /// إيقاف مؤقت: العملية بتتقفل، والمجلد المؤقت بيفضل، والعنصر بيتعلّم
+  /// «متوقف». المكان اللي فضل فاضي في الطابور بيدخل فيه اللي بعده.
+  Future<void> _pauseDownload(DownloadItem item) async {
+    if (!item.isActive) return;
+    setState(() {
+      item.phase = DownloadPhase.paused;
+      item.speedBytesPerSecond = null;
+      item.etaSeconds = null;
+    });
+    try {
+      await _service.pause(item.id);
+    } catch (_) {
+      // العملية خلصت قبل الضغط، مش مشكلة.
+    }
+    _persistHistory();
+    _pumpQueue();
+    _snack('اتوقف مؤقتًا. تقدر تكمّل من نفس المكان.');
+  }
+
+  /// تكميل تنزيل متوقف: بيرجع الطابور، وبيبدأ بـ`--continue` على نفس
+  /// المجلد المؤقت.
+  void _resumeDownload(DownloadItem item) {
+    if (!item.isPaused) return;
+    setState(() {
+      item.id = 'pending-${DateTime.now().microsecondsSinceEpoch}';
+      item.phase = DownloadPhase.queued;
+      item.message = null;
+    });
+    _persistHistory();
+    _pumpQueue();
+  }
+
   /// إعادة محاولة تنزيل فاشل بنفس الرابط ونفس الجودة.
   Future<void> _retry(DownloadItem item) async {
     final url = item.url;
@@ -375,25 +514,17 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       _snack('الرابط مش محفوظ، الصقه من جديد.');
       return;
     }
-    final option = FormatOption(
-      id: item.formatId ?? item.height?.toString() ?? '',
-      label: item.label,
-      sub: '',
-      kind: item.kind ?? FormatKind.video,
-      height: item.height,
-      formatId: item.formatId,
-      audioFormat: item.audioFormat,
-      audioQuality: item.audioQuality,
-    );
     setState(() {
       item.id = 'pending-${DateTime.now().microsecondsSinceEpoch}';
-      item.phase = DownloadPhase.running;
+      item.phase = DownloadPhase.queued;
       item.percent = 0;
       item.message = null;
       item.savedPath = null;
+      item.speedBytesPerSecond = null;
+      item.etaSeconds = null;
     });
     _persistHistory();
-    await _run(item, option);
+    _pumpQueue();
   }
 
   /// فتح الملف اللي خلص.
@@ -441,6 +572,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
           timer.cancel();
         }
       });
+      if (item.phase == DownloadPhase.done) {
+        _persistHistory();
+        _pumpQueue();
+      }
     });
   }
 
@@ -500,6 +635,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     }
     _persistHistory();
     _snack('اتلغى التنزيل.');
+    _pumpQueue();
   }
 
   /// حذف العنصر من القائمة بس. الملف اللي خلص بيفضل على الجهاز.
@@ -511,6 +647,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     }
     // الحذف بيشيل الصف من السجل بس. الملف اللي على الجهاز مش بيتلمس.
     _persistHistory();
+    _pumpQueue();
   }
 
   /// تحديث محرك yt-dlp من داخل التطبيق.
@@ -631,12 +768,18 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
               ),
               DownloadsScreen(
                 folders: _folders,
-                items: _downloads,
+                items: _sortedDownloads,
                 onCancel: _cancelDownload,
                 onRemove: _removeDownload,
                 onRetry: _retry,
                 onOpen: _openItem,
                 onShare: _shareItem,
+                onPause: _pauseDownload,
+                onResume: _resumeDownload,
+                onMoveUp: (item) => _moveQueued(item, -1),
+                onMoveDown: (item) => _moveQueued(item, 1),
+                canMoveUp: (item) => _queue.canMoveUp(_downloads, item),
+                canMoveDown: (item) => _queue.canMoveDown(_downloads, item),
               ),
               SettingsScreen(
                 folders: _folders,
@@ -644,6 +787,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
                 blockSites: _blockSites,
                 islamicBackground: _islamicBackground,
                 defaultQuality: _defaultQuality,
+                concurrency: _concurrency,
+                onConcurrency: _setConcurrency,
                 onWifiOnly: (value) {
                   setState(() => _wifiOnly = value);
                   _persistSettings();

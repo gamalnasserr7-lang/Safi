@@ -44,7 +44,9 @@ class MediaInfo {
   final bool isDemo;
 }
 
-enum DownloadPhase { running, done, failed, cancelled }
+/// حالة التنزيل. `queued` و`paused` اتضافوا مع الطابور، والقراءة من السجل
+/// القديم بتشتغل عادي لأن الأسماء القديمة لسه موجودة زي ما هي.
+enum DownloadPhase { queued, running, paused, done, failed, cancelled }
 
 class DownloadItem {
   DownloadItem({
@@ -65,6 +67,8 @@ class DownloadItem {
     this.audioQuality,
     this.savedPath,
     this.isAudio = false,
+    this.expectedBytes,
+    this.stagingKey,
   });
 
   String id;
@@ -89,7 +93,29 @@ class DownloadItem {
   String? savedPath;
   bool isAudio;
 
+  /// الحجم المتوقع وقت الاختيار. بيتحفظ عشان فحص المساحة يشتغل للعنصر
+  /// اللي بيبدأ من الطابور أو بعد ما التطبيق يتقفل ويتفتح.
+  int? expectedBytes;
+
+  /// اسم مجلد التنزيل المؤقت بتاع العنصر.
+  ///
+  /// بيتحفظ عشان التكميل بعد الإيقاف المؤقت (أو بعد إعادة تشغيل التطبيق)
+  /// يستخدم نفس المجلد، وyt-dlp يكمّل من المكان اللي وقف فيه.
+  String? stagingKey;
+
   bool get isActive => phase == DownloadPhase.running;
+
+  /// في الطابور ومستني دوره.
+  bool get isQueued => phase == DownloadPhase.queued;
+
+  /// اتوقف مؤقتًا وبيستكمل من نفس النقطة.
+  bool get isPaused => phase == DownloadPhase.paused;
+
+  /// لسه في الطابور أو شغال أو متوقف: الحالات اللي بتتحسب في الطابور.
+  bool get isLive =>
+      phase == DownloadPhase.running ||
+      phase == DownloadPhase.queued ||
+      phase == DownloadPhase.paused;
 
   /// حفظ العنصر في السجل المحلي. كل الحقول اللي بتتحفظ بسيطة (نصوص وأرقام)
   /// عشان الملف يفضل مقروء لو اتفتح بإيد.
@@ -109,6 +135,8 @@ class DownloadItem {
         'audioQuality': audioQuality,
         'savedPath': savedPath,
         'isAudio': isAudio,
+        'expectedBytes': expectedBytes,
+        'stagingKey': stagingKey,
       };
 
   /// قراءة متسامحة: أي حقل ناقص أو نوعه غلط بياخد قيمة افتراضية بدل ما
@@ -143,6 +171,8 @@ class DownloadItem {
       audioQuality: json['audioQuality'] is String ? json['audioQuality'] as String : null,
       savedPath: json['savedPath'] is String ? json['savedPath'] as String : null,
       isAudio: json['isAudio'] == true,
+      expectedBytes: json['expectedBytes'] is num ? (json['expectedBytes'] as num).toInt() : null,
+      stagingKey: json['stagingKey'] is String ? json['stagingKey'] as String : null,
     );
   }
 
@@ -196,6 +226,7 @@ class AppSettings {
     this.blockSites = true,
     this.islamicBackground = true,
     this.clipboardDetection = false,
+    this.concurrency = 1,
   });
 
   final String folder;
@@ -205,6 +236,9 @@ class AppSettings {
   final bool islamicBackground;
   final bool clipboardDetection;
 
+  /// عدد التنزيلات في نفس الوقت (١ إلى ٥).
+  final int concurrency;
+
   AppSettings copyWith({
     String? folder,
     String? defaultQuality,
@@ -212,6 +246,7 @@ class AppSettings {
     bool? blockSites,
     bool? islamicBackground,
     bool? clipboardDetection,
+    int? concurrency,
   }) {
     return AppSettings(
       folder: folder ?? this.folder,
@@ -220,6 +255,7 @@ class AppSettings {
       blockSites: blockSites ?? this.blockSites,
       islamicBackground: islamicBackground ?? this.islamicBackground,
       clipboardDetection: clipboardDetection ?? this.clipboardDetection,
+      concurrency: concurrency ?? this.concurrency,
     );
   }
 
@@ -230,6 +266,7 @@ class AppSettings {
         'blockSites': blockSites,
         'islamicBackground': islamicBackground,
         'clipboardDetection': clipboardDetection,
+        'concurrency': concurrency,
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -247,6 +284,9 @@ class AppSettings {
       clipboardDetection: json['clipboardDetection'] is bool
           ? json['clipboardDetection'] as bool
           : defaults.clipboardDetection,
+      concurrency: json['concurrency'] is num
+          ? (json['concurrency'] as num).toInt().clamp(1, 5)
+          : defaults.concurrency,
     );
   }
 }

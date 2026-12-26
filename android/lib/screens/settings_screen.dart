@@ -14,6 +14,8 @@ class SettingsScreen extends StatelessWidget {
     required this.blockSites,
     required this.islamicBackground,
     required this.defaultQuality,
+    required this.concurrency,
+    required this.onConcurrency,
     required this.clipboardDetection,
     required this.onClipboardDetection,
     required this.onWifiOnly,
@@ -40,6 +42,8 @@ class SettingsScreen extends StatelessWidget {
   final bool blockSites;
   final bool islamicBackground;
   final String defaultQuality;
+  final int concurrency;
+  final ValueChanged<int> onConcurrency;
   final bool clipboardDetection;
   final ValueChanged<bool> onClipboardDetection;
   final ValueChanged<bool> onWifiOnly;
@@ -90,6 +94,52 @@ class SettingsScreen extends StatelessWidget {
             child: const Text('تمام'),
           ),
         ],
+      ),
+    );
+  }
+
+  /// عدد التنزيلات المتزامنة. من ١ لـ٥، والافتراضي ١.
+  void _pickConcurrency(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF141615),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(18, 16, 18, 8),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: Text('تنزيلات في نفس الوقت',
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
+              ),
+            ),
+            for (final value in [1, 2, 3, 4, 5])
+              ListTile(
+                title: Text('$value', style: const TextStyle(fontSize: 13)),
+                // الشرح بس عند الطرفين، عشان القائمة ماتبقاش تكرار.
+                subtitle: value == 1
+                    ? const Text('واحد ورا التاني',
+                        style: TextStyle(fontSize: 10.5, color: SafiColors.muted))
+                    : value == 5
+                        ? const Text('أقصى سرعة، وبياخد من الشبكة أكتر',
+                            style: TextStyle(fontSize: 10.5, color: SafiColors.muted))
+                        : null,
+                trailing: value == concurrency
+                    ? const Icon(Icons.check, size: 18, color: SafiColors.gold)
+                    : null,
+                onTap: () {
+                  onConcurrency(value);
+                  Navigator.of(sheetContext).pop();
+                },
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -194,6 +244,11 @@ class SettingsScreen extends StatelessWidget {
               label: 'الجودة الافتراضية',
               value: defaultQuality,
               onTap: () => _pickQuality(context),
+            ),
+            _ValueRow(
+              label: 'تنزيلات في نفس الوقت',
+              value: '$concurrency',
+              onTap: () => _pickConcurrency(context),
             ),
             _SwitchRow(label: 'تنزيل على Wi-Fi فقط', value: wifiOnly, onChanged: onWifiOnly),
             _SwitchRow(

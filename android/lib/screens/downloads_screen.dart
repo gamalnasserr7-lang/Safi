@@ -15,6 +15,12 @@ class DownloadsScreen extends StatefulWidget {
     required this.onRetry,
     required this.onOpen,
     required this.onShare,
+    required this.onPause,
+    required this.onResume,
+    required this.onMoveUp,
+    required this.onMoveDown,
+    required this.canMoveUp,
+    required this.canMoveDown,
   });
 
   final SaveFolders folders;
@@ -24,6 +30,12 @@ class DownloadsScreen extends StatefulWidget {
   final ValueChanged<DownloadItem> onRetry;
   final ValueChanged<DownloadItem> onOpen;
   final ValueChanged<DownloadItem> onShare;
+  final ValueChanged<DownloadItem> onPause;
+  final ValueChanged<DownloadItem> onResume;
+  final ValueChanged<DownloadItem> onMoveUp;
+  final ValueChanged<DownloadItem> onMoveDown;
+  final bool Function(DownloadItem item) canMoveUp;
+  final bool Function(DownloadItem item) canMoveDown;
 
   @override
   State<DownloadsScreen> createState() => _DownloadsScreenState();
@@ -35,7 +47,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   @override
   Widget build(BuildContext context) {
     final items = switch (_filter) {
-      1 => widget.items.where((item) => item.isActive).toList(),
+      1 => widget.items.where((item) => item.isLive).toList(),
       2 => widget.items.where((item) => item.phase == DownloadPhase.done).toList(),
       _ => widget.items,
     };
@@ -103,6 +115,10 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                         onRetry: () => widget.onRetry(item),
                         onOpen: () => widget.onOpen(item),
                         onShare: () => widget.onShare(item),
+                        onPause: () => widget.onPause(item),
+                        onResume: () => widget.onResume(item),
+                        onMoveUp: widget.canMoveUp(item) ? () => widget.onMoveUp(item) : null,
+                        onMoveDown: widget.canMoveDown(item) ? () => widget.onMoveDown(item) : null,
                       ),
                     Padding(
                       padding: const EdgeInsets.fromLTRB(18, 16, 18, 0),

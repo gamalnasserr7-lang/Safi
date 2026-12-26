@@ -69,13 +69,6 @@ class YtdlpPlugin(
     private var events: EventChannel.EventSink? = null
     private var initialized = false
 
-    /// مجلد ffmpeg اللي اتفتح من الأركايف وقت التهيئة.
-    ///
-    /// yt-dlp مش بيلاقي ffmpeg لوحده على أندرويد (مفيش PATH فيه ffmpeg)، فلازم
-    /// نقوله مكانه في كل عملية. من غير السطر ده الدمج بيفشل بعد ما التنزيل
-    /// يخلص برسالة "ffmpeg not found".
-    private var ffmpegDir: File? = null
-
     /// العمليات الشغّالة دلوقتي. الخدمة الأمامية بتفضل عايشة طول ما فيها واحدة،
     /// وبعد آخر واحدة بتتقفل.
     private val activeJobs = java.util.Collections.synchronizedSet(mutableSetOf<String>())
@@ -158,10 +151,15 @@ class YtdlpPlugin(
         }
     }
 
-    /// بيفك أركايف ffmpeg (حوالي ٣٥ م.ب) وبيتحقق إن الملف الناتج موجود.
+    /// بيفك أركايف ffmpeg (حوالي ٣٥ م.ب) قبل تشغيل المحرك.
     ///
-    /// لو الفك فشل مرة (مساحة ناقصة مثلًا) بنحاول تاني، ولو فشل برضه بنكمل من
-    /// غير ffmpeg: التنزيل العادي شغّال، والدمج بس اللي بيحتاجه.
+    /// المكتبة نفسها هي اللي بتقول للمحرك مكان ffmpeg (`--ffmpeg-location` في
+    /// YoutubeDL.executeImpl) وبتحدد `LD_LIBRARY_PATH` على مجلد المكتبات اللي
+    /// بيتفك هنا. فكل اللي علينا إن الفك يحصل قبل التهيئة، وإلا المجلد يبقى
+    /// لسه مش موجود وقت التشغيل وffmpeg مايشتغلش خالص — لا دمج ولا تحويل صوت.
+    ///
+    /// لو الفك فشل (مساحة ناقصة مثلًا) بنحاول تاني، ولو فشل برضه بنكمّل من غير
+    /// ffmpeg بدل ما نوقف المحرك كله.
     private fun prepareFfmpeg() {
         try {
             FFmpeg.getInstance().init(context)
@@ -171,32 +169,6 @@ class YtdlpPlugin(
             } catch (again: Throwable) {
                 // مفيش ffmpeg: هنشتغل من غيره، والتنزيل بملف واحد بيفضل شغّال.
             }
-        }
-        ffmpegDir = findFfmpegDir()
-    }
-
-    /// بيدوّر على مكان ffmpeg اللي المكتبة فكّته.
-    ///
-    /// المكتبة بتحط الملف التنفيذي في مجلد مكتبات التطبيق أو جوه مجلد الحزم،
-    /// واسمه ممكن يكون `ffmpeg` أو `libffmpeg.so`، فبندوّر على الاتنين.
-    /// yt-dlp بيقبل المسار ده كملف تنفيذي أو كمجلد فيه ffmpeg.
-    private fun findFfmpegDir(): File? {
-        return try {
-            val packages = File(context.noBackupFilesDir, "youtubedl-android/packages")
-            if (packages.exists()) {
-                packages.walkTopDown()
-                    .firstOrNull { it.isFile && it.name == "ffmpeg" }
-                    ?.parentFile
-                    ?.let { return it }
-            }
-            val nativeDir = File(context.applicationInfo.nativeLibraryDir)
-            val nativeBin = File(nativeDir, "libffmpeg.so")
-            if (nativeBin.exists()) return nativeDir
-            val packagesFfmpeg = File(packages, "ffmpeg")
-            if (packagesFfmpeg.exists()) return packagesFfmpeg
-            null
-        } catch (t: Throwable) {
-            null
         }
     }
 
@@ -329,7 +301,6 @@ class YtdlpPlugin(
                 request.addOption("--flat-playlist")
                 request.addOption("--dump-single-json")
                 request.addOption("--no-warnings")
-                request.addOption("--")
                 val response = YoutubeDL.getInstance().execute(request, null)
                 mapOf(
                     "ok" to true,
@@ -377,7 +348,6 @@ class YtdlpPlugin(
                 request.addOption("--dump-single-json")
                 request.addOption("--no-warnings")
                 request.addOption("--playlist-end", limit.toString())
-                request.addOption("--")
                 val response = YoutubeDL.getInstance().execute(request, null)
                 val raw = response?.out.orEmpty()
                 val parsed = parsePlaylistItems(raw)
@@ -946,12 +916,11 @@ class YtdlpPlugin(
                     // تكميل: نفس مجلد التنزيل المؤقت، وyt-dlp بيكمّل من آخر
                     // بايت اتكتب بدل ما يعيد من الأول.
                     if (resume) request.addOption("--continue")
-                    // مكان ffmpeg اللي فكّيناه وقت التهيئة. من غيره المحرك
-                    // بيدوّر عليه في PATH الجهاز (مش موجود هناك) والدمج بيفشل
-                    // بعد ما التنزيل يخلص.
-                    ffmpegDir?.let { request.addOption("--ffmpeg-location", it.absolutePath) }
-
-                    if (mode == "audio") {
+                    if (mode == "audio" && forceSingle) {
+                        // محاولة تانية بعد فشل التحويل: بننزّل الصوت زي ما هو
+                        // من غير أي ffmpeg، عشان ملف صوت ينزل في كل الأحوال.
+                        request.addOption("-f", "ba[ext=m4a]/ba")
+                    } else if (mode == "audio") {
                         request.addOption("-x")
                         request.addOption("--audio-format", audioFormat)
                         request.addOption("--audio-quality", if (audioFormat == "mp3") "${audioQuality}K" else "0")
@@ -993,11 +962,12 @@ class YtdlpPlugin(
                         }
                     }
 
-                    // "--" لازم يبقى آخر أوبشن قبل الرابط: buildCommand بيحط
-                    // الأوبشنز بترتيب الإضافة وبعدها الرابط، فأي فلاج بعد "--"
-                    // بيتقرأ كرابط ويتجاهل. (اتأكدت من الترتيب بتشغيل
-                    // buildCommand نفسه على الـAAR.)
-                    request.addOption("--")
+                    // ممنوع "--" هنا. المكتبة (YoutubeDL.executeImpl) بتضيف
+                    // خياراتها هي على نفس الطلب بعد خياراتنا: --js-runtimes
+                    // و--ffmpeg-location (سطر ٢٠٢ في 0.18.1). وbuildCommand
+                    // بيحط الخيارات بترتيب الإضافة وبعدها الرابط، فأي "--" من
+                    // عندنا بيخلّي خيارات المكتبة تتقرأ كروابط وتتجاهل —
+                    // وده اللي كان بيخلّي المحرك من غير ffmpeg خالص.
                     return request
                 }
 
@@ -1029,7 +999,7 @@ class YtdlpPlugin(
                     // خطوة التجميع. بدل ما نرجّع للمستخدم فشل، بنحاول تاني
                     // بملف واحد جاهز: جودة أقل شوية بس الملف بيتنزّل ويفتح.
                     val stopped = stoppedJobs[jobId] != null
-                    if (stopped || mode == "audio" || !looksLikePostprocessing(merge.message)) throw merge
+                    if (stopped || !looksLikePostprocessing(merge.message)) throw merge
                     clearStaging(staging)
                     usedFallback = true
                     emit(
@@ -1126,7 +1096,7 @@ class YtdlpPlugin(
             val stat = StatFs(stagingRoot().absolutePath)
             val available = stat.availableBytes
             val needed =
-                if (merging) (expectedBytes * 2.2).toLong() + 64L * 1024 * 1024
+                if (merging) (expectedBytes * 1.8).toLong() + 64L * 1024 * 1024
                 else (expectedBytes * 1.5).toLong()
             if (available < needed) {
                 "المساحة مش كفاية: محتاج ${formatSize(needed)} وفاضي ${formatSize(available)}. " +

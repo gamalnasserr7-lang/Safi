@@ -5,10 +5,16 @@ import '../theme/app_theme.dart';
 import '../widgets/download_row.dart';
 
 class DownloadsScreen extends StatefulWidget {
-  const DownloadsScreen({super.key, required this.items, required this.onCancel});
+  const DownloadsScreen({
+    super.key,
+    required this.items,
+    required this.onCancel,
+    required this.onRemove,
+  });
 
   final List<DownloadItem> items;
   final ValueChanged<DownloadItem> onCancel;
+  final ValueChanged<DownloadItem> onRemove;
 
   @override
   State<DownloadsScreen> createState() => _DownloadsScreenState();
@@ -81,11 +87,15 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                   padding: const EdgeInsets.only(bottom: 18),
                   children: [
                     for (final item in items)
-                      DownloadRow(item: item, onCancel: () => widget.onCancel(item)),
+                      DownloadRow(
+                        item: item,
+                        onCancel: () => widget.onCancel(item),
+                        onRemove: () => widget.onRemove(item),
+                      ),
                     const Padding(
                       padding: EdgeInsets.fromLTRB(18, 16, 18, 0),
                       child: Text(
-                        'الملفات في مجلد Download/Safi على الجهاز. مفيش أي حاجة بتترفع لأي سيرفر.',
+                        'الملفات في مجلد Download/Safi على الجهاز. «إلغاء» بيوقف التنزيل الشغّال، و«حذف» بيشيل العنصر من القائمة بس، والملفات اللي خلصت بتفضل على الجهاز. مفيش أي حاجة بتترفع لأي سيرفر.',
                         style: TextStyle(fontSize: 10.5, height: 1.7, color: SafiColors.muted),
                       ),
                     ),

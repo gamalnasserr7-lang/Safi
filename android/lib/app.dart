@@ -87,6 +87,8 @@ class _RootShellState extends State<RootShell> {
     if (jobId == null) return;
     final index = _downloads.indexWhere((item) => item.id == jobId);
     if (index == -1) return;
+    // المستخدم ألغى: أي حدث بييجي بعد كده من المحرك مابيغيّرش الحالة.
+    if (_downloads[index].phase == DownloadPhase.cancelled) return;
     setState(() {
       final item = _downloads[index];
       item.percent = (event['percent'] as num?)?.toDouble() ?? item.percent;
@@ -156,6 +158,10 @@ class _RootShellState extends State<RootShell> {
         timer.cancel();
         return;
       }
+      if (item.phase != DownloadPhase.running) {
+        timer.cancel();
+        return;
+      }
       tick++;
       setState(() {
         item.percent = (item.percent + 3.4).clamp(0, 100);
@@ -208,6 +214,32 @@ class _RootShellState extends State<RootShell> {
     );
   }
 
+  /// إلغاء تنزيل شغّال: الحالة بتتغيّر في الواجهة فورًا، وبعدها بنبلغ المحرك.
+  /// لو المحرك رفض (العملية خلصت قبل الضغط) الحالة بتفضل «ملغي» ومفيش كراش.
+  Future<void> _cancelDownload(DownloadItem item) async {
+    if (!item.isActive) return;
+    setState(() {
+      item.phase = DownloadPhase.cancelled;
+      item.speedBytesPerSecond = null;
+      item.etaSeconds = null;
+    });
+    try {
+      await _service.cancel(item.id);
+    } catch (_) {
+      // العملية مش موجودة في المحرك أصلًا.
+    }
+    _snack('اتلغى التنزيل.');
+  }
+
+  /// حذف العنصر من القائمة بس. الملف اللي خلص بيفضل على الجهاز.
+  void _removeDownload(DownloadItem item) {
+    final wasActive = item.isActive;
+    setState(() => _downloads.removeWhere((entry) => entry.id == item.id));
+    if (wasActive) {
+      _service.cancel(item.id).catchError((Object _) {});
+    }
+  }
+
   void _clearHistory() {
     setState(_downloads.clear);
     _snack('اتمسح السجل. الملفات على الجهاز زي ما هي.');
@@ -245,7 +277,8 @@ class _RootShellState extends State<RootShell> {
               ),
               DownloadsScreen(
                 items: _downloads,
-                onCancel: (item) => _service.cancel(item.id),
+                onCancel: _cancelDownload,
+                onRemove: _removeDownload,
               ),
               SettingsScreen(
                 folder: _folder,

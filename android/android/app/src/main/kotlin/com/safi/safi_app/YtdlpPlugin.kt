@@ -8,6 +8,7 @@ import android.os.Environment
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import io.flutter.plugin.common.BinaryMessenger
@@ -70,6 +71,10 @@ class YtdlpPlugin(
     private fun ensureInit() {
         if (!initialized) {
             YoutubeDL.getInstance().init(context)
+            // ffmpeg لازم يتفعّل قبل أي دمج: فوق 720p يوتيوب بيبعت الصورة
+            // والصوت ملفين، وyt-dlp بيدمجهم بـffmpeg في آخر التنزيل. من غير
+            // السطر ده الدمج بيفشل بعد ما التنزيل يخلص.
+            FFmpeg.getInstance().init(context)
             initialized = true
         }
     }

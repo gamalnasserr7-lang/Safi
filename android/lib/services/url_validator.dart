@@ -12,6 +12,18 @@ class UrlValidator {
 
   static const Set<String> allowedSchemes = {'http', 'https'};
 
+  /// رابط تشغيل مقبول؟ http/https وبمضيف. بنستخدمها قبل ما نسلّم أي رابط
+  /// للمشغّل (رابط من InnerTube أو من المحرك)، عشان سكيم غريب أو نص مش
+  /// رابط مايوصلش للمشغّل أصلًا.
+  static bool isPlayableStream(String? raw) {
+    final text = (raw ?? '').trim();
+    if (text.isEmpty) return false;
+    final uri = Uri.tryParse(text);
+    if (uri == null) return false;
+    if (!allowedSchemes.contains(uri.scheme.toLowerCase())) return false;
+    return uri.host.isNotEmpty;
+  }
+
   /// سبب الرفض بالعربي، أو null لو الرابط مقبول.
   static String? problem(String? raw) {
     final text = (raw ?? '').trim();

@@ -11,6 +11,11 @@ const String restrictedVideoMessage = 'الفيديو ده خاص أو مقيّ�
 const String tooSlowMessage =
     'يوتيوب مش بيرد على الطلب. الاتصال بطيء أو محجوب، جرّب شبكة تانية.';
 const String genericEngineMessage = 'حصلت مشكلة وأنا بجيب الفيديو. جرّب تاني بعد شوية.';
+// يوتيوب رفض الطلب نفسه (تحقق/حجب). الجملة دي مابتظهرش غير بعد ما كل
+// خيارات التطبيق تتجرّب وتفشل — مش بعد أول محاولة.
+const String rejectedMessage = 'يوتيوب رفض الطلب.';
+// الاستخراج نجح فعلًا، بس مفيش جودة واحدة تتشغّل أو تتنزّل.
+const String noFormatsMessage = 'الفيديو ده مافيهوش جودة تشتغل أو تتنزّل.';
 
 /// بيشيل أي «اسم كلاس: » من أول الرسالة (IllegalStateException: …).
 String stripErrorPrefix(String raw) {
@@ -20,7 +25,35 @@ String stripErrorPrefix(String raw) {
 }
 
 /// الجملة اللي المستخدم يشوفها بدل نص الخطأ.
-String humanEngineError(String? raw) {
+String humanEngineError(String? raw, {String? kind}) {
+  // النوع اللي جاي من المحرك بيحكم الأول: كل حالة ليها جملتها، مش «بطء»
+  // للكل. لو مفيش نوع، بنرجع لتحليل النص زي الأول.
+  switch (kind) {
+    case 'REJECTED':
+    // أنواع الرفض الصريحة: 403، 429، throttle، login required، توكن ناقص.
+    // كلها يوتيوب رافض يخدم الطلب، فالجملة واحدة للمستخدم. التفصيل بيفضل
+    // في سجل التشخيص (ProbeFailure.describe).
+    case 'HTTP_403':
+    case 'HTTP_429':
+    case 'THROTTLED':
+    case 'LOGIN_REQUIRED':
+    case 'PO_TOKEN':
+      return rejectedMessage;
+    // خطأ من سيرفر يوتيوب نفسه: مش مشكلة اتصال المستخدم.
+    case 'HTTP_5XX':
+      return genericEngineMessage;
+    // الشبكة موجودة والاسم مش بيتحل: نفس «مفيش نت» من ناحية المستخدم.
+    case 'DNS':
+      return noInternetMessage;
+    case 'NO_FORMATS':
+      return noFormatsMessage;
+    case 'UNAVAILABLE':
+      return restrictedVideoMessage;
+    case 'NO_NETWORK':
+      return noInternetMessage;
+    case 'TIMEOUT':
+      return tooSlowMessage;
+  }
   final text = stripErrorPrefix(raw ?? '').toLowerCase();
   if (text.isEmpty) return genericEngineMessage;
 

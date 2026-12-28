@@ -54,6 +54,7 @@ class HomeScreen extends StatelessWidget {
     required this.onOpenYoutube,
     this.onPlayMedia,
     this.onPrepareWatch,
+    this.onRetryError,
   });
 
   /// رابط لاقاه التطبيق في الحافظة، ومعروض في بانر فوق عشان يبان من غير سكرول.
@@ -63,6 +64,10 @@ class HomeScreen extends StatelessWidget {
   final MediaInfo? media;
   final bool probing;
   final String? error;
+
+  /// إعادة الفحص لنفس الرابط من جوّه صندوق الخطأ. null معناها مفيش رابط
+  /// يتعاد فحصه، فالزرار مايظهرش.
+  final VoidCallback? onRetryError;
   final ValueChanged<String> onUrlChanged;
   final ValueChanged<String> onFetch;
   final void Function(
@@ -178,7 +183,7 @@ class HomeScreen extends StatelessWidget {
             ),
             _YoutubeCard(onOpen: onOpenYoutube),
             if (isDemo || kIsWeb) const _DemoBanner(),
-            if (error != null) _ErrorBox(message: error!),
+            if (error != null) _ErrorBox(message: error!, onRetry: onRetryError),
             if (searching)
               const Padding(
                 padding: EdgeInsets.fromLTRB(18, 16, 18, 0),
@@ -480,9 +485,12 @@ class _DemoBanner extends StatelessWidget {
 }
 
 class _ErrorBox extends StatelessWidget {
-  const _ErrorBox({required this.message});
+  const _ErrorBox({required this.message, this.onRetry});
 
   final String message;
+
+  /// إعادة المحاولة لنفس الرابط: بتظهر بس لما يكون فيه رابط يتعاد فحصه.
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
@@ -503,6 +511,17 @@ class _ErrorBox extends StatelessWidget {
             child: Text(message,
                 style: const TextStyle(fontSize: 11.5, height: 1.6, color: Color(0xFFFCA5A5))),
           ),
+          if (onRetry != null)
+            TextButton(
+              onPressed: onRetry,
+              style: TextButton.styleFrom(
+                foregroundColor: SafiColors.gold,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                minimumSize: const Size(0, 32),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: const Text('جرّب تاني', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+            ),
         ],
       ),
     );

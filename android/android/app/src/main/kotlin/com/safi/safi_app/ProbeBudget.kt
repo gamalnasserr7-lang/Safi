@@ -12,14 +12,16 @@ internal object ProbeBudget {
     const val TOTAL_MS = 28_000L
 
     /// المحاولة الأولى: قايمة عملاء المحرك جوه عملية واحدة.
-    const val FIRST_MS = 20_000L
+    ///
+    /// ١٦ مش ٢٠: لازم يفضل في السقف متسع لمحاولة تانية كاملة، لأن المستخدم
+    /// طلب إن التطبيق يستنفد خياراته قبل ما يقول «يوتيوب رفض الطلب».
+    const val FIRST_MS = 16_000L
 
-    /// المحاولة التانية بالإعداد الافتراضي، وبس لو الأولى فشلت بسرعة.
-    const val FALLBACK_MS = 14_000L
+    /// المحاولة التانية بالإعداد الافتراضي (من غير قايمة عملاء).
+    const val FALLBACK_MS = 12_000L
 
-    /// فشل أبطأ من كده معناه إن المشكلة في الشبكة أو الحجب مش في العميل،
-    /// فمحاولة تانية مش هتفرق غير إنها تاكل وقت المستخدم.
-    const val SLOW_FAILURE_MS = 12_000L
+    /// أقل وقت مفيد لمحاولة تانية. أقل من كده مش محاولة، ده استعجال.
+    const val MIN_USEFUL_MS = 5_000L
 
     /// مؤقت شيت الجودة (format_sheet.dart).
     const val SHEET_MS = 45_000L
@@ -34,11 +36,14 @@ internal object ProbeBudget {
         return minOf(FALLBACK_MS, left)
     }
 
-    /// محاولة تانية ليها معنى؟ فشل سريع وباقي وقت في السقف.
+    /// محاولة تانية ليها معنى؟ أي فشل، طالما باقي في السقف وقت مفيد.
+    ///
+    /// قبل كده الفشل البطيء (١٢ ثانية أو أكتر) كان بيمنع المحاولة التانية،
+    /// فالتطبيق كان بيقول «يوتيوب رفض الطلب» وهو لسه ماجرّبش الإعداد
+    /// الافتراضي أصلًا. الخيارات بتتستنفد الأول، والسقف هو اللي بيوقف.
     fun shouldRetry(failed: Boolean, elapsedMs: Long, totalMs: Long = TOTAL_MS): Boolean {
         if (!failed) return false
-        if (elapsedMs >= SLOW_FAILURE_MS) return false
-        return fallbackBudget(elapsedMs, totalMs) > 0L
+        return fallbackBudget(elapsedMs, totalMs) >= MIN_USEFUL_MS
     }
 
     /// سقف الفحص لازم يبقى أقل من مؤقت الشيت، وإلا الشيت بيستسلم قبل المحرك.

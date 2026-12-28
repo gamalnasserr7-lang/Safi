@@ -43,6 +43,9 @@ class InnerTubePlayer {
     required this.thumbnailUrl,
     required this.subtitles,
     this.client = '',
+    this.streamUrl,
+    this.streamLabel,
+    this.translationLanguages = const <String, String>{},
   });
 
   final String title;
@@ -53,6 +56,18 @@ class InnerTubePlayer {
 
   /// العميل اللي رد فعلًا (ANDROID أو ANDROID_VR): بيتسجل في التشخيص بس.
   final String client;
+
+  /// رابط تشغيل جاهز من نفس رد الـ/player (streamingData): صورة وصوت في
+  /// ملف واحد. null معناها إن الرد مافيهوش حاجة تتشغّل على طول — وساعتها
+  /// بنستنى استخراج المحرك زي الأول.
+  final String? streamUrl;
+
+  /// جودة الرابط ده (360p مثلًا) للعرض في المشغّل.
+  final String? streamLabel;
+
+  /// لغات الترجمة اللي يوتيوب قال إنها متاحة في نفس الرد (translationLanguages).
+  /// مابنعرضهاش للمستخدم لحد ما نتأكد إن timedtext بيرجّعها فعلًا.
+  final Map<String, String> translationLanguages;
 }
 
 /// InnerTube: نفس نقاط النهاية اللي يوتيوب نفسه بيستخدمها، من غير مفتاح.
@@ -270,7 +285,9 @@ class InnerTube {
   }
 
   /// الفحص: ANDROID الأول، وبعده ANDROID_VR. أول رد فيه عنوان بيرجع.
-  Future<InnerTubePlayer?> player(String videoId) async {
+  /// [fresh] بيتخطى الكاش: روابط التشغيل الموقّعة عمرها قصير، ولما تنتهي
+  /// لازم نجيب رد /player جديد، مش نرجّع نفس الرابط الميت من الكاش.
+  Future<InnerTubePlayer?> player(String videoId, {bool fresh = false}) async {
     if (videoId.trim().isEmpty) return null;
     final key = 'player:$videoId';
     final trace = DiscoveryTrace.instance;
@@ -281,7 +298,7 @@ class InnerTube {
           videoHash: PlayTrace.hashVideo(videoId),
           source: 'innertube_player',
         );
-    final hit = _cached(key);
+    final hit = fresh ? null : _cached(key);
     if (hit is InnerTubePlayer) {
       trace.log('quality', 'QUALITY_METADATA_READY', fields: <String, String>{
         'cache': 'hit',
@@ -441,6 +458,7 @@ class InnerTube {
     final title = (details['title'] ?? '').toString();
     if (title.isEmpty) return null;
     final tracks = <SubtitleTrack>[];
+    final translations = <String, String>{};
     final captions = root['captions'];
     if (captions is Map) {
       final renderer = captions['playerCaptionsTracklistRenderer'];
@@ -450,26 +468,46 @@ class InnerTube {
           for (final entry in list) {
             if (entry is! Map) continue;
             final code = (entry['languageCode'] ?? '').toString();
-            final url = (entry['baseUrl'] ?? '').toString();
-            if (code.isEmpty || url.isEmpty) continue;
+            if (code.isEmpty) continue;
+            // الرابط مش شرط للعرض: التنزيل بيمشي بـ--sub-langs من المحرك،
+            // والرابط للاحتياطي بس. قبل كده كنا بنشيل التركة لو الرابط
+            // ناقص، فقايمة لغات موجودة كانت تطلع فاضية.
+            final rawUrl = (entry['baseUrl'] ?? '').toString();
+            final url = rawUrl.isEmpty ? null : rawUrl;
             final name = _text(entry['name']);
             tracks.add(SubtitleTrack(
               code: code,
               name: name.isEmpty ? code : name,
               auto: (entry['kind'] ?? '').toString() == 'asr',
               url: url,
+              // الترجمة بتتعرض بس لما يوتيوب يقول إن اللغة قابلة للترجمة
+              // وفيه قايمة لغات فعلية.
               translatable: entry['isTranslatable'] == true,
             ));
           }
         }
+        final langs = renderer['translationLanguages'];
+        if (langs is List) {
+          for (final entry in langs) {
+            if (entry is! Map) continue;
+            final code = (entry['languageCode'] ?? '').toString();
+            if (code.isEmpty) continue;
+            final name = _text(entry['languageName']);
+            translations[code] = name.isEmpty ? code : name;
+          }
+        }
       }
     }
+    final early = earlyStream(root['streamingData']);
     return InnerTubePlayer(
       title: title,
       channel: (details['author'] ?? '').toString(),
       durationSeconds: int.tryParse((details['lengthSeconds'] ?? '').toString()) ?? 0,
       thumbnailUrl: _thumbnail(details),
       subtitles: usableSubtitleTracks(tracks),
+      streamUrl: early?.url,
+      streamLabel: early?.label,
+      translationLanguages: translations,
     );
   }
 
@@ -605,4 +643,50 @@ class InnerTube {
 
 extension _IfEmpty on String {
   String ifEmpty(String other) => isEmpty ? other : this;
+}
+
+
+/// رابط تشغيل مبكّر من رد /player: صورة وصوت في نفس الملف.
+class EarlyStream {
+  const EarlyStream(this.url, this.label);
+
+  final String url;
+  final String label;
+}
+
+/// بيختار رابط تشغيل من `streamingData` في رد /player.
+///
+/// القاعدة: ملف واحد فيه صورة وصوت (progressive). الـadaptive مالوش صوت،
+/// فمش بنشغّله لوحده — المشغّل مش بيدمج صوت وصورة، والمستخدم هيشوف فيديو
+/// ساكت. لو مفيش progressive، بنرجّع null وبنستنى المحرك.
+///
+/// الفايدة: الرد ده بييجي في حدود ثانية، واستخراج المحرك بياخد من ١٠ لـ٢٨
+/// ثانية. التشغيل بيبدأ من هنا، وقايمة الجودات بتكمّل في الخلفية.
+EarlyStream? earlyStream(Object? streamingData) {
+  if (streamingData is! Map) return null;
+  final formats = streamingData['formats'];
+  if (formats is! List) return null;
+  Map<Object?, Object?>? best;
+  var bestHeight = -1;
+  for (final entry in formats) {
+    if (entry is! Map) continue;
+    final url = (entry['url'] ?? '').toString();
+    if (url.isEmpty) continue;
+    final mime = (entry['mimeType'] ?? '').toString().toLowerCase();
+    // صوت بس؟ مش ملف تشغيل كامل.
+    if (mime.startsWith('audio/')) continue;
+    final height = entry['height'] is num ? (entry['height'] as num).toInt() : 0;
+    if (height > bestHeight) {
+      bestHeight = height;
+      best = entry;
+    }
+  }
+  if (best == null) return null;
+  final url = (best['url'] ?? '').toString();
+  if (url.isEmpty) return null;
+  final quality = (best['qualityLabel'] ?? '').toString();
+  final label = quality.isNotEmpty
+      ? quality
+      : (bestHeight > 0 ? '${bestHeight}p' : 'MP4');
+  return EarlyStream(url, label);
 }

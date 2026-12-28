@@ -63,6 +63,8 @@ class MediaInfo {
     this.limited = false,
     this.subtitles = const <SubtitleTrack>[],
     this.captionsChecked = true,
+    this.clientSet = '',
+    this.clientTier = '',
   });
 
   final String title;
@@ -87,6 +89,14 @@ class MediaInfo {
   /// الفرق ده هو اللي كان بيخلي الشيت يقول «الفيديو ده مفيهوش ترجمة» لفيديو
   /// عنده تسع لغات.
   final bool captionsChecked;
+
+  /// مجموعة عملاء يوتيوب اللي جابت الاستخراج ده (مثال: "android_vr,tv" أو
+  /// "web"). أصل كل رابط تشغيل بيتبني عليها.
+  final String clientSet;
+
+  /// "preferred" أو "fallback". العميل web مش مطلوب منه PO Token من يوتيوب
+  /// (بقرار منه) لكنه بيطلبه، فالرابط الجاي منه أقل ثقة من android_vr/tv.
+  final String clientTier;
 }
 
 /// دمج حدث تحديث الجودات في بيانات الفيديو المعروضة.

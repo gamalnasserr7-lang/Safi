@@ -8,7 +8,9 @@ import 'package:video_player/video_player.dart';
 
 import '../services/play_trace.dart';
 import '../services/reconnect.dart';
+import '../services/stream_policy.dart';
 import '../services/subtitles.dart';
+import '../services/url_validator.dart';
 import '../theme/app_theme.dart';
 import '../widgets/busy_pulse.dart';
 import '../widgets/waiting_ring.dart';
@@ -32,12 +34,17 @@ class PlayTarget {
     this.isLocal = false,
     this.subtitles = const <SubtitleTrack>[],
     this.quality,
+    this.clientSet = '',
   });
 
   final String url;
   final bool isLocal;
   final List<SubtitleTrack> subtitles;
   final String? quality;
+
+  /// مجموعة عملاء يوتيوب اللي جابت الرابط ده. web أقل ثقة (بيطلب منه
+  /// يوتيوب PO Token)، فبيتعامل كبديل في الاسترداد.
+  final String clientSet;
 }
 
 class PlayerScreen extends StatefulWidget {
@@ -51,7 +58,9 @@ class PlayerScreen extends StatefulWidget {
     this.visitorData,
     this.resolveTarget,
     this.onCancelResolve,
+    this.onRefreshStream,
     this.thumbnailUrl,
+    this.isYouTube = true,
   });
 
   final String title;
@@ -68,6 +77,14 @@ class PlayerScreen extends StatefulWidget {
 
   /// صورة الفيديو اللي بتتعرض وهي بتجهّز.
   final String? thumbnailUrl;
+
+  /// بيجيب رابط تشغيل جديد لنفس الفيديو لما الرابط القديم يبقى منتهي.
+  /// [preferClients] بيطلب إعادة استخراج بعميل معيّن (مش InnerTube).
+  final Future<String?> Function({String? preferClients})? onRefreshStream;
+
+  /// الفيديو من يوتيوب؟ بيحدد جملة فشل الترجمة: يوتيوب ليه جملته،
+  /// والمصادر التانية ليها جملة محايدة.
+  final bool isYouTube;
 
   /// الملف محلي على الجهاز (نسخة مشاهدة اتحضّرت) بدل ستريم على النت.
   final bool isLocal;
@@ -92,6 +109,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _firstPositionTick = false;
   PlaybackHandle? _handle;
   late final ReconnectRunner _reconnector;
+
+  /// أصل الرابط الشغّال: منه بنعرف نطلب إعادة استخراج من عميل تاني بعد 403.
+  String _playClientSet = '';
+
+  /// آخر فشل اتشاف، بيتسلّم لـ[ReconnectRunner] عشان يعرف يحدّث الرابط ولا
+  /// لأ. بيتفضّى بعد كل محاولة.
+  PlaybackFailure? _lastFailure;
   Timer? _ticker;
   SubtitleTrack? _track;
   List<Cue> _cues = const <Cue>[];
@@ -127,6 +151,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
             ? VideoPlayerController.file(File(_playUrl))
             : VideoPlayerController.networkUrl(Uri.parse(_playUrl)),
       ),
+      // رابط جديد لنفس الفيديو، ومشغّل جديد عليه. الرابط الموقّع عمره قصير،
+      // وإعادة المحاولة على نفس الرابط الميت مش بتنفع.
+      // الرابط الميت: بنطلب عميل تاني لو عرفنا الأصل، وإلا نفس المسار.
+      refreshUrl: widget.onRefreshStream == null
+          ? null
+          : () => widget.onRefreshStream!(
+                preferClients: _playClientSet.isEmpty
+                    ? null
+                    : alternativeClientsFor(_playClientSet),
+              ),
+      factoryForUrl: (url) => () => _VideoHandle(VideoPlayerController.networkUrl(Uri.parse(url))),
       current: () => _handle,
       adopt: _adopt,
       isAlive: () => mounted,
@@ -166,11 +201,26 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _resolvedLocal = resolved.isLocal;
       _resolvedSubtitles = resolved.subtitles;
       _resolvedQuality = resolved.quality;
+      _playClientSet = resolved.clientSet;
     });
+    if (!resolved.isLocal) {
+      PlayTrace.instance.log(
+        'STREAM_URL_ORIGIN',
+        fields: <String, String>{
+          'clients': resolved.clientSet.isEmpty ? 'unknown' : resolved.clientSet,
+        },
+      );
+    }
     await _open();
   }
 
   Future<void> _open() async {
+    // رابط مش صالح مايتسلّمناش للمشغّل أصلًا: رسالة واضحة بدل استثناء
+    // من داخل ExoPlayer.
+    if (!_playIsLocal && !UrlValidator.isPlayableStream(_playUrl)) {
+      setState(() => _error = 'مش عارف أشغّل الفيديو ده دلوقتي. نزّله وشوفه من المكتبة.');
+      return;
+    }
     final trace = PlayTrace.instance;
     trace.log('PLAYER_CREATE_BEGIN', fields: <String, String>{'local': _playIsLocal ? '1' : '0'});
     final controller = _playIsLocal
@@ -189,8 +239,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       trace.log('SOURCE_SET_END', fields: <String, String>{'ok': '1'});
       controller.addListener(_onPlayerValue);
       _startCueTicker(controller);
-    } catch (_) {
+    } catch (e) {
       if (!mounted) return;
+      _lastFailure = classifyPlaybackError(e);
       // فشل أول تشغيل مش نهاية: بنجرّب تاني بنفس طريقة الاستئناف.
       setState(() {
         _ready = false;
@@ -247,6 +298,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           'stage': _ready ? 'playing' : 'init',
         },
       );
+      _lastFailure = classifyPlaybackError(value.errorDescription ?? 'player_error');
       setState(() {
         _buffering = true;
         _stalled = true;
@@ -265,7 +317,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _buffering = true;
       _stalled = true;
     });
-    final recovered = await _reconnector.run();
+    final reason = _lastFailure;
+    _lastFailure = null;
+    final recovered = await _reconnector.run(reason: reason);
     _retrying = false;
     if (!mounted) return;
     if (!recovered) {
@@ -351,9 +405,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
         // قبل كده كان الفشل بيسكت: رد فاضي أو مش 200 كان بيسيب الشاشة من غير
         // ترجمة ومن غير أي كلمة، والمستخدم يفتكر إن الترجمات مش شغالة.
         if (status != 200) {
-          _trackError = 'يوتيوب مارجّعش الترجمة دي. جرّب ترجمة تانية.';
+          _trackError = subtitleFailureText(isYouTube: widget.isYouTube, emptyReply: false);
         } else if (cues.isEmpty) {
-          _trackError = 'الترجمة دي جت فاضية. جرّب ترجمة تانية.';
+          _trackError = subtitleFailureText(isYouTube: widget.isYouTube, emptyReply: true);
         }
       });
     } catch (_) {
@@ -361,7 +415,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (!mounted) return;
       setState(() {
         _loadingTrack = false;
-        _trackError = 'مش عارف أحمّل الترجمة دي. الفيديو بيكمل عادي.';
+        _trackError = widget.isYouTube
+            ? 'مش عارف أحمّل الترجمة دي. الفيديو بيكمل عادي.'
+            : subtitleFetchFailedMessage;
       });
     } finally {
       client.close(force: true);
@@ -462,6 +518,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
           controller.seekTo(value);
         },
         onPickTracks: _openTracks,
+        onRetryTrack: () {
+          final track = _track;
+          if (track != null) unawaited(_pickTrack(track));
+        },
         onClose: () => Navigator.of(context).pop(),
         video: _ready && controller != null
             ? AspectRatio(aspectRatio: controller.value.aspectRatio, child: VideoPlayer(controller))
@@ -523,6 +583,7 @@ class PlayerView extends StatelessWidget {
     required this.onPlayPause,
     required this.onSeek,
     required this.onPickTracks,
+    required this.onRetryTrack,
     required this.onClose,
     this.quality,
     this.error,
@@ -552,6 +613,9 @@ class PlayerView extends StatelessWidget {
   final VoidCallback onPlayPause;
   final ValueChanged<Duration> onSeek;
   final VoidCallback onPickTracks;
+
+  /// «جرّب تاني» تحت سطر فشل الترجمة: بيعيد جلب نفس الملف.
+  final VoidCallback onRetryTrack;
   final VoidCallback onClose;
   final Widget? video;
 
@@ -738,11 +802,35 @@ class PlayerView extends StatelessWidget {
                           padding: const EdgeInsets.only(right: 6),
                           child: Text('الفيديو ده مفيهوش ترجمة.', style: SafiText.meta),
                         ),
-                      const Spacer(),
-                      if (loadingTrack)
-                        Text('بيحمّل الترجمة…', style: SafiText.meta)
-                      else if (trackError != null)
-                        Flexible(child: Text(trackError!, style: SafiText.meta)),
+                      // سطر فشل الترجمة بياخد المساحة الفاضية كلها: الجملة
+                      // في سطر أو اتنين، وزرار «جرّب تاني» جنبها. قبل كده كان
+                      // Spacer بيزاحمه فالجملة كانت بتتقطع على تلات سطور.
+                      if (trackError != null)
+                        Expanded(
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.end,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  trackError!,
+                                  style: SafiText.meta,
+                                  textAlign: TextAlign.end,
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: onRetryTrack,
+                                child: Text(
+                                  'جرّب تاني',
+                                  style: SafiText.meta.copyWith(color: SafiColors.gold),
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      else ...[
+                        const Spacer(),
+                        if (loadingTrack) Text('بيحمّل الترجمة…', style: SafiText.meta),
+                      ],
                     ],
                   ),
                 ],

@@ -72,12 +72,24 @@ class YtdlpPlugin(
     /// نتيجة آخر فحص (probe) للنص اللي في التقرير التشخيصي.
     @Volatile
     private var lastProbeReport: String = ""
-    // عملاء يوتيوب بالترتيب. الفاضي معناه إعدادات المكتبة الافتراضية، وبعده
-    // عملاء تانية لحد ما واحد يرجع قايمة جودات كاملة بأحجامها.
-    // قايمة عملاء واحدة بتتبعت للمحرك مرة واحدة، وهو بيجرّبها بالترتيب لوحده.
-    // android_vr الأول لأنه الأسرع، وبعده web وtv اللي بيرجّعوا الترجمات
-    // وقوايم أوسع.
-    private val clientChain = "android_vr,web,tv"
+    // عملاء يوتيوب بالترتيب. قايمة واحدة بتتبعت للمحرك مرة واحدة، وهو
+    // بيجرّبها بالترتيب لوحده.
+    //
+    // `web` اتشال بقرار المستخدم: يوتيوب بقى بيطلب PO Token لطلبات
+    // الفيديو (GVS) من عميل web، والتوكن محتاج مولّد BotGuard — حاجة
+    // مستحيلة جوه تطبيق أندرويد من غير خدمة مدفوعة أو كوكيز أو بروكسي.
+    // الرابط اللي جاي من web كان ممكن يرجع 403 وقت التشغيل بعد استخراج
+    // ناجح. android_vr وtv مش مطلوب منهم توكن (PO Token Guide، جدول
+    // العملاء)، فالقايمة كلها بقت من غير web.
+    private val clientChain = "android_vr,tv"
+
+    /// المحاولة التانية: web، بس كبديل مش كندّ.
+    ///
+    /// بيتنادى بس لما القايمة المفضّلة ترجع من غير أي جودات صالحة، لأن
+    /// يوتيوب بيطلب PO Token من web لطلبات الفيديو (GVS) ومابنطلبوش من
+    /// android_vr/tv. مش "" (إعدادات المكتبة الافتراضية): الافتراضي بيرجّع
+    /// web في القايمة من غير ما نقصد.
+    private val fallbackChain = "web"
     // كاش الاستخراج في الذاكرة، بوقت مع كل مدخل: نتيجة أقدم من نص ساعة
     // بتبقى بايتة (روابط التشغيل وقوايم الجودات بتتغيّر)، فبنرميها ونسأل
     // المحرك تاني بدل ما نستخدمها.
@@ -139,6 +151,10 @@ class YtdlpPlugin(
     @Volatile
     private var probeTimings: String = ""
 
+    /// نوع فشل آخر محاولة فحص (من [ProbeFailure]). بيتفضّى مع كل محاولة.
+    @Volatile
+    private var lastAttemptKind: String = ""
+
     /// سجل محاولات الفحص: عميل، مدة، نتيجة، وسبب مختصر منظّف.
     /// محدود (٢٠ محاولة) عشان مايكبرش مع الاستخدام، ومنفصل عن الملخص النهائي
     /// اللي بيتكتب فوقه في `lastProbeReport` — قبل كده الملخص كان بيمسح تفاصيل
@@ -149,12 +165,19 @@ class YtdlpPlugin(
         val ms: Long,
         val outcome: String,
         val reason: String,
+        val kind: String,
     )
 
     private val probeHistory: MutableList<ProbeAttempt> =
         java.util.Collections.synchronizedList(ArrayList<ProbeAttempt>())
 
-    private fun recordAttempt(client: String, ms: Long, outcome: String, reason: String = "") {
+    private fun recordAttempt(
+        client: String,
+        ms: Long,
+        outcome: String,
+        reason: String = "",
+        kind: String = "",
+    ) {
         try {
             probeHistory.add(
                 ProbeAttempt(
@@ -163,6 +186,9 @@ class YtdlpPlugin(
                     ms = ms,
                     outcome = outcome,
                     reason = Redact.text(reason).take(300),
+                    // الفئة (شبكة/رفض/توكن/تحليل/محتوى) هي اللي بتجاوب
+                    // «المشكلة دي شبكة ولا يوتيوب رافض ولا توكن ناقص».
+                    kind = if (kind.isEmpty()) "" else ProbeFailure.describe(kind),
                 )
             )
             while (probeHistory.size > 20) {
@@ -180,6 +206,7 @@ class YtdlpPlugin(
         return copy.joinToString("\n") { attempt ->
             format.format(java.util.Date(attempt.at)) + " " + attempt.client +
                 " " + attempt.ms + "ms " + attempt.outcome +
+                (if (attempt.kind.isEmpty()) "" else " [" + attempt.kind + "]") +
                 (if (attempt.reason.isEmpty()) "" else " :: " + attempt.reason)
         }
     }
@@ -1297,27 +1324,36 @@ class YtdlpPlugin(
      * لوحده بمهلة قصيرة، ولو رجع صورة ناقصة أو فشل أو عدّى مهلته، بنجرّب
      * اللي بعده، والكل جوه ميزانية واحدة.
      */
-    private fun resolveFast(target: String, sessionId: String = currentProbeId()): Pair<JSONObject, String> {
-        cached(target)?.let { return it }
+    private fun resolveFast(
+        target: String,
+        sessionId: String = currentProbeId(),
+        forcedClients: String = "",
+    ): Pair<JSONObject, String> {
+        // إعادة استخراج بعميل معيّن لازم تروح للمحرك: الكاش ممكن يكون جاي
+        // من العميل التاني، وهو ده اللي بنحاول نهرب منه.
+        if (forcedClients.isEmpty()) cached(target)?.let { return it }
         // يوتيوب ليه عملاء وقايمة جودات معروفة، والباقي (فيسبوك، إنستجرام،
         // تيك توك…) بيتحل باستخراج عادي. إحنا كنا بنبعت لفيسبوك نفس ميزانية
         // يوتيوب وأول عملية بايثون باردة (تهيئة المحرك + الاستخراج) بتعدّيها،
         // فكان فيديو ٥٥ ثانية بيرجع «الاستخراج أخد وقت أطول من المسموح».
         if (!isYouTubeHost(target)) return resolveOther(target, sessionId)
+        // مجموعة العملاء للمحاولة دي: المفضّلة، أو اللي اتطلب صريح (إعادة
+        // استخراج محدودة بعميل تاني بعد 403 وقت التشغيل).
+        val primaryChain = forcedClients.ifEmpty { clientChain }
         val startedAt = System.currentTimeMillis()
         // محاولة واحدة بس، بقايمة عملاء جوه المحرك نفسه: yt-dlp بيجرّبهم
         // بالترتيب لوحده. قبل كده كنا بنشغّل عملية بايثون جديدة لكل عميل
         // (٤ عمليات)، وكل واحدة بتاكل ١-٣ ثواني في البداية لوحدها — وده كان
         // السبب الحقيقي في إن الرابط بياخد وقت طويل، وبيزوّد طلبات يوتيوب.
-        val first = attemptWithDeadline(target, clientChain, ProbeBudget.firstBudget(), sessionId)
+        val first = attemptWithDeadline(target, primaryChain, ProbeBudget.firstBudget(), sessionId)
         val elapsed = System.currentTimeMillis() - startedAt
         // نتيجة ناقصة (قايمة جودات قصيرة) مش بتتكاش ومش بتقفل البحث: بنكمل
         // على الافتراضي، وبنسيبها كاحتياطي لو الافتراضي فشل.
         val partial = first?.takeIf { !richEnough(it) }
         if (first != null && partial == null) {
-            probeTimings = "chain=" + elapsed + "ms"
+            probeTimings = "chain=" + clientChain + " " + elapsed + "ms"
             lastProbeReport = "probe plan: " + probeTimings
-            val pair = first to clientChain
+            val pair = first to primaryChain
             remember(target, pair)
             return pair
         }
@@ -1326,24 +1362,61 @@ class YtdlpPlugin(
         // فشل بطيء (الأولى قعدت للمهلة) = المشكلة في الشبكة/الحجب، مش في
         // العميل → مفيش محاولة تانية. نتيجة ناقصة = العميل شاف الفيديو
         // ناقص، فالتجربة التانية لسه ليها معنى طالما فيه وقت في السقف.
+        val firstKind = lastAttemptKind
+        // إعادة استخراج محدودة: محاولة واحدة بمجموعة عملاء واحدة، من غير
+        // سلسلة بدائل. الطلب جه بسبب 403 وقت التشغيل، مش للاستكشاف.
+        if (forcedClients.isNotEmpty()) {
+            probeTimings = "chain=" + primaryChain + " " + elapsed + "ms(fail) forced=stop"
+            lastProbeReport = "probe plan: " + probeTimings
+            throw EngineFailure(
+                firstKind.ifEmpty { ProbeFailure.ENGINE },
+                "المحرك مش راضي يرجّع بيانات الفيديو. جرّب تاني بعد شوية.",
+            )
+        }
         val wantRetry = if (first == null) {
             ProbeBudget.shouldRetry(true, elapsed)
         } else {
             ProbeBudget.fallbackBudget(elapsed) > 0L
         }
         if (!wantRetry) {
-            probeTimings = "chain=" + elapsed + "ms(fail) default=skipped"
+            probeTimings = "chain=" + clientChain + " " + elapsed + "ms(fail) retry=skipped"
             lastProbeReport = "probe plan: " + probeTimings
-            throw IllegalStateException(
-                "المحرك مش راضي يرجّع بيانات الفيديو. جرّب تاني بعد شوية."
+            throw EngineFailure(
+                firstKind.ifEmpty { ProbeFailure.ENGINE },
+                "المحرك مش راضي يرجّع بيانات الفيديو. جرّب تاني بعد شوية.",
             )
         }
-        // المحرك فشل بالقايمة دي بسرعة: محاولة تانية بالإعداد الافتراضي بتاعه.
+        // الشبكة اتقطعت والمحاولة الأولى عدّت: محاولة تانية على شبكة ميتة
+        // مش هتنجح، وبتضيّع ١٢ ثانية من وقت المستخدم.
+        if (!hasValidatedNetwork()) {
+            probeTimings = "chain=" + clientChain + " " + elapsed + "ms(fail) retry=skipped(no network)"
+            lastProbeReport = "probe plan: " + probeTimings
+            recordAttempt("retry", 0L, "skipped", "no validated network", ProbeFailure.NO_NETWORK)
+            throw EngineFailure(
+                ProbeFailure.NO_NETWORK,
+                "مفيش نت. اتأكد من الاتصال وجرّب تاني.",
+            )
+        }
+        // محاولة تانية بإعداد مختلف ليها سبب بس لو الفشل ممكن يكون خاص
+        // بالعميل. يوتيوب رافض الطلب أو طالب توكن أو بيعمل throttle؟
+        // تغيير العميل مش هيصلّح ده، وكل محاولة طلب زيادة على يوتيوب.
+        if (!ProbeFailure.retryCanHelp(firstKind)) {
+            probeTimings = "chain=" + clientChain + " " + elapsed + "ms(fail) retry=skipped(not client-specific)"
+            lastProbeReport = "probe plan: " + probeTimings
+            recordAttempt("retry", 0L, "skipped", "not client-specific", firstKind)
+            throw EngineFailure(
+                firstKind,
+                "المحرك مش راضي يرجّع بيانات الفيديو. جرّب تاني بعد شوية.",
+            )
+        }
+        // المحرك فشل بالقايمة دي بسرعة: محاولة تانية بقايمة عملاء تانية
+        // (ترتيب مختلف، ومن غير web كمان).
         val retryStart = System.currentTimeMillis()
         val retryBudget = ProbeBudget.fallbackBudget(elapsed)
-        val second = attemptWithDeadline(target, "", retryBudget, sessionId)
+        val second = attemptWithDeadline(target, fallbackChain, retryBudget, sessionId)
         val retryElapsed = System.currentTimeMillis() - retryStart
-        probeTimings = "chain=" + elapsed + "ms(fail) default=" + retryElapsed + "ms"
+        probeTimings = "chain=" + clientChain + " " + elapsed + "ms(fail) retry=" +
+            fallbackChain + " " + retryElapsed + "ms"
         lastProbeReport = "probe plan: " + probeTimings
         if (second != null && richEnough(second)) {
             val pair = second to ""
@@ -1354,11 +1427,14 @@ class YtdlpPlugin(
         // كأنه كامل.
         val fallback = when {
             second != null -> second to ""
-            partial != null -> partial to clientChain
+            partial != null -> partial to primaryChain
             else -> null
         }
         if (fallback != null) return fallback
-        throw IllegalStateException("المحرك مش راضي يرجّع بيانات الفيديو. جرّب تاني بعد شوية.")
+        throw EngineFailure(
+            lastAttemptKind.ifEmpty { ProbeFailure.ENGINE },
+            "المحرك مش راضي يرجّع بيانات الفيديو. جرّب تاني بعد شوية.",
+        )
     }
 
     /// يوتيوب بس هو اللي محتاج قايمة العملاء: الباقي استخراج واحد عادي.
@@ -1407,10 +1483,16 @@ class YtdlpPlugin(
         id: String = currentProbeId(),
     ): JSONObject? {
         val name = client.ifEmpty { "default" }
+        // نوع فشل آخر محاولة: `resolveFast` بيقراه عشان يقرر هل محاولة تانية
+        // ليها سبب. قبل كده النوع كان بيضيع جوه مهلة/استثناء ويترجع يخمّن.
+        lastAttemptKind = ""
         // المعرّف بنفسه للنداء وللقتل: Future.cancel بيقطع الثريد بس،
         // والعملية بتفضل شغالة في الخلفية لحد ما تتقتل بالمعرّف ده. المعرّف
         // بييجي من الجلسة صراحةً، مش من حقل مشترك.
 
+        // مجموعة العملاء بتتكتب في التقرير وفي سجل المحاولات: أي تقرير من
+        // جهازه لازم يبان فيه إحنا سألنا مين.
+        lastProbeReport += "\nclients=" + name
         val future = enginePool.submit(
             java.util.concurrent.Callable { dumpJson(target, client, attempts = 1, id = id) }
         )
@@ -1428,11 +1510,13 @@ class YtdlpPlugin(
             } catch (t: Throwable) {
                 lastProbeReport += "\nkill after timeout failed: " + (t.message ?: "")
             }
+            lastAttemptKind = ProbeFailure.TIMEOUT
             recordAttempt(
                 name,
                 System.currentTimeMillis() - attemptStarted,
                 "timeout",
                 lastEngineLine.ifEmpty { "no engine output" },
+                ProbeFailure.TIMEOUT,
             )
             lastProbeReport += "\nclient " + name + " timeout after " + budgetMs + "ms"
             // المهلة كانت بتطمس سبب الرفض: بنحط آخر سطر من المحرك في
@@ -1445,7 +1529,9 @@ class YtdlpPlugin(
             null
         } catch (error: java.util.concurrent.ExecutionException) {
             val reason = (error.cause?.message ?: error.message ?: "")
-            recordAttempt(name, System.currentTimeMillis() - attemptStarted, "error", reason)
+            val kind = ProbeFailure.kindOf(reason)
+            lastAttemptKind = kind
+            recordAttempt(name, System.currentTimeMillis() - attemptStarted, "error", reason, kind)
             lastProbeReport += "\nclient " + name + " failed: " + reason.take(400)
             null
         } catch (interrupted: InterruptedException) {
@@ -1607,7 +1693,9 @@ class YtdlpPlugin(
             val keys = source.keys()
             while (keys.hasNext()) {
                 val code = keys.next()
-                if (code.isNullOrBlank() || seen.contains(code)) continue
+                // نفس اللغة بأكواد مختلفة (فيسبوك بيرجّع en وen_US مع بعض)
+                // بتتحسب تركة واحدة: القايمة للمستخدم، مش للمحرك.
+                if (code.isNullOrBlank() || seen.contains(code) || seen.contains(baseLang(code))) continue
                 val entry = bestCaptionEntry(source.optJSONArray(code))
                 val url = entry?.optString("url").orEmpty()
                 // اللغة بتتعرض حتى لو مفيش لينك مباشر: التنزيل بقى المحرك
@@ -1617,6 +1705,7 @@ class YtdlpPlugin(
                 // نفس اللغة موجودة مرفوعة ومتلقائية؟ المرفوعة هي اللي تتعرض.
                 if (automatic && uploadedLangs.contains(baseLang(code))) continue
                 if (!seen.add(code)) continue
+                seen.add(baseLang(code))
                 if (!automatic) uploadedLangs.add(baseLang(code))
                 val name = entry?.optString("name").orEmpty().ifBlank { code }
                 tracks.add(
@@ -1755,6 +1844,9 @@ class YtdlpPlugin(
             result.error("NO_NETWORK", "مفيش نت. اتأكد من الاتصال وجرّب تاني.", null)
             return
         }
+        // إعادة استخراج محدودة بعميل تاني: بتتطلب صريح من الواجهة بعد 403
+        // وقت التشغيل، وبتمشي بمحاولة واحدة بس.
+        val forcedClients = (call.argument<String>("clients") ?: "").trim()
         // الفحص على مجمّع الفحص (اتنين) مش على العامل الواحد: فحص بطيء كان
         // بيحبس كل الفحوص اللي بعده في الطابور، والمستخدم بيدوس على فيديو
         // تاني ويستنى اللي قبله يخلص.
@@ -1786,7 +1878,7 @@ class YtdlpPlugin(
                 // «UNSUPPORTED_PROVIDER» ونشيل كل الترجمات اللي المحرك
                 // بيرجّعها لفيسبوك. 
                 val resolved = try {
-                    resolveFast(target, sessionId)
+                    resolveFast(target, sessionId, forcedClients)
                 } catch (error: Throwable) {
                     lastProbeReport = "resolve failed: " + error.javaClass.simpleName + ": " +
                         (error.message ?: "").take(2000)
@@ -1869,6 +1961,9 @@ class YtdlpPlugin(
                         "formats" to formatsFromJson(root),
                         "limited" to limited,
                         "client" to client,
+                        // أصل كل رابط تشغيل في الاستخراج ده: الواجهة بتعرف
+                        // منه إن الرابط من web أقل ثقة.
+                        "clientTier" to ClientPolicy.tierOf(client),
                         "subtitles" to tracksFromWinner,
                         // false معناها «لسه بنسأل عميل تاني»: الشيت بيقول
                         // «بندوّر على ترجمة…» بدل «مفيش ترجمة».
@@ -1899,6 +1994,23 @@ class YtdlpPlugin(
                     )
                     fetchCaptionsInBackground(target, target)
                 }
+                // استخراج نجح بس مفيش ولا جودة تتشغّل: دي مش «بطء اتصال»
+                // ومش نجاح. من غير الحالة دي، الواجهة بتستنى مؤقت الشيت ٤٥
+                // ثانية وبعدها تقول «الاتصال بطيء أو محجوب» — والمستخدم
+                // متصل تمام والرد وصل.
+                val usableFormats = (payload["formats"] as? List<*>)?.size ?: 0
+                if (usableFormats == 0) {
+                    recordAttempt("formats", 0L, "no_formats")
+                    lastProbeReport = "probe NO_FORMATS: " + lastProbeReport
+                    mainHandler.post {
+                        result.error(
+                            "NO_FORMATS",
+                            "الاستخراج رجع صفر جودات.",
+                            mapOf("kind" to "NO_FORMATS"),
+                        )
+                    }
+                    return@execute
+                }
                 mainHandler.post { result.success(payload) }
             } catch (error: Throwable) {
                 // Throwable وليس Exception: لو مكتبة المحرك الأصلية فشلت في التحميل
@@ -1909,6 +2021,9 @@ class YtdlpPlugin(
                 // بطء سيرفر، دي «مفيش نت». بنقولها للمستخدم بصراحة بدل
                 // «خد وقت أطول».
                 val raw = error.message ?: ""
+                // النوع جاي من `resolveFast` نفسه لو عرفه، وإلا بنصنّفه من
+                // نص الخطأ. قبل كده كان بيترجع يخمّن النص العربي اللي رميناه.
+                val kind = (error as? EngineFailure)?.kind ?: ProbeFailure.kindOf(raw)
                 val deadNetwork = !hasValidatedNetwork() && looksLikeNetworkFailure(raw)
                 lastProbeReport = (lastProbeReport + "\nprobe failure: " +
                     (if (deadNetwork) "no route (unvalidated network)" else "engine") +
@@ -1922,7 +2037,9 @@ class YtdlpPlugin(
                             // الرسالة للمستخدم: من غير اسم كلاس الاستثناء.
                             // الاسم التقني بيفضل في تقرير التشخيص بس.
                             raw.ifBlank { "تعذّر قراءة الرابط." },
-                            null,
+                            // نوع الفشل بيوصل للواجهة عشان كل حالة تبقى
+                            // جملة مختلفة، مش «بطء» للكل.
+                            mapOf("kind" to kind),
                         )
                     }
                 }

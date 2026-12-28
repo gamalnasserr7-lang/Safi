@@ -20,10 +20,12 @@ class ProbeBudgetTest {
     }
 
     @Test
-    fun `slow failure does not get a second attempt`() {
-        assertFalse(ProbeBudget.shouldRetry(failed = true, elapsedMs = 20_000L))
-        assertFalse(ProbeBudget.shouldRetry(failed = true, elapsedMs = 12_000L))
+    fun `a slow failure still gets a second attempt while budget remains`() {
+        // ١٦ ثانية فشل + ١٢ ثانية باقية: المحاولة التانية ليها معنى.
+        assertTrue(ProbeBudget.shouldRetry(failed = true, elapsedMs = ProbeBudget.FIRST_MS))
         assertTrue(ProbeBudget.shouldRetry(failed = true, elapsedMs = 3_000L))
+        // قرب السقف: مفيش وقت مفيد، مفيش محاولة.
+        assertFalse(ProbeBudget.shouldRetry(failed = true, elapsedMs = 25_000L))
     }
 
     @Test

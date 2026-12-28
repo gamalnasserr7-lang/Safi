@@ -84,10 +84,25 @@ class Diagnostics {
 
 /// يُرمى عندما لا يكون محرك التنزيل متاحًا على الجهاز.
 class YtdlpUnavailable implements Exception {
-  const YtdlpUnavailable(this.message);
+  const YtdlpUnavailable(this.message, {this.kind});
   final String message;
+
+  /// تصنيف الفشل من المحرك (REJECTED / TIMEOUT / NO_FORMATS / ...)، لو وصّل.
+  final String? kind;
   @override
   String toString() => message;
+}
+
+/// نوع الفشل اللي المحرك بيبعته في تفاصيل الخطأ، لو موجود.
+String? _failureKind(PlatformException error) {
+  final details = error.details;
+  if (details is Map) {
+    final kind = details['kind'];
+    if (kind is String && kind.isNotEmpty) return kind;
+  }
+  if (error.code == 'NO_FORMATS') return 'NO_FORMATS';
+  if (error.code == 'NO_NETWORK') return 'NO_NETWORK';
+  return null;
 }
 
 /// الجسر الوحيد بين الواجهة والمحرك (youtubedl-android على جانب Kotlin).
@@ -134,16 +149,22 @@ class YtdlpService {
   /// وقت الفحص، بيتغيّر في الاختبارات بس.
   final DateTime Function() _clock;
 
-  Future<MediaInfo> probe(String url) async {
+  /// [clients] بيحدد مجموعة عملاء يوتيوب للمحاولة دي بس (إعادة استخراج
+  /// محدودة). معاها بنتخطى الكاش، لأن المطلوب نتيجة من عميل تاني مش نفس
+  /// النتيجة القديمة.
+  Future<MediaInfo> probe(String url, {String? clients}) async {
     final key = probeCacheKey(url);
     final cached = _probeCache[key];
-    if (cached != null && _clock().difference(cached.at) < _probeTtl) {
+    if (clients == null && cached != null && _clock().difference(cached.at) < _probeTtl) {
       return cached.media;
     }
     try {
       final raw = await _channel.invokeMapMethod<String, dynamic>(
         'probe',
-        {'url': probeTargetUrl(url)},
+        <String, dynamic>{
+          'url': probeTargetUrl(url),
+          if (clients != null && clients.isNotEmpty) 'clients': clients,
+        },
       );
       if (raw == null) {
         throw const YtdlpUnavailable('لم يرجع المحرك أي بيانات عن الرابط.');
@@ -155,7 +176,10 @@ class YtdlpService {
       _demo = true;
       return demoMedia(url);
     } on PlatformException catch (error) {
-      throw YtdlpUnavailable(error.message ?? 'تعذّر قراءة الرابط.');
+      throw YtdlpUnavailable(
+        error.message ?? 'تعذّر قراءة الرابط.',
+        kind: _failureKind(error),
+      );
     }
   }
 
@@ -561,6 +585,9 @@ class YtdlpService {
       subtitles: subtitleTracksFromPayload(raw['subtitles']) ?? const <SubtitleTrack>[],
       // مفتاح غايب (نسخة أقدم من المحرك) = اعتبر الإجابة نهائية زي الأول.
       captionsChecked: raw['captionsChecked'] != false,
+      // أصل الاستخراج: أي مجموعة عملاء جابته، وهل هي المفضّلة ولا البديلة.
+      clientSet: raw['client'] as String? ?? '',
+      clientTier: raw['clientTier'] as String? ?? '',
     );
   }
 

@@ -790,6 +790,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
               subtitles: media.subtitles,
               isLocal: false,
               visitorData: _innerTube.visitorData,
+              isYouTube: _isYouTubeSource(media),
             ),
           ),
         );
@@ -829,6 +830,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
             subtitles: media.subtitles,
             isLocal: true,
             visitorData: _innerTube.visitorData,
+            isYouTube: _isYouTubeSource(media),
           ),
         ),
       );
@@ -1304,7 +1306,11 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       return created;
     } on YtdlpUnavailable catch (error) {
       if (!mounted) return const <DownloadItem>[];
-      _snack(botChallengeMessage(error.message) ?? humanEngineError(error.message));
+      // التحقق/الحجب ليه جملته المعتمدة، ومابيتقالش غير بعد ما خيارات
+      // التطبيق تخلص (المحاولة الأولى + الاحتياطية).
+      _snack(botChallengeMessage(error.message) != null
+          ? rejectedMessage
+          : humanEngineError(error.message, kind: error.kind));
       return const <DownloadItem>[];
     } finally {
       if (mounted && _probing) setState(() => _probing = false);
@@ -1394,7 +1400,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       if (!mounted) return;
       // لو المحرك قال «تأكيد إنك مش بوت» بنعرض نفس السطر الموحّد (بالعربي
       // أو الإنجليزي)، بدل ما كل مسار يقول صيغة مختلفة.
-      setState(() => _error = botChallengeMessage(error.message) ?? humanEngineError(error.message));
+      setState(() => _error = botChallengeMessage(error.message) != null
+          ? rejectedMessage
+          : humanEngineError(error.message, kind: error.kind));
     } finally {
       if (mounted) setState(() => _searching = false);
     }
@@ -1460,6 +1468,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// بيوصل من زرار التنزيل ومن «اختر الجودة» بس.
   Future<void> _playResult(SearchResult result) async {
     if (_preparingWatch) return;
+    // دوس متكرر على نفس النتيجة بيفتح مشغّلين: واحد بس في المرة.
+    if (_openingPlayer) return;
+    _openingPlayer = true;
     _setUrl(result.url);
     final url = result.url;
     // المشغّل بيفتح على طول بعنوان النتيجة وصورتها، والرابط بيتحل في
@@ -1472,16 +1483,140 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
           thumbnailUrl: result.thumbnailUrl,
           resolveTarget: () => _resolvePlayTarget(url),
           onCancelResolve: () => unawaited(_service.cancelProbe()),
+          onRefreshStream: ({String? preferClients}) =>
+              _refreshStreamUrl(url, preferClients: preferClients),
+          isYouTube: youtubeVideoId(url) != null,
         ),
       ),
     );
+    _openingPlayer = false;
+  }
+
+  /// مشغّل مفتوح دلوقتي: بيمنع فتح مشغّل تاني من دوسة تانية.
+  bool _openingPlayer = false;
+
+  /// إعادة المحاولة من صندوق الخطأ: نفس الرابط، نفس مسار الفحص.
+  ///
+  /// مابنعملش فحص جديد لو واحد شغّال (أو لو مفيش رابط)، والـProbeGate بيمنع
+  /// نفس الطلب إنه يتكرر حتى لو المستخدم دوس كذا مرة بسرعة.
+  void _retryErrorProbe() {
+    final url = _lastUrl.trim();
+    if (url.isEmpty || _probing) return;
+    // فشل سريع بيرجّع الزرار في نفس اللحظة، فدوس متكرر كان بيعمل فحوص
+    // ورا بعض. ثانية ونص بين كل إعادة كفاية ومنع التكديس.
+    final now = DateTime.now();
+    final last = _lastRetryAt;
+    if (last != null && now.difference(last) < const Duration(milliseconds: 1500)) return;
+    _lastRetryAt = now;
+    setState(() => _error = null);
+    unawaited(_probe(url, openSheet: true));
+  }
+
+  /// آخر مرة المستخدم دوس «جرّب تاني»: بتمنع تكديس الفحوص.
+  DateTime? _lastRetryAt;
+
+  /// رابط تشغيل مبكّر من InnerTube، مع ترجماته. null معناها «استنى المحرك».
+  Future<({String url, String label, List<SubtitleTrack> subtitles})?> _earlyStreamFor(
+    String videoId,
+  ) async {
+    try {
+      final player = await _innerTube.player(videoId);
+      final url = player?.streamUrl;
+      if (url == null || url.isEmpty) return null;
+      return (
+        url: url,
+        label: player?.streamLabel ?? 'MP4',
+        subtitles: player?.subtitles ?? const <SubtitleTrack>[],
+      );
+    } catch (_) {
+      // InnerTube فشل: مش مشكلة، المحرك هو المسار الأساسي أصلًا.
+      return null;
+    }
+  }
+
+  /// الفيديو جاي من يوتيوب؟ المصدر بيتحدد من المحرك (`extractor`)، والرابط
+  /// من مضيفه — أي واحد منهم بيأكد كفاية عشان نختار جملة الترجمة الصح.
+  bool _isYouTubeSource(MediaInfo media) {
+    final source = media.source.toLowerCase();
+    return source.contains('youtube');
+  }
+
+  /// رابط تشغيل جديد لنفس الفيديو لما الرابط القديم يبقى منتهي.
+  ///
+  /// بيسأل /player تاني بكاش متخطّي، لأن الرابط الموقّع عمره قصير. بيرجّع
+  /// null لو مفيش رابط صالح — ساعتها إعادة الاتصال بتفشل بصراحة بدل ما
+  /// تعيد المحاولة على رابط ميت.
+  Future<String?> _refreshStreamUrl(String pageUrl, {String? preferClients}) async {
+    // إعادة استخراج محدودة بعميل معيّن: بتحصل بعد 403 وقت التشغيل على رابط
+    // جاي من web. محاولة واحدة، من غير سلسلة بدائل.
+    if (preferClients != null && preferClients.isNotEmpty) {
+      try {
+        final media = await _service.probe(pageUrl, clients: preferClients);
+        final url = playbackRouteFor(media.formats).stream?.playUrl;
+        if (!UrlValidator.isPlayableStream(url)) {
+          PlayTrace.instance.log('STREAM_URL_REEXTRACT_FAILED');
+          return null;
+        }
+        PlayTrace.instance.log(
+          'STREAM_URL_REEXTRACTED',
+          fields: <String, String>{'clients': preferClients},
+        );
+        return url;
+      } catch (_) {
+        PlayTrace.instance.log('STREAM_URL_REEXTRACT_FAILED');
+        return null;
+      }
+    }
+    final videoId = youtubeVideoId(pageUrl);
+    if (videoId == null) return null;
+    try {
+      final player = await _innerTube.player(videoId, fresh: true);
+      final fresh = player?.streamUrl;
+      if (!UrlValidator.isPlayableStream(fresh)) {
+        PlayTrace.instance.log('STREAM_URL_REFRESH_FAILED');
+        return null;
+      }
+      PlayTrace.instance.log('STREAM_URL_REFRESHED');
+      return fresh;
+    } catch (_) {
+      PlayTrace.instance.log('STREAM_URL_REFRESH_FAILED');
+      return null;
+    }
   }
 
   /// حل الرابط اللي المشغّل هيتشغّل عليه بعد ما شاشة المشغّل اتفتحت خلاص:
   /// الفحص الأول، وبعده ستريم مباشر لو موجود، وإلا نفس مسار التجهيز القديم
   /// (تنزيل + دمج) وبنرجّع الملف المحلي. مسار التنزيل نفسه ماتغيّرش.
   Future<PlayTarget?> _resolvePlayTarget(String url) async {
-    final media = await _probe(url);
+    // مسارين في نفس الوقت: استخراج المحرك (الجودات الكاملة) وInnerTube
+    // (رابط تشغيل جاهز من نفس رد /player).
+    //
+    // ليه: المحرك بياخد من ١٠ لـ٢٨ ثانية، وInnerTube بيرد في حدود ثانية.
+    // قبل كده كنا بنستنى المحرك كله قبل ما نفتح المشغّل، فالدوسة على نتيجة
+    // بحث كانت بتقعد «بنجهّز الفيديو…» عشرات الثواني. دلوقتي أول رابط
+    // صالح بيفتح التشغيل، وقايمة الجودات بتكمّل في الخلفية وتظهر في الكارت.
+    final probeFuture = _probe(url);
+    final videoId = youtubeVideoId(url);
+    if (videoId != null) {
+      final early = await _earlyStreamFor(videoId);
+      if (early != null && mounted && url == _lastUrl.trim()) {
+        PlayTrace.instance.log('RESOLVE_END', fields: <String, String>{
+          'success': '1',
+          'format': 'early',
+          'protocol': 'https',
+          'ms': '0',
+        });
+        // المحرك بيكمّل: نتيجته بتحدّث الكارت وقايمة الجودات، وأخطاؤه مش
+        // هتقلب المشغّل الشغّال.
+        unawaited(probeFuture.then<void>((_) {}, onError: (Object _, StackTrace __) {}));
+        return PlayTarget(
+          early.url,
+          subtitles: early.subtitles,
+          quality: early.label,
+        );
+      }
+    }
+    final media = await probeFuture;
     if (media == null || !mounted) return null;
     final trace = PlayTrace.instance;
     trace.begin(videoHash: PlayTrace.hashVideo(url), source: media.source);
@@ -1499,11 +1634,21 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       },
     );
     final playUrl = stream?.playUrl;
-    if (playUrl != null && playUrl.isNotEmpty) {
+    // رابط مش صالح (سكيم غريب/من غير مضيف) مايتسلّمناش للمشغّل: بنروح
+    // لمسار التجهيز بدل ما نفشل عند المشغّل.
+    if (playUrl != null && playUrl.isNotEmpty && UrlValidator.isPlayableStream(playUrl)) {
+      PlayTrace.instance.log(
+        'STREAM_URL_ORIGIN',
+        fields: <String, String>{
+          'clients': media.clientSet.isEmpty ? 'unknown' : media.clientSet,
+          'tier': media.clientTier.isEmpty ? 'unknown' : media.clientTier,
+        },
+      );
       return PlayTarget(
         playUrl,
         subtitles: media.subtitles,
         quality: stream!.label,
+        clientSet: media.clientSet,
       );
     }
     final source = route.prepare;
@@ -1729,7 +1874,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       }
       // فحص قديم فشل بعد ما المستخدم جرّب رابط تاني: ماينفعش يحطّ خطأ على
       // الرابط الجديد.
-      if (url == _lastUrl.trim()) setState(() => _error = humanEngineError(error.message));
+      if (url == _lastUrl.trim()) setState(() => _error = humanEngineError(error.message, kind: error.kind));
       return null;
     } finally {
       if (mounted) setState(() => _probing = false);
@@ -1840,7 +1985,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       if (!mounted) return;
       setState(() {
         item.phase = DownloadPhase.failed;
-        item.message = humanEngineError(error.message);
+        item.message = humanEngineError(error.message, kind: error.kind);
       });
       _persistHistory();
       // العنصر اتعلّم «فشل»، فمكانه في الطابور لازم يتفتح للي بعده.
@@ -2480,6 +2625,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
                 media: _media,
                 probing: _probing,
                 error: _error,
+                onRetryError: _retryErrorProbe,
                 onUrlChanged: _setUrl,
                 onFetch: _submit,
                 onStartDownload: _startDownload,

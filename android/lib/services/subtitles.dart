@@ -1,5 +1,12 @@
 import 'dart:convert';
 
+/// فشل جلب ملف الترجمة من مصدر مش يوتيوب (فيسبوك وغيره).
+///
+/// يوتيوب ليه جملتيه هو («يوتيوب مارجّعش الترجمة دي…» / «الترجمة دي جت
+/// فاضية…»)، لأن الرد الفاضي من timedtext ليه معنى معروف. المصادر التانية
+/// مسارها مختلف، فالجملة محايدة ومابتتكلمش عن مصدر مش متأكدين منه.
+const String subtitleFetchFailedMessage = 'مش قادر أجيب ملف الترجمة ده.';
+
 /// ترجمة واحدة موجودة للفيديو، من نفس استخراج المحرك اللي جاب الجودات.
 class SubtitleTrack {
   const SubtitleTrack({
@@ -102,11 +109,43 @@ class SubtitleTrack {
 List<SubtitleTrack> usableSubtitleTracks(List<SubtitleTrack> all) {
   final out = <SubtitleTrack>[];
   final langs = <String>{};
-  for (final track in all) {
+  // المرفوعة الأول: لو نفس اللغة موجودة مرفوعة ومتلقائية، اللي تتعرض هي
+  // المرفوعة. قبل كده الترتيب كان بيلعب دور، فلو التلقائية جت الأول في رد
+  // يوتيوب كانت هي اللي تتعرض والترجمة الحقيقية تتشال.
+  final ordered = <SubtitleTrack>[
+    ...all.where((track) => !track.auto),
+    ...all.where((track) => track.auto),
+  ];
+  for (final track in ordered) {
     final base = track.code.toLowerCase().split(RegExp(r'[-_]')).first;
-    if (track.auto && langs.contains(base)) continue;
     if (!langs.add(base)) continue;
     out.add(track);
+  }
+  return out;
+}
+
+/// نسخ مترجمة من تركة أصلية، لكل لغة في [translationLanguages].
+///
+/// مش بتتعرض في الواجهة لحد ما نتأكد على جهاز إن timedtext بيرجّع ترجمة
+/// بـ`tlang` بالهوية اللي بنبعتها — عرض اختيار بيفشل عند الدوس عليه أسوأ من
+/// عدم عرضه.
+List<SubtitleTrack> translatedTracks(
+  SubtitleTrack base,
+  Map<String, String> translationLanguages,
+) {
+  if (!base.translatable || translationLanguages.isEmpty) return const <SubtitleTrack>[];
+  final out = <SubtitleTrack>[];
+  for (final entry in translationLanguages.entries) {
+    final code = entry.key.trim();
+    if (code.isEmpty || code == base.code) continue;
+    out.add(SubtitleTrack(
+      code: base.code,
+      name: base.name,
+      auto: base.auto,
+      url: base.url,
+      translatable: true,
+      translateTo: code,
+    ));
   }
   return out;
 }
@@ -574,4 +613,16 @@ String subtitleNoneText({
   if (timedOut || problem) return 'ماعرفتش أجيب ترجمة للفيديو ده دلوقتي. جرّب تاني بعد شوية.';
   // لسه بندوّر: مفيش رد نهائي، فمش بنقول «مفيش ترجمة» قبل ما نعرف.
   return 'بندوّر على ترجمة…';
+}
+
+/// جملة فشل جلب ملف الترجمة.
+///
+/// يوتيوب: الرد الفاضي من timedtext ليه معنى معروف، فالجملة بتقول إن يوتيوب
+/// مارجّعش الملف. أي مصدر تاني: مساره مختلف ومابنفترضش إن الرد معناه حاجة
+/// عن المصدر، فالجملة محايدة.
+String subtitleFailureText({required bool isYouTube, required bool emptyReply}) {
+  if (!isYouTube) return subtitleFetchFailedMessage;
+  return emptyReply
+      ? 'الترجمة دي جت فاضية. جرّب ترجمة تانية.'
+      : 'يوتيوب مارجّعش الترجمة دي. جرّب ترجمة تانية.';
 }

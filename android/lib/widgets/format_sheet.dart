@@ -17,6 +17,7 @@ import 'busy_cancel.dart';
 import 'safi_toggle.dart';
 import 'waiting_ring.dart';
 import 'sheet_skeleton.dart';
+import '../services/engine_errors.dart';
 
 /// شيت اختيار الجودة، بأسلوب «زجاج».
 ///
@@ -45,6 +46,7 @@ Future<void> showFormatSheet({
   String? videoUrl,
   /// خدمة الترجمة: بتتبدّل في الاختبارات.
   TranscriptApi? transcriptApi,
+  String? visitorData,
 }) {
   // خدمة النص بقت للاحتياطي وقت التنزيل بس (app.dart _finishSubtitle)، مش
   // لمصدر اللغات: القايمة من المحرك. البارامتر سايبه عشان الاختبارات
@@ -541,6 +543,7 @@ Future<void> showFormatSheet({
                                               quality: source.label,
                                               subtitles: live.subtitles,
                                               isLocal: true,
+                                              visitorData: visitorData,
                                             ),
                                           ),
                                         );
@@ -624,6 +627,7 @@ Future<void> showFormatSheet({
                                   url: playable.playUrl!,
                                   quality: playable.label,
                                   subtitles: live.subtitles,
+                                  visitorData: visitorData,
                                 ),
                               ),
                             );
@@ -693,7 +697,7 @@ Future<void> showFormatSheet({
                                   // انتظرنا وملقيناش جودات: دي حالة نهائية
                                   // بنقولها، مش هياكل فاضية للأبد.
                                   formatTimedOut && live.formats.isEmpty
-                                      ? 'خد وقت أطول من المعتاد. جرّب تاني بعد شوية.'
+                                      ? tooSlowMessage
                                       : (tab == FormatKind.audio
                                           ? 'مفيش صوت منفصل للرابط ده، جرّب تبويب الفيديو.'
                                           : 'مفيش فيديو للرابط ده، جرّب تبويب الصوت.'),

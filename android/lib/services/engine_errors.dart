@@ -8,7 +8,8 @@ library;
 const String noInternetMessage = 'مفيش نت. اتأكد من الاتصال وجرّب تاني.';
 const String unsupportedLinkMessage = 'الرابط ده مش مدعوم. جرّب رابط فيديو تاني.';
 const String restrictedVideoMessage = 'الفيديو ده خاص أو مقيّد، مش هقدر أوصله.';
-const String tooSlowMessage = 'خد وقت أطول من المعتاد. جرّب تاني بعد شوية.';
+const String tooSlowMessage =
+    'يوتيوب مش بيرد على الطلب. الاتصال بطيء أو محجوب، جرّب شبكة تانية.';
 const String genericEngineMessage = 'حصلت مشكلة وأنا بجيب الفيديو. جرّب تاني بعد شوية.';
 
 /// بيشيل أي «اسم كلاس: » من أول الرسالة (IllegalStateException: …).

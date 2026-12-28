@@ -497,3 +497,23 @@ List<SubtitleTrack>? subtitleTracksFromPayload(Object? raw) {
   }
   return tracks;
 }
+
+/// رابط الترجمة اللي بنطلبه: بيجبر صيغة `json3` لروابط يوتيوب، لأن دي
+/// الصيغة اللي [parseCues] بتفهمها. أي رابط تاني بيرجع زي ما هو.
+///
+/// ليه: يوتيوب بيرجّع نفس الرابط بصيغ مختلفة (json3 / vtt / xml). لو رجّع
+/// xml، [parseCues] مابتفهمهوش وترجع صفر سطور — والمستخدم يشوف «مفيش ترجمة».
+String captionUrlForParser(String url) {
+  final trimmed = url.trim();
+  if (trimmed.isEmpty) return trimmed;
+  final uri = Uri.tryParse(trimmed);
+  if (uri == null) return trimmed;
+  final host = uri.host.toLowerCase();
+  final isYouTube = host.endsWith('youtube.com') ||
+      host.endsWith('googlevideo.com') ||
+      host.endsWith('youtube-nocookie.com');
+  final isTimedText = uri.path.contains('/api/timedtext');
+  if (!isYouTube && !isTimedText) return trimmed;
+  final params = <String, String>{...uri.queryParameters, 'fmt': 'json3'};
+  return uri.replace(queryParameters: params).toString();
+}

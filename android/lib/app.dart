@@ -38,6 +38,7 @@ import 'services/watch_prepare.dart';
 import 'services/url_validator.dart';
 import 'services/engine_errors.dart';
 import 'services/play_trace.dart';
+import 'services/probe_session.dart';
 import 'services/ytdlp_service.dart';
 import 'services/youtube_links.dart';
 import 'theme/app_theme.dart';
@@ -786,6 +787,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
               quality: picked.label,
               subtitles: media.subtitles,
               isLocal: false,
+              visitorData: _innerTube.visitorData,
             ),
           ),
         );
@@ -824,6 +826,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
             quality: source.label,
             subtitles: media.subtitles,
             isLocal: true,
+            visitorData: _innerTube.visitorData,
           ),
         ),
       );
@@ -1465,7 +1468,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   (List<SubtitleTrack>, bool)? _pendingCaptions;
 
   /// فحوصات شغّالة دلوقتي، مفتاحها الرابط: نفس الرابط مرتين = نداء واحد.
-  final Map<String, Future<MediaInfo?>> _inflightProbes = <String, Future<MediaInfo?>>{};
+  final ProbeGate _probeGate = ProbeGate();
+
+  /// رقم الفحص الحالي: نتيجة وصلت متأخرة لفحص قديم مالهاش حق تلمس الشاشة.
+  int _probeGeneration = 0;
 
   Future<MediaInfo?> _probe(
     String url, {
@@ -1481,23 +1487,18 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     // بقوا نفس المفتاح، فالشيت التاني بيفتح من غير فحص جديد.
     final canonical = youtubeVideoId(url) ?? url;
     final key = '$canonical|$openSheet|$playNow|${provisional?.id ?? ''}';
-    final running = _inflightProbes[key];
-    if (running != null) {
+    if (_probeGate.isRunning(key)) {
       // نفس الفيديو بيتفحص دلوقتي: الطلب التاني بيستنى الأول، مش بيبدأ فحص جديد.
       DiscoveryTrace.instance.log(
         'quality',
         'QUALITY_REQUEST_BEGIN',
         fields: <String, String>{'cache': 'inflight', 'video': PlayTrace.hashVideo(url)},
       );
-      return running;
     }
-    final future = _probeOnce(url, openSheet: openSheet, playNow: playNow, provisional: provisional);
-    _inflightProbes[key] = future;
-    try {
-      return await future;
-    } finally {
-      _inflightProbes.remove(key);
-    }
+    return _probeGate.run(
+      key,
+      () => _probeOnce(url, openSheet: openSheet, playNow: playNow, provisional: provisional),
+    );
   }
 
   Future<MediaInfo?> _probeOnce(
@@ -1531,30 +1532,12 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     final discovery = DiscoveryTrace.instance;
     discovery.begin('quality', videoHash: PlayTrace.hashVideo(url), source: 'probe');
     discovery.begin('subtitle', videoHash: PlayTrace.hashVideo(url), source: 'probe');
-    // ترجمات المسار السريع: بتتحفظ هنا عشان المحرك لما يرد مايمسحهاش.
-    List<SubtitleTrack>? fastTracks;
-    if (videoId != null) {
-      final fast = await _innerTube.player(videoId);
-      if (!mounted) return null;
-      if (fast != null) {
-        fastTracks = fast.subtitles;
-        final draft = MediaInfo(
-          title: fast.title,
-          uploader: fast.channel,
-          source: 'youtube',
-          durationSeconds: fast.durationSeconds,
-          thumbnailUrl: fast.thumbnailUrl,
-          subtitles: fast.subtitles,
-          captionsChecked: fast.subtitles.isNotEmpty,
-        );
-        setState(() => _media = draft);
-        _mediaNotifier.value = draft;
-        if (openSheet && !_sheetOpened) {
-          _sheetOpened = true;
-          unawaited(_openQualitySheet());
-        }
-      }
-    }
+    // الفحص بقى مسارين شغّالين مع بعض: المحرك بيدّي الجودات، وInnerTube
+    // بيدّي العنوان والصورة والترجمات. مفيش واحد مستني التاني، فالجودات
+    // بتظهر أول ما المحرك يرد.
+    final generation = ++_probeGeneration;
+    bool stillCurrent() => mounted && generation == _probeGeneration && url == _lastUrl.trim();
+
     // إحنا عارفين العنوان والمدة من نتيجة البحث: بنفتح الشيت على طول بالهيكل
     // المتحرك، والمحرك بيكمّل في الخلفية والقايمة بتتملي وهي مفتوحة.
     if (openSheet && provisional != null) {
@@ -1567,16 +1550,35 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       );
       setState(() => _media = draft);
       _mediaNotifier.value = draft;
-      // الهوية معروفة من نتيجة البحث: الشيت بيفتح على طول بهيكل متحرك،
-      // والجودات بتيجي بعده وهي مفتوحة. مفيش انتظار لصورة كاملة.
       _sheetOpened = true;
       unawaited(_openQualitySheet());
     } else if (playNow) {
       // دوسة صف بتشغّل: نفس البلوك، بس من غير ما يتحوّل لشيت.
       _showPrepareOverlay(handOver: false);
     }
+
+    final session = ProbeSession(
+      url: url,
+      videoId: videoId,
+      engine: _service.probe,
+      fast: _innerTube.player,
+      isCurrent: stillCurrent,
+      onUpdate: (media) {
+        if (!stillCurrent()) return;
+        setState(() => _media = media);
+        _mediaNotifier.value = media;
+        // شيت مفتوح على هيكل متحرك: أول نتيجة (حتى لو من غير جودات) بتخليه
+        // يعرض العنوان بدل ما يفضل فاضي.
+        if (openSheet && !_sheetOpened && media.formats.isEmpty) {
+          _sheetOpened = true;
+          unawaited(_openQualitySheet());
+        }
+      },
+    );
+
     try {
-      final probed = await _service.probe(url);
+      final probed = await session.run();
+      if (probed == null) return null;
       discovery.log('quality', 'QUALITY_FORMATS_READY', fields: <String, String>{
         'formats': '${probed.formats.length}',
         'limited': probed.limited ? '1' : '0',
@@ -1609,14 +1611,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
               // حاجة: الرد ده بيضيف، مايمسحش.
               // المحرك الأول، وبعده تركات InnerTube اللي المحرك مارجّعش
               // لغتها: كلها معاها رابط بنقدر ننزّله.
-              subtitles: mergeSubtitleSources(
-                probed.subtitles.isNotEmpty ? probed.subtitles : pending.$1,
-                fastTracks ?? const <SubtitleTrack>[],
-              ),
-              captionsChecked: probed.captionsChecked ||
-                  pending.$2 ||
-                  (fastTracks?.isNotEmpty ?? false) ||
-                  pending.$1.isNotEmpty,
+              // ترجمات InnerTube اتدمجت جوه الجلسة قبل كده، فـprobed.subtitles
+              // فيها الاتنين. اللي وصل قبل الفيديو (pending) بيتضاف كمان.
+              subtitles: mergeSubtitleSources(probed.subtitles, pending.$1),
+              captionsChecked: probed.captionsChecked || pending.$2 || pending.$1.isNotEmpty,
             );
       setState(() {
         _media = media;
@@ -1627,7 +1625,6 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         'tracks': '${media.subtitles.length}',
         'languages': '${media.subtitles.map((t) => t.code).toSet().length}',
         'engine': '${probed.subtitles.length}',
-        'fast': '${fastTracks?.length ?? 0}',
       });
       discovery.log('quality', 'QUALITY_REQUEST_END', fields: <String, String>{
         'formats': '${media.formats.length}',
@@ -1886,6 +1883,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
           url: path,
           quality: item.label,
           isLocal: true,
+          visitorData: _innerTube.visitorData,
         ),
       ),
     );
@@ -2083,6 +2081,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       // خدمة الترجمة بتحتاج رابط الفيديو نفسه.
       videoUrl: _lastUrl,
       transcriptApi: _transcriptApi,
+      visitorData: _innerTube.visitorData,
       // لسه مفيش جودات: الشيت بيعرض هيكل متحرك بدل ما يبقى فاضي.
       loading: media.formats.isEmpty,
       folder: _folder,

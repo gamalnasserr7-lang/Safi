@@ -26,6 +26,7 @@ class PlayerScreen extends StatefulWidget {
     this.quality,
     this.subtitles = const <SubtitleTrack>[],
     this.isLocal = false,
+    this.visitorData,
   });
 
   final String title;
@@ -35,6 +36,10 @@ class PlayerScreen extends StatefulWidget {
 
   /// الملف محلي على الجهاز (نسخة مشاهدة اتحضّرت) بدل ستريم على النت.
   final bool isLocal;
+
+  /// نفس visitorData بتاع جلسة InnerTube. يوتيوب بيربط رابط الترجمة بيه،
+  /// ومن غيره بيرد 200 بجسم فاضي. نفس اللي `_fetchSubtitleCues` بيبعته.
+  final String? visitorData;
 
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
@@ -224,7 +229,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
       'has_url': '1',
     });
     try {
-      final request = await client.getUrl(Uri.parse(url));
+      // نفس الهيدرز اللي مسار التنزيل بيبعتها: اللغة، وهوية الجلسة.
+      final request = await client.getUrl(Uri.parse(captionUrlForParser(url)));
+      request.headers.set(HttpHeaders.acceptLanguageHeader, 'ar,en;q=0.8');
+      final visitor = widget.visitorData;
+      if (visitor != null && visitor.isNotEmpty) {
+        request.headers.set('X-Goog-Visitor-Id', visitor);
+      }
       final response = await request.close();
       final text = await response.transform(utf8.decoder).join();
       final cues = parseCues(text);

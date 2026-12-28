@@ -35,6 +35,20 @@ class SubtitleTrack {
     return auto ? '$base · تلقائي' : base;
   }
 
+  /// اسم اللغة اللي بيتعرض كبير في الصف: لغة الترجمة لو مترجمة، وإلا
+  /// لغة التركة نفسها.
+  String get title => translateTo != null && translateTo!.isNotEmpty
+      ? subtitleLanguageName(translateTo!, translateTo!)
+      : subtitleLanguageName(code, name);
+
+  /// السطر الصغير تحت الاسم: من أي لغة جاية الترجمة، أو إنها تلقائية.
+  String? get note {
+    if (translateTo != null && translateTo!.isNotEmpty) {
+      return 'مترجمة من ${subtitleLanguageName(code, name)}';
+    }
+    return auto ? 'تلقائي' : null;
+  }
+
   /// نفس اللغة، مترجمة للغة تانية. بترجّع null لو اللغة مش قابلة للترجمة.
   SubtitleTrack? translatedTo(String language) {
     if (!translatable || language.trim().isEmpty) return null;
@@ -97,11 +111,52 @@ List<SubtitleTrack> usableSubtitleTracks(List<SubtitleTrack> all) {
   return out;
 }
 
-/// اللغات المعروضة: كل لغة الفيديو عنده، ومعاها نسخة مترجمة للعربية لو
-/// يوتيوب قال إن اللغة دي ينفع تترجم.
+/// اللغات اللي بنعرض ترجمة ليها لما الفيديو مش عنده اللغة دي بنفسه.
 ///
-/// الترجمة بتتنزّل بـtlang من نفس رابط اللغة الأصلية، فمفيش ملف زيادة ولا
-/// طلب زيادة: نفس النداء بعلم إضافي.
+/// قايمة قصيرة مقصودة: كل لغة زيادة هي صف زيادة في الشيت، واللي بيظهر
+/// لازم ينزل فعلًا. اللي مش موجود في القايمة دي بيوصل من المحرك نفسه لو
+/// الفيديو عنده (يوتيوب بيرجّع الترجمات المترجمة كتركات جاهزة).
+const List<String> subtitleTargetLanguages = <String>['ar', 'en', 'fr', 'de', 'es', 'tr'];
+
+/// اللغات المعروضة في الشيت.
+///
+/// القاعدة: لغة الفيديو نفسها الأول زي ما المحرك رجّعها، وبعدها صف مترجم
+/// لكل لغة من [targets] **بس لو** الفيديو مش عنده اللغة دي بنفسه، و**بس
+/// لو** فيه تركة المحرك قال إنها قابلة للترجمة. مفيش صف بيتعرض وهو مش
+/// قابل للتنزيل: لو مفيش تركة قابلة للترجمة، مفيش صف مترجم خالص.
+///
+/// الترجمة بتتنزّل بلغة الترجمة نفسها (شوف subtitleOptions)، مش بلغة
+/// المصدر، وده اللي بيخلي الصف اللي بيقول «الإنجليزية» ينزل إنجليزي فعلًا.
+List<SubtitleTrack> withTranslations(
+  List<SubtitleTrack> tracks, {
+  List<String> targets = subtitleTargetLanguages,
+}) {
+  final out = <SubtitleTrack>[...tracks];
+  if (tracks.isEmpty) return out;
+  // أول تركة قابلة للترجمة: المرفوعة قبل التلقائية، لأن ترجمتها أدق.
+  SubtitleTrack? source;
+  for (final track in tracks) {
+    if (!track.translatable) continue;
+    if (source == null || (source.auto && !track.auto)) source = track;
+  }
+  if (source == null) return out;
+  final present = <String>{
+    for (final track in tracks) track.code.toLowerCase().split(RegExp(r'[-_]')).first,
+  };
+  for (final target in targets) {
+    final code = target.trim().toLowerCase();
+    if (code.isEmpty || present.contains(code)) continue;
+    final translated = source.translatedTo(code);
+    if (translated == null) continue;
+    if (out.any((track) => track.id == translated.id)) continue;
+    out.add(translated);
+  }
+  return out;
+}
+
+/// النسخة القديمة: هدف عربي واحد، والصف المترجم بييجي بعد التركة اللي
+/// اتولد منها. سايبينها زي ما هي عشان اللي بيعتمد عليها مايتغيّرش، والشيت
+/// بقى بيستخدم [withTranslations].
 List<SubtitleTrack> withArabicTranslations(List<SubtitleTrack> tracks, {String language = 'ar'}) {
   final out = <SubtitleTrack>[];
   final hasArabic = tracks.any((track) => track.code.toLowerCase().startsWith(language));

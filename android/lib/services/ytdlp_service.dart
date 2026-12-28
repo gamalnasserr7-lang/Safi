@@ -469,6 +469,17 @@ class YtdlpService {
 
   /// ترجمة اتكتبت في مساحة التطبيق: بتتنشر جنب الفيديو في Movies/Safi.
   /// بترجّع المسار اللي اتحفظ بيه، أو null لو ماقدرتش.
+  /// بيلغي الفحص الشغّال (أحدث فحص بس). البحث والفحص بيقفلوا العملية اللي
+  /// شغّالة دلوقتي، والتنزيلات مابتتأثرش.
+  Future<void> cancelProbe() async {
+    if (_demo) return;
+    try {
+      await _channel.invokeMethod<void>('cancelProbe');
+    } catch (_) {
+      // القناة مش موجودة أو الفحص خلص لوحده: مفيش حاجة نعملها.
+    }
+  }
+
   Future<String?> publishSubtitle({
     required String path,
     String mime = 'application/x-subrip',

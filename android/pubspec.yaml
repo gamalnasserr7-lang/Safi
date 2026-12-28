@@ -1,7 +1,7 @@
 name: safi_app
 description: "صافي — واجهة تنزيل فيديو وصوت، بدون إعلانات ولا تتبع."
 publish_to: 'none'
-version: 1.0.0+70
+version: 1.0.0+71
 
 environment:
   sdk: ^3.9.0
@@ -27,3 +27,9 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  # إيموجي أحادي اللون (SIL OFL) لعلامة الانتظار: بيتلوّن بالدهبي زي باقي
+  # الواجهة، وإيموجي النظام الملوّن مش بياخد لون.
+  fonts:
+    - family: NotoEmoji
+      fonts:
+        - asset: assets/fonts/NotoEmoji.ttf

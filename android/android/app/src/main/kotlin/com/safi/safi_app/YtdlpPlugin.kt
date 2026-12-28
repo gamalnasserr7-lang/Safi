@@ -91,6 +91,9 @@ class YtdlpPlugin(
     private val probeFirstBudgetMs = 9_000L
     private val probeFallbackBudgetMs = 8_000L
     private val probeTotalBudgetMs = 28_000L
+    // المصادر غير يوتيوب: أول عملية بايثون باردة بتاخد وقت أطول من كده بكتير
+    // على جهاز متوسط، ومفيش عميل تاني نجرب عليه، فالميزانية أوسع.
+    private val otherSourceBudgetMs = 40_000L
 
     // عملاء بيرجّعوا قايمة الترجمات في نفس استخراج الفيديو. العميل اللي بيكسب
     // الفحص بسرعة (android_vr مثلاً) مابيرجّعهاش، فبنسأل واحد من دول بعديه.
@@ -175,6 +178,21 @@ class YtdlpPlugin(
             "probe" -> probe(call, result)
             "download" -> download(call, result)
             "cancel" -> cancel(call.argument<String>("jobId"), result)
+            // إلغاء الفحص الشغّال من زرار «إلغاء» في بلوك الانتظار: بيقتل
+            // عملية الفحص بس، ومابيقربش أي تنزيل.
+            "cancelProbe" -> {
+                val id = activeProbeId
+                if (id != null) {
+                    probePool.execute {
+                        try {
+                            YoutubeDL.getInstance().destroyProcessById(id)
+                        } catch (t: Throwable) {
+                            lastProbeReport += "\ncancelProbe failed: " + (t.message ?: "")
+                        }
+                    }
+                }
+                result.success(null)
+            }
             "pause" -> pause(call.argument<String>("jobId"), result)
             "search" -> search(call, result)
             "playlist" -> playlist(call, result)
@@ -912,6 +930,27 @@ class YtdlpPlugin(
     ///
     /// بياخد مسار الملف المؤقت وبيرجّع المسار النسبي اللي اتحفظ بيه، أو null
     /// لو الملف مش موجود.
+    /// وسم اللغة من اسم ملف الترجمة اللي المحرك كتبه: `<العنوان>.<اللغة>.<الامتداد>`.
+    /// بترجّع null لو الاسم مفيهوش وسم مفهوم.
+    private fun subtitleTag(file: File): String? {
+        val parts = file.nameWithoutExtension.split('.')
+        if (parts.size < 2) return null
+        val tag = parts.last().trim().lowercase()
+        if (tag.length < 2 || tag.length > 12) return null
+        if (!tag.all { it.isLetterOrDigit() || it == '-' || it == '_' }) return null
+        return tag
+    }
+
+    /// عدد سطور الترجمة في الملف: أي سطر فيه `-->` هو سطر توقيت.
+    /// صفر معناه إن الملف مش ترجمة حقيقية حتى لو حجمه مش صفر.
+    private fun subtitleCueCount(file: File): Int {
+        return try {
+            file.useLines { lines -> lines.count { it.contains(" --> ") } }
+        } catch (t: Throwable) {
+            0
+        }
+    }
+
     private fun publishSubtitle(call: MethodCall, result: MethodChannel.Result) {
         val rawPath = call.argument<String>("path")
         val mime = call.argument<String>("mime") ?: "application/x-subrip"
@@ -1089,6 +1128,11 @@ class YtdlpPlugin(
      */
     private fun resolveFast(target: String): Pair<JSONObject, String> {
         cached(target)?.let { return it }
+        // يوتيوب ليه عملاء وقايمة جودات معروفة، والباقي (فيسبوك، إنستجرام،
+        // تيك توك…) بيتحل باستخراج عادي. إحنا كنا بنبعت لفيسبوك نفس ميزانية
+        // يوتيوب وأول عملية بايثون باردة (تهيئة المحرك + الاستخراج) بتعدّيها،
+        // فكان فيديو ٥٥ ثانية بيرجع «الاستخراج أخد وقت أطول من المسموح».
+        if (!isYouTubeHost(target)) return resolveOther(target)
         val startedAt = System.currentTimeMillis()
         // محاولة واحدة بس، بقايمة عملاء جوه المحرك نفسه: yt-dlp بيجرّبهم
         // بالترتيب لوحده. قبل كده كنا بنشغّل عملية بايثون جديدة لكل عميل
@@ -1126,6 +1170,40 @@ class YtdlpPlugin(
         }
         if (fallback != null) return fallback
         throw IllegalStateException("المحرك مش راضي يرجّع بيانات الفيديو. جرّب تاني بعد شوية.")
+    }
+
+    /// يوتيوب بس هو اللي محتاج قايمة العملاء: الباقي استخراج واحد عادي.
+    private fun isYouTubeHost(target: String): Boolean {
+        val host = try {
+            java.net.URI(target).host?.lowercase().orEmpty()
+        } catch (t: Throwable) {
+            ""
+        }
+        return host == "youtu.be" || host.endsWith("youtube.com") ||
+            host.endsWith("youtube-nocookie.com")
+    }
+
+    /// استخراج لغير يوتيوب: محاولة واحدة بالإعداد الافتراضي، بميزانية أطول،
+    /// ومحاولة تانية قصيرة بعدها، وأخيرًا مسار المكتبة. الكاش هنا للنتيجة
+    /// الكاملة بس.
+    private fun resolveOther(target: String): Pair<JSONObject, String> {
+        val startedAt = System.currentTimeMillis()
+        val first = attemptWithDeadline(target, "", otherSourceBudgetMs)
+        val elapsed = System.currentTimeMillis() - startedAt
+        if (first != null) {
+            probeTimings = "other=" + elapsed + "ms"
+            lastProbeReport = "probe plan: " + probeTimings
+            val pair = first to ""
+            remember(target, pair)
+            return pair
+        }
+        // محاولة تانية قصيرة: أحيانًا أول عملية بتفشل في التهيئة بس.
+        val retry = attemptWithDeadline(target, "", probeFallbackBudgetMs)
+        val total = System.currentTimeMillis() - startedAt
+        probeTimings = "other=" + elapsed + "ms(fail) retry=" + total + "ms"
+        lastProbeReport = "probe plan: " + probeTimings
+        if (retry != null) return retry to ""
+        throw IllegalStateException("ماعرفتش أجيب بيانات الفيديو ده. جرّب تاني بعد شوية.")
     }
 
     /**
@@ -1447,6 +1525,13 @@ class YtdlpPlugin(
             result.error("BAD_URL", error.message, null)
             return
         }
+        // مفيش شبكة خالص؟ بنقولها على طول بدل ما نستنى مهلة المحرك ونسيب
+        // المستخدم يشوف خطأ استخراج مالوش معنى.
+        if (!hasNetwork()) {
+            // نفس سبب رفض التنزيل بالظبط، فالواجهة بتعرضه زي ما هو.
+            result.error("NO_NETWORK", "مفيش نت. اتأكد من الاتصال وجرّب تاني.", null)
+            return
+        }
         // الفحص على مجمّع الفحص (اتنين) مش على العامل الواحد: فحص بطيء كان
         // بيحبس كل الفحوص اللي بعده في الطابور، والمستخدم بيدوس على فيديو
         // تاني ويستنى اللي قبله يخلص.
@@ -1539,7 +1624,9 @@ class YtdlpPlugin(
                 mainHandler.post {
                     result.error(
                         "PROBE_FAILED",
-                        "${error.javaClass.simpleName}: ${error.message ?: "تعذّر قراءة الرابط."}",
+                        // الرسالة للمستخدم: من غير اسم كلاس الاستثناء.
+                        // الاسم التقني بيفضل في تقرير التشخيص بس.
+                        (error.message ?: "").ifBlank { "تعذّر قراءة الرابط." },
                         null,
                     )
                 }
@@ -1801,6 +1888,14 @@ class YtdlpPlugin(
                 // المستخدم طالب ترجمة مع الفيديو؟ الفلاجز نفسها هي الدليل.
                 val subtitleRequested = (extraList ?: emptyList())
                     .any { it["key"] == "--write-subs" }
+                // اللغة المطلوبة نفسها اللي الواجهة بعتتها للمحرك. بنستخدمها
+                // عشان نتأكد إن الملف اللي المحرك كتبه فعلًا للغة دي، مش
+                // مجرد أول ملف ترجمة لقيناه في المجلد.
+                val requestedSubLang = (extraList ?: emptyList())
+                    .firstOrNull { it["key"] == "--sub-langs" }
+                    ?.get("value")?.trim()?.lowercase()
+                    ?.split(',')?.firstOrNull()?.trim()
+                    ?.takeIf { it.isNotEmpty() }
                 // الستريم المختار جواه صوت خلاص؟ ساعتها مفيش دمج خالص.
                 val formatHasAudio = call.argument<Boolean>("hasAudio") == true
 
@@ -2159,25 +2254,57 @@ class YtdlpPlugin(
                 var subtitleOutcome = "none"
                 var subtitleMessage: String? = null
                 if (subtitleRequested && !prepareOnly && !subtitleEmbedded) {
-                    val subFile = (stagedFiles(publishFrom) + stagedFiles(staging))
-                        .firstOrNull { isSubtitleFile(it) && it.length() > 0L }
+                    val candidates = (stagedFiles(publishFrom) + stagedFiles(staging))
+                        .filter { isSubtitleFile(it) && it.length() > 0L }
+                    // الملف اللي اسمه بيحمل اللغة المطلوبة الأول، وبعده أي ملف.
+                    // yt-dlp بيكتب الاسم بصيغة <العنوان>.<اللغة>.<الامتداد>.
+                    val wantedTag = requestedSubLang?.substringBefore('-')
+                    val matching = candidates.firstOrNull { file ->
+                        val tag = subtitleTag(file) ?: return@firstOrNull false
+                        wantedTag != null && tag.startsWith(wantedTag)
+                    }
+                    val subFile = matching ?: candidates.firstOrNull()
                     if (subFile == null) {
                         subtitleOutcome = "none"
                         note("subtitle: the engine wrote no subtitle file")
                     } else {
-                        note("subtitle file: " + subFile.absolutePath + " bytes=" + subFile.length())
-                        try {
-                            val moved = MediaStoreSaver.publishText(context, subFile, "text/vtt")
-                            if (moved != null && moved.isNotEmpty()) {
-                                subtitlePath = moved
-                                subtitleOutcome = "published"
-                            } else {
+                        note(
+                            "subtitle file: " + subFile.absolutePath + " bytes=" + subFile.length() +
+                                " tag=" + (subtitleTag(subFile) ?: "?") + " wanted=" + (requestedSubLang ?: "?"),
+                        )
+                        // التحقق قبل النشر: ملف بلا سطر توقيت واحد مش ترجمة،
+                        // وملف بلغة تانية مش اللي المستخدم اختاره. الحالتين
+                        // بيتقالوا بصراحة بدل ما ننشر ملف ونقول «تم».
+                        val cues = subtitleCueCount(subFile)
+                        val tag = subtitleTag(subFile)
+                        val wrongLanguage = matching == null && wantedTag != null && tag != null &&
+                            !tag.startsWith(wantedTag)
+                        if (cues <= 0) {
+                            subtitleOutcome = "empty"
+                            subtitleMessage = "الملف اللي اتنزل مفيهوش سطور ترجمة."
+                            note("subtitle: file has no cues, not publishing")
+                        } else if (wrongLanguage) {
+                            subtitleOutcome = "wrong_language"
+                            subtitleMessage = "اللي اتنزل لغة تانية غير اللي اخترتها."
+                            note("subtitle: wrong language tag, not publishing")
+                        } else {
+                            val mime =
+                                if (subFile.extension.equals("vtt", true)) "text/vtt"
+                                else "application/x-subrip"
+                            note("subtitle: cues=" + cues + " mime=" + mime)
+                            try {
+                                val moved = MediaStoreSaver.publishText(context, subFile, mime)
+                                if (moved != null && moved.isNotEmpty()) {
+                                    subtitlePath = moved
+                                    subtitleOutcome = "published"
+                                } else {
+                                    subtitleOutcome = "move_failed"
+                                    subtitleMessage = "الملف مش موجود بعد النشر."
+                                }
+                            } catch (t: Throwable) {
                                 subtitleOutcome = "move_failed"
-                                subtitleMessage = "الملف مش موجود بعد النشر."
+                                subtitleMessage = t.message?.take(400)
                             }
-                        } catch (t: Throwable) {
-                            subtitleOutcome = "move_failed"
-                            subtitleMessage = t.message?.take(400)
                         }
                     }
                     lastStage = "subtitle " + subtitleOutcome
@@ -2468,6 +2595,19 @@ class YtdlpPlugin(
     /// النظام رفض الاستعلام لأي سبب، بيرجع `null` (يعني «مفيش مشكلة معروفة»)
     /// بدل ما يرمي استثناء يوقف التنزيل. الفحص هنا مساعدة للمستخدم، مش حاجز:
     /// الأولوية إن التنزيل يشتغل.
+    /// فيه اتصال شبكة أصلًا؟
+    private fun hasNetwork(): Boolean {
+        return try {
+            val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val network = manager.activeNetwork ?: return false
+            val caps = manager.getNetworkCapabilities(network) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        } catch (t: Throwable) {
+            // مش قادرين نتأكد: بنكمّل ونخلي المحرك يقول.
+            true
+        }
+    }
+
     private fun networkProblem(wifiOnly: Boolean): String? {
         return try {
             val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager

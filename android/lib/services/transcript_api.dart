@@ -22,11 +22,40 @@ enum TranscriptStatus {
   failed,
 }
 
+/// سبب الفشل بالتفصيل، جانب الحالة.
+///
+/// `status` بيقول «نجح / فاضي / فشل»، والسبب بيقول الفشل كان إيه بالظبط:
+/// 429 غير 502 غير مهلة غير رد HTML. اللي بيتعرض للمستخدم لسه جملة واحدة
+/// مفهومة، لكن التشخيص والأدمن بيفرّقوا، ومفيش رد مشوه بيتحسب «مفيش ترجمة».
+enum TranscriptFailure {
+  /// مفيش فشل: نجح، أو إجابة نهائية مفهومة (قايمة فاضية).
+  none,
+
+  /// 429: الخدمة بتحد من الطلبات. إعادة فورية بتزوّد المشكلة.
+  rateLimited,
+
+  /// 5xx: الخدمة واقعة، مش الفيديو.
+  serverError,
+
+  /// رد HTTP تاني غير 200.
+  httpError,
+
+  /// رد مش JSON، أو صفحة HTML خطأ، أو شكل مش مفهوم.
+  malformed,
+
+  /// الخدمة ماردتش في الوقت المحدد.
+  timedOut,
+
+  /// الشبكة نفسها: مفيش اتصال أو الاتصال اتقطع.
+  network,
+}
+
 class TranscriptLanguages {
   const TranscriptLanguages({
     required this.status,
     this.languages = const <TranscriptLanguage>[],
     this.message,
+    this.failure = TranscriptFailure.none,
   });
 
   final TranscriptStatus status;
@@ -34,14 +63,32 @@ class TranscriptLanguages {
 
   /// سبب الفشل بكلام قصير يتعرض للمستخدم.
   final String? message;
+
+  /// سبب الفشل بالتفصيل للتشخيص.
+  final TranscriptFailure failure;
 }
 
 class TranscriptFile {
-  const TranscriptFile({required this.status, this.vtt, this.message});
+  const TranscriptFile({
+    required this.status,
+    this.vtt,
+    this.message,
+    this.failure = TranscriptFailure.none,
+  });
 
   final TranscriptStatus status;
   final String? vtt;
   final String? message;
+
+  /// سبب الفشل بالتفصيل للتشخيص.
+  final TranscriptFailure failure;
+}
+
+/// تصنيف رد غير ناجح: 429، 5xx، أو أي كود تاني.
+TranscriptFailure _failureOfStatus(int code) {
+  if (code == 429) return TranscriptFailure.rateLimited;
+  if (code >= 500) return TranscriptFailure.serverError;
+  return TranscriptFailure.httpError;
 }
 
 class TranscriptHttpResponse {
@@ -122,6 +169,16 @@ class TranscriptApi {
         return TranscriptLanguages(
           status: TranscriptStatus.failed,
           message: 'ردت ${response.statusCode}.',
+          failure: _failureOfStatus(response.statusCode),
+        );
+      }
+      final body = response.body.trimLeft();
+      // صفحة HTML أو نص حر: الرد مش من الخدمة أصلًا (بوابة، كابتشا، صفحة خطأ).
+      if (body.startsWith('<')) {
+        return const TranscriptLanguages(
+          status: TranscriptStatus.failed,
+          message: 'الرد مش مفهوم.',
+          failure: TranscriptFailure.malformed,
         );
       }
       final decoded = jsonDecode(response.body);
@@ -129,6 +186,7 @@ class TranscriptApi {
         return const TranscriptLanguages(
           status: TranscriptStatus.failed,
           message: 'الرد مش مفهوم.',
+          failure: TranscriptFailure.malformed,
         );
       }
       // الخدمة بترجّع خطأها جوّه رد 200 كمان (زي CRAWL_HTTP_502).
@@ -153,11 +211,19 @@ class TranscriptApi {
       return const TranscriptLanguages(
         status: TranscriptStatus.failed,
         message: 'ماردتش في الوقت.',
+        failure: TranscriptFailure.timedOut,
+      );
+    } on FormatException {
+      return const TranscriptLanguages(
+        status: TranscriptStatus.failed,
+        message: 'الرد مش مفهوم.',
+        failure: TranscriptFailure.malformed,
       );
     } catch (_) {
       return const TranscriptLanguages(
         status: TranscriptStatus.failed,
         message: 'مش عارف أوصلها.',
+        failure: TranscriptFailure.network,
       );
     }
   }
@@ -188,23 +254,51 @@ class TranscriptApi {
     try {
       final response = await _fetch(_uri(url, format: 'vtt', lang: lang)).timeout(timeout);
       if (response.statusCode != 200) {
-        return TranscriptFile(status: TranscriptStatus.failed, message: 'ردت ${response.statusCode}.');
+        return TranscriptFile(
+          status: TranscriptStatus.failed,
+          message: 'ردت ${response.statusCode}.',
+          failure: _failureOfStatus(response.statusCode),
+        );
       }
       final body = response.body;
       // رد JSON معناه خطأ من الخدمة، مش ترجمة.
       final error = _errorOfJson(body);
       if (error != null) {
-        return TranscriptFile(status: TranscriptStatus.failed, message: error);
+        return TranscriptFile(
+          status: TranscriptStatus.failed,
+          message: error,
+          failure: TranscriptFailure.serverError,
+        );
+      }
+      // صفحة HTML أو أي نص مش ترجمة: مش «مفيش ترجمة»، ده رد مش مفهوم.
+      if (body.trimLeft().startsWith('<')) {
+        return const TranscriptFile(
+          status: TranscriptStatus.failed,
+          message: 'الرد مش ترجمة.',
+          failure: TranscriptFailure.malformed,
+        );
       }
       // الملف لازم يكون فيه سطر توقيت حقيقي، وإلا ده مش ترجمة.
       if (body.trim().isEmpty || !body.contains('-->')) {
-        return const TranscriptFile(status: TranscriptStatus.failed, message: 'الملف فاضي.');
+        return const TranscriptFile(
+          status: TranscriptStatus.failed,
+          message: 'الملف فاضي.',
+          failure: TranscriptFailure.malformed,
+        );
       }
       return TranscriptFile(status: TranscriptStatus.ok, vtt: body);
     } on TimeoutException {
-      return const TranscriptFile(status: TranscriptStatus.failed, message: 'ماردتش في الوقت.');
+      return const TranscriptFile(
+        status: TranscriptStatus.failed,
+        message: 'ماردتش في الوقت.',
+        failure: TranscriptFailure.timedOut,
+      );
     } catch (_) {
-      return const TranscriptFile(status: TranscriptStatus.failed, message: 'مش عارف أوصلها.');
+      return const TranscriptFile(
+        status: TranscriptStatus.failed,
+        message: 'مش عارف أوصلها.',
+        failure: TranscriptFailure.network,
+      );
     }
   }
 

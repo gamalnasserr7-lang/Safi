@@ -13,9 +13,10 @@ import '../services/title_clean.dart';
 import '../services/watch_prepare.dart';
 import '../services/ytdlp_service.dart';
 import '../theme/app_theme.dart';
+import 'busy_cancel.dart';
 import 'safi_toggle.dart';
+import 'waiting_ring.dart';
 import 'sheet_skeleton.dart';
-import 'subtitle_check_overlay.dart';
 
 /// شيت اختيار الجودة، بأسلوب «زجاج».
 ///
@@ -68,6 +69,8 @@ Future<void> showFormatSheet({
   // لسه بندوّر على ترجمة؟ البلوك المموّه ظاهر في نص الشاشة لحد ما الإجابة
   // توصل، وبعدها بيقفل لوحده.
   bool checkingSubtitles = false;
+  // المستخدم لغى الانتظار: مانقولش «مفيش ترجمة» ولا «فشلت»، بنسكت.
+  bool subtitleCancelled = false;
   OverlayEntry? checkEntry;
   // اللغات اللي خدمة الترجمة رجّعتها (أول طريقة)، وسبب فشلها لو فشلت.
   List<SubtitleTrack> apiTracks = const <SubtitleTrack>[];
@@ -104,10 +107,10 @@ Future<void> showFormatSheet({
   final toController = TextEditingController();
 
   /// بلوك البحث عن ترجمة: مموّه في نص الشاشة فوق الشيت، وبيتقفل لوحده.
+  /// الانتظار بقى سطر جوّه الشيت، مش ستارة على الشاشة: صفوف الجودة لازم
+  /// تفضل قابلة للدوس وهو بيدوّر على ترجمة.
   void _showCheck(BuildContext host) {
-    if (checkEntry != null) return;
-    checkEntry = OverlayEntry(builder: (_) => const SubtitleCheckOverlay());
-    Overlay.of(host, rootOverlay: true).insert(checkEntry!);
+    // مفيش Overlay خالص. الحالة بتعرض نفسها من `checkingSubtitles`.
   }
 
   void _hideCheck() {
@@ -115,6 +118,21 @@ Future<void> showFormatSheet({
     checkEntry = null;
     entry?.remove();
   }
+
+  /// «إلغاء» في سطر البحث عن ترجمة: نسيب الانتظار من غير ما نقول إن الفيديو
+  /// مفيهوش ترجمة، لأننا ماعرفناش.
+  void _cancelSubtitleCheck() {
+    _hideCheck();
+    captionsTimer?.cancel();
+    captionsTimer = null;
+    refresh?.call(() {
+      checkingSubtitles = false;
+      captionsTimedOut = false;
+      subtitleProblem = null;
+      subtitleCancelled = true;
+    });
+  }
+
 
   /// بنزوّد الشيت لمكان المفتاح، فاللغات تبان تحته على طول.
   void _scrollToSwitch() {
@@ -195,6 +213,7 @@ Future<void> showFormatSheet({
     refresh?.call(() {
       subtitleOn = true;
       checkingSubtitles = true;
+      subtitleCancelled = false;
       captionsTimedOut = false;
       subtitleProblem = null;
       apiTracks = const <SubtitleTrack>[];
@@ -208,8 +227,8 @@ Future<void> showFormatSheet({
     final result = target.isEmpty
         ? const TranscriptLanguages(status: TranscriptStatus.failed)
         : await api.languages(target);
-    // المستخدم قفل المفتاح وهو مستني؟ خلاص، مفيش حاجة تتعرض.
-    if (checkEntry == null || !subtitleOn) return;
+    // المستخدم قفل المفتاح أو لغى الانتظار وهو مستني؟ مفيش حاجة تتعرض.
+    if (!subtitleOn || !checkingSubtitles) return;
 
     if (result.status == TranscriptStatus.ok) {
       final mapped = <SubtitleTrack>[
@@ -408,7 +427,7 @@ Future<void> showFormatSheet({
           // اللغات المعروضة: اللي خدمة الترجمة رجّعتها الأول، وإلا اللي
           // المحرك رجّعها.
           final engineTracks = usableSubtitleTracks(live.subtitles);
-          final tracks = withArabicTranslations(apiTracks.isNotEmpty ? apiTracks : engineTracks);
+          final tracks = withTranslations(apiTracks.isNotEmpty ? apiTracks : engineTracks);
 
           return Container(
             decoration: BoxDecoration(
@@ -756,14 +775,25 @@ Future<void> showFormatSheet({
                               on: subtitleOn,
                               onChanged: (value) => _setSubtitles(value, context),
                             ),
+                            // بندوّر: سطر واحد جوّه الشيت، وفيه «إلغاء»،
+                            // وصفوف الجودة فوقه بتفضل شغالة.
+                            if (subtitleOn && checkingSubtitles)
+                              _SubtitleCheckingRow(onCancel: _cancelSubtitleCheck),
                             if (subtitleOn && !checkingSubtitles)
                               if (tracks.isEmpty)
+                                if (subtitleCancelled)
+                                  const SizedBox.shrink()
+                                else
                                 Padding(
                                   padding: const EdgeInsets.fromLTRB(2, 2, 2, 10),
                                   child: Text(
-                                    captionsTimedOut || subtitleProblem != null
-                                        ? 'ماعرفتش أجيب ترجمة للفيديو ده دلوقتي. جرّب تاني بعد شوية.'
-                                        : 'مفيش ترجمة في الفيديو ده.',
+                                    // المحرك قال إن مفيش ترجمة؟ دي إجابة،
+                                    // مش فشل. الفشل بيتقال بس لما مفيش إجابة.
+                                    live.captionsChecked
+                                        ? 'مفيش ترجمة في الفيديو ده.'
+                                        : (captionsTimedOut || subtitleProblem != null
+                                            ? 'ماعرفتش أجيب ترجمة للفيديو ده دلوقتي. جرّب تاني بعد شوية.'
+                                            : 'مفيش ترجمة في الفيديو ده.'),
                                     style: SafiText.meta.copyWith(fontSize: 11.5),
                                   ),
                                 )
@@ -775,7 +805,13 @@ Future<void> showFormatSheet({
                                   chosen: subtitleChoice,
                                 ))
                                   _SubtitleChoice(
-                                    label: track.label,
+                                    // المترجمة: الاسم فوق واللغة الأصلية
+                                    // تحته بسطر صغير. العادية زي ما كانت:
+                                    // سطر واحد فيه «· تلقائي» لو تلقائية.
+                                    label: track.translateTo != null
+                                        ? track.title
+                                        : track.label,
+                                    sub: track.translateTo != null ? track.note : null,
                                     selected: subtitleChoice?.id == track.id,
                                     onTap: () => setSheetState(() => subtitleChoice = track),
                                   ),
@@ -1201,6 +1237,38 @@ class _TimeField extends StatelessWidget {
 /// اختيار ترجمة واحدة في شيت الجودة: نفس شكل صفوف الخيارات.
 /// بلوك الانتظار: المحرك بيسأل عن الترجمات، وبنقول للمستخدم إننا شغالين.
 /// صف الترجمة في الشيت: سؤال، ومفتاح، ومقفول افتراضيًا.
+/// سطر «بندوّر على ترجمة»: صغير، جوّه الشيت، وفيه علامة إلغاء في الركن.
+///
+/// قبل كده كان ستارة في نص الشاشة بتمنع الدوس على صفوف الجودة، والمستخدم
+/// ماكانش يقدر يختار جودة وهو مستني.
+class _SubtitleCheckingRow extends StatelessWidget {
+  const _SubtitleCheckingRow({required this.onCancel});
+
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(2, 0, 2, 8),
+      child: Row(
+        children: <Widget>[
+          const WaitingRing(size: 18),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'بندوّر على ترجمة…',
+              style: SafiText.meta.copyWith(fontSize: 11.5),
+            ),
+          ),
+          // نفس علامة الإلغاء في حالات الانتظار التانية: X في الركن،
+          // بمساحة دوس ٤٤×٤٤.
+          BusyCancel(onCancel: onCancel, size: 15),
+        ],
+      ),
+    );
+  }
+}
+
 /// ملف جنب الفيديو، ولا جوّاه؟
 ///
 /// «جنبه» بيحفظ ملف srt بنفس اسم الفيديو، والمشغّل بيلاقيه لوحده.
@@ -1296,9 +1364,17 @@ class _SubtitleSwitchRow extends StatelessWidget {
 
 /// اختيار ترجمة واحدة: صف هادي، المختار بس هو اللي دهب.
 class _SubtitleChoice extends StatelessWidget {
-  const _SubtitleChoice({required this.label, required this.selected, required this.onTap});
+  const _SubtitleChoice({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.sub,
+  });
 
   final String label;
+
+  /// سطر صغير تحت الاسم، زي اللي في صفوف الجودة: «مترجمة من العربية».
+  final String? sub;
   final bool selected;
   final VoidCallback onTap;
 
@@ -1318,15 +1394,31 @@ class _SubtitleChoice extends StatelessWidget {
             ),
             const SizedBox(width: 10),
             Expanded(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  color: selected ? SafiColors.gold : SafiColors.text.withValues(alpha: 0.85),
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      color: selected ? SafiColors.gold : SafiColors.text.withValues(alpha: 0.85),
+                    ),
+                  ),
+                  if (sub != null && sub!.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                        sub!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 10, color: SafiColors.muted),
+                      ),
+                    ),
+                ],
               ),
             ),
           ],

@@ -186,18 +186,20 @@ void main() {
     expect(find.textContaining('· تلقائي'), findsNothing);
   });
 
-  testWidgets('لسه بيدوّر: بلوك مموّه في نص الشاشة، وبعد المهلة بيقول الحقيقة', (tester) async {
+  testWidgets('لسه بيدوّر: سطر جوّه الشيت، وبعد المهلة بيقول الحقيقة', (tester) async {
     await _openSheet(tester, _media(const <SubtitleTrack>[], checked: false));
     await _answer(tester, settle: false);
 
-    expect(find.text('استنى شوية… بندوّر على ترجمة ولا لا'), findsOneWidget);
+    // سطر جوّه الشيت مش ستارة على الشاشة، وفيه علامة إلغاء (X).
+    expect(find.text('بندوّر على ترجمة…'), findsOneWidget);
+    expect(find.byIcon(Icons.close), findsOneWidget);
     expect(find.text('مفيش ترجمة في الفيديو ده.'), findsNothing);
     expect(find.text('ماعرفتش أجيب ترجمة للفيديو ده دلوقتي. جرّب تاني بعد شوية.'), findsNothing);
 
     // وبعد المهلة البلوك بيقفل والشيت بيقول الحقيقة بدل ما يفضل بيدور للأبد.
     await tester.pump(const Duration(seconds: 26));
     await tester.pumpAndSettle();
-    expect(find.text('استنى شوية… بندوّر على ترجمة ولا لا'), findsNothing);
+    expect(find.text('بندوّر على ترجمة…'), findsNothing);
     expect(find.text('ماعرفتش أجيب ترجمة للفيديو ده دلوقتي. جرّب تاني بعد شوية.'), findsOneWidget);
     await _close(tester);
   });
@@ -206,7 +208,7 @@ void main() {
     final notifier = ValueNotifier<MediaInfo?>(_media(const <SubtitleTrack>[], checked: false));
     await _openSheet(tester, notifier.value!, notifier: notifier);
     await _answer(tester, settle: false);
-    expect(find.text('استنى شوية… بندوّر على ترجمة ولا لا'), findsOneWidget);
+    expect(find.text('بندوّر على ترجمة…'), findsOneWidget);
 
     notifier.value = _media(const <SubtitleTrack>[
       SubtitleTrack(code: 'ar', name: 'Arabic', auto: true, url: 'https://example.com/ar.json3'),
@@ -319,12 +321,28 @@ void main() {
       );
       await _answer(tester, settle: false);
       await tester.pumpAndSettle();
-      // جملة مفهومة، مش كود الخدمة. الكود بيتسجل في تقرير الأدمن.
-      expect(find.text('ماعرفتش أجيب ترجمة للفيديو ده دلوقتي. جرّب تاني بعد شوية.'), findsOneWidget);
+      // المحرك رد رد فعلي إن الفيديو مالوش ترجمة: دي إجابة، مش فشل، حتى لو
+      // خدمة الترجمة الخارجية فشلت. كود الخدمة مايبانش للمستخدم.
+      expect(find.text('مفيش ترجمة في الفيديو ده.'), findsOneWidget);
       expect(find.textContaining('502'), findsNothing);
-      expect(find.text('مفيش ترجمة في الفيديو ده.'), findsNothing);
+      expect(find.text('ماعرفتش أجيب ترجمة للفيديو ده دلوقتي. جرّب تاني بعد شوية.'), findsNothing);
       await _close(tester);
     });
   });
 
+
+  testWidgets('علامة الإلغاء في سطر البحث بتقفله من غير ما يقول إن مفيهوش ترجمة', (tester) async {
+    await _openSheet(tester, _media(const <SubtitleTrack>[], checked: false));
+    await _answer(tester, settle: false);
+    expect(find.text('بندوّر على ترجمة…'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pumpAndSettle();
+
+    expect(find.text('بندوّر على ترجمة…'), findsNothing);
+    // ماينفعش ندّعي إننا عرفنا حاجة: مفيش سطر «مفيش ترجمة» ولا سطر فشل.
+    expect(find.text('مفيش ترجمة في الفيديو ده.'), findsNothing);
+    expect(find.text('ماعرفتش أجيب ترجمة للفيديو ده دلوقتي. جرّب تاني بعد شوية.'), findsNothing);
+    await _close(tester);
+  });
 }

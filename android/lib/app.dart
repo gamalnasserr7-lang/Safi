@@ -36,6 +36,7 @@ import 'widgets/update_prompt.dart';
 import 'widgets/waiting_overlay.dart';
 import 'services/watch_prepare.dart';
 import 'services/url_validator.dart';
+import 'services/engine_errors.dart';
 import 'services/ytdlp_service.dart';
 import 'services/youtube_links.dart';
 import 'theme/app_theme.dart';
@@ -498,7 +499,12 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     // اسم فريد لكل عملية: تنزيلين لنفس العنوان في نفس الوقت كانوا بيكتبوا
     // على نفس الملف المؤقت.
     final unique = '${DateTime.now().microsecondsSinceEpoch}-${item.id}';
-    final temp = File('${Directory.systemTemp.path}/$unique-${subtitleFileName(item.title, track.code)}');
+    // اسم الملف بلغة الترجمة المطلوبة، مش لغة المصدر: المشغل بيدوّر على
+    // «اسم الفيديو.en.srt»، ولو سمّيناه بلغة المصدر مش هيلاقيه.
+    final wantedCode = (track.translateTo ?? '').trim().isNotEmpty
+        ? track.translateTo!.trim()
+        : track.code;
+    final temp = File('${Directory.systemTemp.path}/$unique-${subtitleFileName(item.title, wantedCode)}');
     try {
       await temp.writeAsString(cuesToSrt(cues), flush: true);
       final saved = await _service.publishSubtitle(
@@ -665,14 +671,32 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       context: context,
       barrierDismissible: false,
       barrierLabel: 'preparing',
-      barrierColor: const Color(0x99000000),
+      // تمويه مش سواد: الشاشة اللي ورا البلوك بتفضل باينة.
+      barrierColor: const Color(0x59000000),
       transitionDuration: const Duration(milliseconds: 160),
-      pageBuilder: (_, __, ___) => const PreparingOverlay(),
+      pageBuilder: (_, __, ___) => PreparingOverlay(onCancel: _cancelPreparing),
     );
     _prepareOverlayTimer?.cancel();
     // في مسار التشغيل المباشر مفيش شيت يكمّل فيه: البلوك بيفضل لحد ما البيانات
-    // توصل أو الفحص يفشل، مش بيتحوّل لشيت جودة.
-    _prepareOverlayTimer = handOver ? Timer(const Duration(seconds: 10), _handOverToSheet) : null;
+    // توصل أو الفحص يفشل، مش بيتحوّل لشيت جودة. ومهما حصل، ليه سقف: بلوك
+    // معلّق للأبد أسوأ من رسالة.
+    _prepareOverlayTimer = handOver
+        ? Timer(const Duration(seconds: 10), _handOverToSheet)
+        : Timer(const Duration(seconds: 50), _prepareOverlayWatchdog);
+  }
+
+  /// سقف البلوك في مسار التشغيل المباشر: بيقفل ويقول جملة مفهومة.
+  void _prepareOverlayWatchdog() {
+    if (!mounted || !_prepareOverlayOpen) return;
+    _hidePrepareOverlay();
+    setState(() => _error = tooSlowMessage);
+  }
+
+  /// «إلغاء» في بلوك التجهيز: البلوك يقفل، والفحص الشغّال يتلغي من المحرك.
+  void _cancelPreparing() {
+    _hidePrepareOverlay();
+    unawaited(_service.cancelProbe());
+    if (mounted) setState(() => _probing = false);
   }
 
   void _hidePrepareOverlay() {
@@ -1230,7 +1254,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       return created;
     } on YtdlpUnavailable catch (error) {
       if (!mounted) return const <DownloadItem>[];
-      _snack(botChallengeMessage(error.message) ?? error.message);
+      _snack(botChallengeMessage(error.message) ?? humanEngineError(error.message));
       return const <DownloadItem>[];
     } finally {
       if (mounted && _probing) setState(() => _probing = false);
@@ -1320,7 +1344,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       if (!mounted) return;
       // لو المحرك قال «تأكيد إنك مش بوت» بنعرض نفس السطر الموحّد (بالعربي
       // أو الإنجليزي)، بدل ما كل مسار يقول صيغة مختلفة.
-      setState(() => _error = botChallengeMessage(error.message) ?? error.message);
+      setState(() => _error = botChallengeMessage(error.message) ?? humanEngineError(error.message));
     } finally {
       if (mounted) setState(() => _searching = false);
     }
@@ -1545,7 +1569,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       }
       // فحص قديم فشل بعد ما المستخدم جرّب رابط تاني: ماينفعش يحطّ خطأ على
       // الرابط الجديد.
-      if (url == _lastUrl.trim()) setState(() => _error = error.message);
+      if (url == _lastUrl.trim()) setState(() => _error = humanEngineError(error.message));
       return null;
     } finally {
       if (mounted) setState(() => _probing = false);
@@ -1656,7 +1680,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       if (!mounted) return;
       setState(() {
         item.phase = DownloadPhase.failed;
-        item.message = error.message;
+        item.message = humanEngineError(error.message);
       });
       _persistHistory();
       // العنصر اتعلّم «فشل»، فمكانه في الطابور لازم يتفتح للي بعده.
@@ -2231,6 +2255,18 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// سطر الانتظار اللي بيغطي الشاشة دلوقتي: بحث شغّال، أو رابط بيتحوّل لكارت.
   /// مسار الفحص اللي بيفتح الشيت أو بيشغّل ليه بلوكه لوحده (بنجهّز الفيديو)،
   /// فمابنغلفهوش مرتين.
+  /// «إلغاء» في انتظار البحث: النتيجة اللي جاية بعد كده بتتجاهل، والمحرك
+  /// بيتلغي لو كان هو اللي شغّال.
+  void _cancelSearch() {
+    _searchGeneration++;
+    unawaited(_service.cancelProbe());
+    if (!mounted) return;
+    setState(() {
+      _searching = false;
+      _searchMore = false;
+    });
+  }
+
   String? get _waitingLabel {
     if (_searching) return 'استنى شوية… بندوّر على الفيديوهات';
     if (_probing && !_prepareOverlayOpen) return 'استنى شوية… بنجيب الفيديو';
@@ -2365,7 +2401,12 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
               // انتظار البحث أو تحويل الرابط: بلوك مموّه في نص الشاشة،
               // بيقفل لوحده أول ما الإجابة توصل أو الطلب يفشل برسالته.
               if (_waitingLabel != null)
-                Positioned.fill(child: WaitingOverlay(label: _waitingLabel!)),
+                Positioned.fill(
+                  child: WaitingOverlay(
+                    label: _waitingLabel!,
+                    onCancel: _searching ? _cancelSearch : _cancelPreparing,
+                  ),
+                ),
             ],
           ),
         ),

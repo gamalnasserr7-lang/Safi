@@ -88,13 +88,26 @@ List<DownloadOption> trimOptions(int fromSeconds, int toSeconds) {
 /// قبل كده كان التطبيق بيجيب رابط الترجمة بنفسه على HTTP، وده كان بيقع في
 /// حاجات كتير: كوكيز، هيدرز، تحويلات، وردود فاضية. المحرك بيعرف يعملها صح،
 /// فبقى هو المسؤول، والتطبيق بيلاقي الملف اللي كتبه.
-List<DownloadOption> subtitleOptions(SubtitleTrack track) => <DownloadOption>[
-      const DownloadOption('--write-subs'),
-      const DownloadOption('--write-auto-subs'),
-      DownloadOption('--sub-langs', track.code),
-      const DownloadOption('--convert-subs', 'vtt'),
-      const DownloadOption('--sub-format', 'vtt/best'),
-    ];
+///
+/// اللغة المطلوبة هي **اللي المستخدم شافها**، مش لغة المصدر: لما التركة
+/// مترجمة، المحرك بيتسأل عن لغة الترجمة (`translateTo`). لو بعتنا كود المصدر
+/// مع تركة مترجمة، المحرك بينزّل الفيديو بلغته الأصلية والواجهة بتقول حاجة
+/// تانية — وده كان بيخلي الترجمة «مش مظبوطة».
+///
+/// والصيغة srt مش vtt: أغلب المشغلات على أندرويد بتقرا `.srt` جنب الفيديو
+/// لوحدها، والـvtt بتتجاهله.
+List<DownloadOption> subtitleOptions(SubtitleTrack track) {
+  final wanted = (track.translateTo ?? '').trim().isNotEmpty
+      ? track.translateTo!.trim()
+      : track.code;
+  return <DownloadOption>[
+    const DownloadOption('--write-subs'),
+    const DownloadOption('--write-auto-subs'),
+    DownloadOption('--sub-langs', wanted),
+    const DownloadOption('--convert-subs', 'srt'),
+    const DownloadOption('--sub-format', 'srt/best'),
+  ];
+}
 
 /// سبب رفض المقطع بالعربي، أو null لو سليم. الحقلين فاضيين معناه «الفيديو
 /// كله» ومش خطأ.

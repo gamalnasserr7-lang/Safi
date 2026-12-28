@@ -117,3 +117,37 @@ Future<void> launchPlayback({
   }
   onNothing();
 }
+
+/// بوابة تجهيز المشاهدة: مهمة واحدة لكل (فيديو + جودة)، وسقف محاولات.
+///
+/// السبب: سجل جهاز المستخدم ورّى تلات تجهيزات لنفس الفيديو على تلات
+/// ثريدات، وكل واحد بيفتح مشغّل. التجهيز بقى بيمر من هنا: الشيت والكارد
+/// والمشغّل بياخدوا نفس المهمة، والسقف بيمنع إعادة لا نهائية.
+class WatchJobGate {
+  WatchJobGate({this.maxAttempts = 2});
+
+  /// أقصى عدد محاولات لنفس المفتاح في الجلسة.
+  final int maxAttempts;
+
+  final Map<String, Future<String>> _inflight = <String, Future<String>>{};
+  final Map<String, int> _attempts = <String, int>{};
+
+  Future<String>? inFlight(String key) => _inflight[key];
+
+  int attempts(String key) => _attempts[key] ?? 0;
+
+  bool canStart(String key) => attempts(key) < maxAttempts;
+
+  /// بيسجّل بداية محاولة. لازم يتنادى قبل ما المهمة تبدأ.
+  void recordStart(String key) => _attempts[key] = attempts(key) + 1;
+
+  /// بيربط المهمة بالمفتاح، وبيفكّها أول ما تخلص (نجاح أو فشل).
+  void track(String key, Future<String> future) {
+    _inflight[key] = future;
+    // التنضيف على نسخة مستقلة: لو المهمة فشلت، الفشل بيوصل للمستدعي الحقيقي
+    // مرة واحدة، والنسخة دي بتبلعها بدل ما تطلع كاستثناء غير ملتقط.
+    future.whenComplete(() {
+      if (identical(_inflight[key], future)) _inflight.remove(key);
+    }).then<void>((_) {}, onError: (Object _, StackTrace _) {});
+  }
+}

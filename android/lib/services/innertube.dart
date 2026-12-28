@@ -329,7 +329,19 @@ class InnerTube {
           body: body,
         )).timeout(timeout);
         final parsed = parsePlayer(text);
-        if (parsed == null) continue;
+        if (parsed == null) {
+          // العميل رد بجسم مش مفهوم. قبل كده كنا بنكمل من غير أي سطر END،
+          // فالتقرير كان بيبان كأن العميل اتساب وهو شغّال. كل عميل بيتفتح
+          // لازم يتقفل بسطر، ومعه شكل الجسم اللي وصل.
+          trace.log('quality', 'QUALITY_INNERTUBE_END', fields: <String, String>{
+            'client': client,
+            'ok': '0',
+            'error': 'unparsed',
+            'bytes': '${text.length}',
+            'body': describePlayerBody(text),
+          }, traceId: started);
+          continue;
+        }
         final withClient = InnerTubePlayer(
           title: parsed.title,
           channel: parsed.channel,
@@ -453,10 +465,17 @@ class InnerTube {
   static InnerTubePlayer? parsePlayer(String raw) {
     final root = _decode(raw);
     if (root == null) return null;
-    final details = root['videoDetails'];
-    if (details is! Map) return null;
+    // `videoDetails` مش مضمون في كل العملاء: رد android_vr ممكن يجي بـ
+    // playabilityStatus وstreamingData من غير videoDetails. قبل كده كنا
+    // بنرفض الرد كله (parsePlayer -> null) ونسيب المحرك، وده كان بيرمي
+    // الرد الوحيد اللي مش محتاج PO token. دلوقتي بنقبل الرد لو فيه حاجة
+    // نستعملها فعلًا، والعنوان بيرجع فاضي لو مش موجود.
+    final detailsRaw = root['videoDetails'];
+    final details = detailsRaw is Map ? detailsRaw : const <Object?, Object?>{};
     final title = (details['title'] ?? '').toString();
-    if (title.isEmpty) return null;
+    final earlyFromBody = earlyStream(root['streamingData']);
+    final hasCaptions = root['captions'] is Map;
+    if (title.isEmpty && earlyFromBody == null && !hasCaptions) return null;
     final tracks = <SubtitleTrack>[];
     final translations = <String, String>{};
     final captions = root['captions'];
@@ -498,7 +517,7 @@ class InnerTube {
         }
       }
     }
-    final early = earlyStream(root['streamingData']);
+    final early = earlyFromBody;
     return InnerTubePlayer(
       title: title,
       channel: (details['author'] ?? '').toString(),
@@ -652,6 +671,25 @@ class EarlyStream {
 
   final String url;
   final String label;
+}
+
+/// وصف مختصر لجسم رد /player اتفتح وماتفهمش: طوله، أول ٤٠٠ حرف بعد شيل
+/// الاستعلام من أي رابط، والمفاتيح اللي على المستوى الأول.
+///
+/// ليه: رد عميل شغّال بيرجع جسم، ولازم نعرف شكله بدل ما نقول «مااتفهمش»
+/// ونسيبه. مفيش أي توكن أو كوكي هنا: الاستعلام بيتشال بالكامل.
+String describePlayerBody(String raw) {
+  Map<String, Object?>? decoded;
+  try {
+    final parsed = jsonDecode(raw);
+    if (parsed is Map) decoded = parsed.map((key, value) => MapEntry(key.toString(), value));
+  } catch (_) {
+    decoded = null;
+  }
+  final keys = decoded?.keys.toList() ?? const <String>[];
+  final stripped = raw.replaceAll(RegExp(r'\?[^\s"\\]+'), '?<stripped>');
+  final head = stripped.length <= 400 ? stripped : stripped.substring(0, 400);
+  return 'bytes=${raw.length} keys=${keys.isEmpty ? "-" : keys.join(",")} head=$head';
 }
 
 /// بيختار رابط تشغيل من `streamingData` في رد /player.

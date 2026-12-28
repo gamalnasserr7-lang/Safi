@@ -100,6 +100,7 @@ void _newTests() {
 }
 
 void main() {
+  _vrShapeTests();
   _newTests();
   test('البحث بيتقرا: صفوف وثاني صفحة', () async {
     final tube = InnerTube(transport: (call) async {
@@ -156,5 +157,34 @@ void main() {
     await tube.search('قهوة');
     await tube.search('قهوة');
     expect(calls, 1);
+  });
+}
+
+/// رد android_vr: playabilityStatus وstreamingData من غير videoDetails.
+/// قبل كده كنا بنرفض الرد كله ونسيب المحرك، مع إن الرابط ده مش محتاج توكن.
+void _vrShapeTests() {
+  group('شكل رد android_vr', () {
+    test('من غير videoDetails: الرابط المبكّر بيتقبل', () {
+      const body = '{"playabilityStatus":{"status":"OK"},'
+          '"streamingData":{"formats":[{"url":"https://rr1.example/v?sig=x",'
+          '"mimeType":"video/mp4","height":360,"qualityLabel":"360p"}]}}';
+      final player = InnerTube.parsePlayer(body);
+      expect(player, isNotNull);
+      expect(player!.streamUrl, 'https://rr1.example/v?sig=x');
+      expect(player.title, '', reason: 'العنوان بييجي من المحرك أو من الكارت');
+    });
+
+    test('جسم مفيهوش لا تفاصيل ولا ستريم ولا ترجمة: مرفوض', () {
+      expect(InnerTube.parsePlayer('{"playabilityStatus":{"status":"ERROR"}}'), isNull);
+      expect(InnerTube.parsePlayer('not json'), isNull);
+    });
+
+    test('تشخيص الجسم: الطول والمفاتيح والاستعلام بيتشال', () {
+      const body = '{"playabilityStatus":{"status":"ERROR"},"x":"https://a.example/p?token=secret"}';
+      final text = describePlayerBody(body);
+      expect(text, contains('bytes='));
+      expect(text, contains('playabilityStatus'));
+      expect(text, isNot(contains('token=secret')));
+    });
   });
 }

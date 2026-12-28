@@ -80,7 +80,13 @@ class PlayTrace {
         ..write('=')
         ..write(clean);
     });
-    _lines.add(buffer.toString());
+    final line = buffer.toString();
+    _lines.add(line);
+    // نفس السطر بيتبعت للجانب الأصلي: سطور Dart وسطور Kotlin بيطلعوا في
+    // تقرير واحد بنفس الـtrace بدل ما التقرير يورّي نص الصورة بس.
+    _native.invokeMethod<void>('appendPlayTrace', <String, Object?>{'line': line}).catchError(
+      (Object _) {},
+    );
     if (_lines.length > _maxLines) {
       _lines.removeRange(0, _lines.length - _maxLines);
     }

@@ -155,6 +155,9 @@ class YtdlpPlugin(
     @Volatile
     private var lastAttemptKind: String = ""
 
+    /// بداية الجلسة: التقرير بيفصل بين سطور النهارده وسطور أقدم.
+    private val sessionStartedAt: Long = System.currentTimeMillis()
+
     /// سجل محاولات الفحص: عميل، مدة، نتيجة، وسبب مختصر منظّف.
     /// محدود (٢٠ محاولة) عشان مايكبرش مع الاستخدام، ومنفصل عن الملخص النهائي
     /// اللي بيتكتب فوقه في `lastProbeReport` — قبل كده الملخص كان بيمسح تفاصيل
@@ -201,9 +204,16 @@ class YtdlpPlugin(
 
     private fun probeHistoryText(): String {
         val copy = synchronized(probeHistory) { probeHistory.toList() }
-        if (copy.isEmpty()) return "(no attempts yet)"
-        val format = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
-        return copy.joinToString("\n") { attempt ->
+        // التوقيت الكامل (تاريخ + ساعة) وفاصل واضح بين الجلسة والقديم: قبل
+        // كده كان الساعة بس، وسطر من إمبارح كان شكله سطر من دلوقتي.
+        val format = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
+        val header = "session started " + format.format(java.util.Date(sessionStartedAt))
+        if (copy.isEmpty()) {
+            // فحص لسه ماوصلش للسجل؟ بنقول إحنا واقفين فين بدل «مفيش فحص».
+            return header + "\n(no probe attempt recorded this session; last stage: " +
+                lastStage.ifEmpty { "-" } + ")"
+        }
+        return header + "\n" + copy.joinToString("\n") { attempt ->
             format.format(java.util.Date(attempt.at)) + " " + attempt.client +
                 " " + attempt.ms + "ms " + attempt.outcome +
                 (if (attempt.kind.isEmpty()) "" else " [" + attempt.kind + "]") +
@@ -329,6 +339,12 @@ class YtdlpPlugin(
                 PlayTraceNative.begin(call.argument<String>("id") ?: "-")
                 result.success(null)
             }
+            // سطر جاهز من Dart: بيتحط في نفس أثر التشغيل، فالتقرير يبقى صورة
+            // كاملة (Dart + Kotlin) بدل نص الصورة.
+            "appendPlayTrace" -> {
+                PlayTraceNative.appendRaw(call.argument<String>("line") ?: "")
+                result.success(null)
+            }
             "diagnostics" -> diagnostics(result)
             "exportDiagnostics" -> exportDiagnostics(result)
             "openFolder" -> openFolder(call.argument<Boolean>("isAudio") ?: false, result)
@@ -375,7 +391,14 @@ class YtdlpPlugin(
 
     /// هل ffmpeg متفكّك وجاهز فعلًا؟ الدمج بيعتمد عليه، والفحص هنا قبل ما
     /// نبدأ تنزيل كبير بدل ما نكتشف المشكلة بعد جيجابايت.
-    private fun ffmpegReady(): Boolean = ffmpegBinary() != null
+    /// ffmpeg جاهز للدمج فعلًا؟
+    ///
+    /// المكتبة بتحط `--ffmpeg-location` على `packages/ffmpeg/usr/bin`، والـAAR
+    /// بيفك `usr/lib` بس. على جهاز المستخدم (تقرير الأدمن) المجلد ده مفيهوش
+    /// أي ملف تنفيذي، فالمحرك بياخد مسار فاضي والدمج مستحيل — والتطبيق كان
+    /// بيقول «ffmpeg: true» لأنه بيبص على `libffmpeg.so` في مجلد المكتبات.
+    /// دلوقتي بنتأكد من المسار اللي المكتبة بتستخدمه فعلًا.
+    private fun ffmpegReady(): Boolean = ensureLibraryFfmpegBinary()
 
     /// بيفك أركايف ffmpeg (حوالي ٣٥ م.ب) قبل تشغيل المحرك.
     ///
@@ -422,6 +445,9 @@ class YtdlpPlugin(
                 // مفيش ffmpeg: هنشتغل من غيره، والتنزيل بملف واحد بيفضل شغّال.
             }
         }
+        // المجلد اللي المكتبة بتشاور عليه بيفضل من غير ملف تنفيذي على أجهزة
+        // كتير: بنحط الملف اللي التطبيق شايله فيه.
+        ensureLibraryFfmpegBinary()
     }
 
     /// الملف التنفيذي لـffmpeg: نفس الملف اللي المكتبة بتوصّله للمحرك
@@ -436,6 +462,8 @@ class YtdlpPlugin(
     /// وبنضمن إنه قابل للتنفيذ: بعض الأجهزة بتفكّ المكتبات بصلاحية قراءة بس.
     private fun ffmpegBinary(): File? {
         val candidates = ArrayList<File>(4)
+        // المسار اللي المكتبة بتسلّمه للمحرك الأول: هو اللي بيفرق فعلًا.
+        candidates.add(libraryFfmpegPath())
         candidates.add(File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so"))
         val packages = File(File(context.noBackupFilesDir, "youtubedl-android"), "packages")
         val ffmpegDir = File(packages, "ffmpeg")
@@ -456,6 +484,36 @@ class YtdlpPlugin(
             }
         }
         return null
+    }
+
+    /// المسار اللي المكتبة بتحط عليه `--ffmpeg-location`: لازم يكون فيه
+    /// ملف تنفيذي اسمه `ffmpeg`.
+    private fun libraryFfmpegPath(): File {
+        val packages = File(File(context.noBackupFilesDir, "youtubedl-android"), "packages")
+        return File(File(packages, "ffmpeg"), "usr/bin/ffmpeg")
+    }
+
+    /// بينشئ `usr/bin/ffmpeg` من الملف التنفيذي اللي التطبيق شايله أصلًا.
+    ///
+    /// ليه مش بنضيف إحنا `--ffmpeg-location`؟ لأن المكتبة بتضيف خيارها بعد
+    /// خياراتنا (executeImpl)، فاللي بياخده المحرك هو بتاعها. فبنصلّح مكانه
+    /// بدل ما نتخانق معاه.
+    private fun ensureLibraryFfmpegBinary(): Boolean {
+        val target = libraryFfmpegPath()
+        try {
+            if (target.isFile && target.length() > 0L && target.canExecute()) return true
+            val source = File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so")
+            if (!source.isFile || source.length() <= 0L) return false
+            target.parentFile?.mkdirs()
+            source.copyTo(target, overwrite = true)
+            target.setExecutable(true)
+            val ok = target.isFile && target.length() > 0L && target.canExecute()
+            lastProbeReport += "\nffmpeg: materialised " + target.absolutePath + " ok=" + ok
+            return ok
+        } catch (t: Throwable) {
+            lastProbeReport += "\nffmpeg: materialise failed: " + (t.message ?: "").take(200)
+            return false
+        }
     }
 
     /// بيدمج الترجمة جوّه الفيديو بنسخ مباشر (من غير إعادة ترميز).

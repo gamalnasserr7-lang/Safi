@@ -221,6 +221,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       setState(() => _error = 'مش عارف أشغّل الفيديو ده دلوقتي. نزّله وشوفه من المكتبة.');
       return;
     }
+    // مشغّل قديم لسه موجود؟ بيتقفل قبل ما نعمل واحد جديد: مشغّلين على نفس
+    // السطح = فشل مضمون.
+    await _disposeControllerQuietly(_controller);
     final trace = PlayTrace.instance;
     trace.log('PLAYER_CREATE_BEGIN', fields: <String, String>{'local': _playIsLocal ? '1' : '0'});
     final controller = _playIsLocal
@@ -229,7 +232,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _controller = controller;
     _handle = _VideoHandle(controller);
     try {
-      await controller.initialize();
+      // مهلة صريحة على التهيئة: مشغّل على رابط ميت كان بيقعد يستنى للأبد
+      // من غير أي خطأ ومن غير أي كلمة، والشاشة تفضل على «بنجهّز الفيديو…».
+      await controller.initialize().timeout(const Duration(seconds: 15));
       trace.log('PLAYER_READY');
       if (!mounted) return;
       setState(() => _ready = true);
@@ -239,6 +244,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
       trace.log('SOURCE_SET_END', fields: <String, String>{'ok': '1'});
       controller.addListener(_onPlayerValue);
       _startCueTicker(controller);
+    } on TimeoutException {
+      // الرابط ماردّش في ١٥ ثانية: بنقفل المشغّل ده قبل أي محاولة تانية
+      // (مشغّلين على نفس السطح = فشل مضمون)، وبنقول للمستخدم، وبنحاول
+      // استرداد مرة واحدة بس.
+      PlayTrace.instance.log('PLAYER_INIT_TIMEOUT');
+      await _disposeControllerQuietly(controller);
+      if (!mounted) return;
+      _lastFailure = PlaybackFailure.urlExpired;
+      setState(() {
+        _ready = false;
+        _error = 'مش عارف أشغّل الفيديو ده مباشر. نزّله وشوفه من المكتبة.';
+      });
+      unawaited(_reconnect());
+      return;
     } catch (e) {
       if (!mounted) return;
       _lastFailure = classifyPlaybackError(e);
@@ -249,6 +268,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
       });
       unawaited(_reconnect());
       return;
+    }
+  }
+
+  /// بيتخلص من مشغّل من غير ما يرمي: التخلص نفسه مايفشّلش الشاشة.
+  Future<void> _disposeControllerQuietly(VideoPlayerController? controller) async {
+    if (controller == null) return;
+    try {
+      controller.removeListener(_onPlayerValue);
+    } catch (_) {}
+    try {
+      await controller.dispose();
+    } catch (_) {}
+    if (identical(_controller, controller)) {
+      _controller = null;
+      _handle = null;
     }
   }
 

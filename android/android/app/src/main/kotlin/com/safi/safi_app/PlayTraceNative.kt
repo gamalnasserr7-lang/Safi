@@ -15,11 +15,12 @@ import android.os.SystemClock
  * ممنوع أي رابط أو كوكي أو توكن يدخل هنا: بناخد أسماء مراحل وأرقام بس.
  */
 object PlayTraceNative {
-    private const val MAX_LINES = 200
+    private const val MAX_LINES = 800
     private val lock = Any()
     private var traceId: String = "-"
     private var startNs: Long = 0L
     private val lines = ArrayList<String>()
+    private var dropped = 0
 
     /** بيبدأ أثر جديد بنفس المعرّف اللي Dart بعته. */
     fun begin(id: String) {
@@ -45,18 +46,42 @@ object PlayTraceNative {
         }
     }
 
-    fun text(): String = synchronized(lock) { lines.joinToString("\n") }
+    /// سطر جاهز من Dart بنفس الصيغة. بيتضاف زي ما هو (بعد تنضيف)، عشان
+    /// سطور Dart وسطور Kotlin يطلعوا في تقرير واحد بنفس الـtrace.
+    fun appendRaw(line: String) {
+        try {
+            synchronized(lock) {
+                if (startNs == 0L) startNs = SystemClock.elapsedRealtimeNanos()
+                if (lines.size >= MAX_LINES) {
+                    dropped++
+                    return
+                }
+                lines.add(sanitize(line))
+            }
+        } catch (t: Throwable) {
+            // متعمّد: القياس مايكسرش التشغيل.
+        }
+    }
+
+    fun text(): String = synchronized(lock) {
+        val body = lines.joinToString("\n")
+        if (dropped == 0) body else body + "\n(truncated: " + dropped + " more lines)"
+    }
 
     fun clear() {
         synchronized(lock) {
             lines.clear()
+            dropped = 0
             traceId = "-"
             startNs = 0L
         }
     }
 
     private fun appendLocked(event: String, fields: Map<String, String>) {
-        if (lines.size >= MAX_LINES) return
+        if (lines.size >= MAX_LINES) {
+            dropped++
+            return
+        }
         val elapsedMs = (SystemClock.elapsedRealtimeNanos() - startNs) / 1_000_000L
         val builder = StringBuilder()
         builder.append("SAFI_PLAY trace=").append(traceId)

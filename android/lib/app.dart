@@ -852,15 +852,43 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// مشاهدة قبل التنزيل: بنجهّز نسخة مدموجة في الكاش ونرجّع مسارها،
   /// وبعدها المشغّل بيشغّلها من الجهاز. مفيش أي حاجة بتطلع من التطبيق.
   Future<String> prepareForWatch(FormatOption option, void Function(double percent) onProgress) {
+    // مهمة واحدة لكل (فيديو + جودة): الشيت والكارد والمشغّل بيشاركوا نفس
+    // المهمة. قبل كده كل واحد كان بيعمل مهمة لوحده، فسجل جهازه ورّى تلات
+    // تجهيزات لنفس الفيديو على تلات ثريدات، وكل واحد بيفتح مشغّل.
+    final key = '${_lastUrl.trim()}|${option.formatId ?? option.id}|${option.label}';
+    final running = _watchGate.inFlight(key);
+    if (running != null) return running;
+    // سقف: محاولتين لكل فيديو في الجلسة. التالتة بترجع فشل نهائي بدل ما
+    // تفضل تعيد للأبد.
+    if (!_watchGate.canStart(key)) {
+      PlayTrace.instance.log(
+        'PREPARE_CAPPED',
+        fields: <String, String>{'attempts': '${_watchGate.attempts(key)}'},
+      );
+      return Future<String>.error(const WatchPrepareError(watchPrepareFailure));
+    }
+    _watchGate.recordStart(key);
+    PlayTrace.instance.log(
+      'PREPARE_ATTEMPT',
+      fields: <String, String>{
+        'attempt': '${_watchGate.attempts(key)}',
+        'of': '${_watchGate.maxAttempts}',
+      },
+    );
     final completer = Completer<String>();
-    unawaited(_startWatchJob(option, completer, onProgress));
-    return completer.future.timeout(
+    final future = completer.future.timeout(
       const Duration(minutes: 6),
       onTimeout: () => throw const WatchPrepareError(
         'التجهيز أخد وقت طويل. نزّله من القايمة تحت وشوفه من المكتبة.',
       ),
     );
+    _watchGate.track(key, future);
+    unawaited(_startWatchJob(option, completer, onProgress));
+    return future;
   }
+
+  /// بوابة التجهيز: مهمة واحدة لكل (فيديو + جودة) وسقف محاولتين.
+  final WatchJobGate _watchGate = WatchJobGate(maxAttempts: 2);
 
   /// ترجمة لملف نزل خلاص: بنعرض اللغات اللي كانت متاحة وقت التنزيل،
   /// والمختارة بتتحفظ جنب الفيديو بنفس مسار التنزيل.
@@ -1860,10 +1888,18 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         'error': 'engine_unavailable',
         'stage': 'probe',
       });
-      discovery.log('subtitle', 'SUBTITLE_REQUEST_ERROR', fields: <String, String>{
-        'error': 'engine_unavailable',
-        'stage': 'probe',
-      });
+      // الترجمات مسار مستقل: فشل المحرك مايفشّلش الترجمات. اللي وصل من
+      // InnerTube بيفضل، وبنقول في الأثر إن المحرك هو اللي وقع مش الترجمات.
+      final captionsArrived = (_pendingCaptions?.$1.isNotEmpty ?? false) ||
+          usableSubtitleTracks(_media?.subtitles ?? const <SubtitleTrack>[]).isNotEmpty;
+      discovery.log(
+        'subtitle',
+        captionsArrived ? 'SUBTITLE_ENGINE_UNAVAILABLE_KEPT_TRACKS' : 'SUBTITLE_ENGINE_UNAVAILABLE',
+        fields: <String, String>{
+          'stage': 'probe',
+          'tracks': '${usableSubtitleTracks(_media?.subtitles ?? const <SubtitleTrack>[]).length}',
+        },
+      );
       if (!mounted) return null;
       _hidePrepareOverlay();
       if (_sheetOpened) {

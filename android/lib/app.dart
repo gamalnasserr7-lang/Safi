@@ -2055,6 +2055,22 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   }
 
   /// تبويب «الموسيقى» بيفتح شيت الجودة على الصوت جاهز.
+  /// «اختر الجودة» من كارت الفيديو: نفس مسار الفحص اللي البحث واللصق
+  /// بيستخدموه، فالشيت مايتفتحش قبل ما الفحص يبدأ.
+  Future<void> _chooseQualityFromCard() async {
+    final media = _media;
+    if (media == null) {
+      _snack('الصق رابط الأول، وبعدها اختار الجودة.');
+      return;
+    }
+    // الجودات موجودة أصلًا: مفيش داعي لفحص تاني، بنفتح الشيت على طول.
+    if (media.formats.isNotEmpty) {
+      await _openQualitySheet();
+      return;
+    }
+    await _probe(_lastUrl, openSheet: true);
+  }
+
   Future<void> _openQualitySheet({bool preferAudio = false}) async {
     final media = _media;
     if (media == null) {
@@ -2076,6 +2092,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       onStart: _startDownload,
       onPrepareWatch: prepareForWatch,
     );
+    // الشيت اتقفل: المرة الجاية تفتح تاني (من غير العلم ده كانت بتفتح مرة واحدة).
+    _sheetOpened = false;
   }
 
   /// إلغاء تنزيل شغّال: الحالة بتتغيّر في الواجهة فورًا، وبعدها بنبلغ المحرك.
@@ -2411,6 +2429,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
                 isDemo: _service.isDemo,
                 onOpenSite: _openSite,
                 onAudioMode: () => _openQualitySheet(preferAudio: true),
+                // زرار الجودة بيفحص الأول: الشيت بيتفتح على جودات حقيقية،
+                // مش على هيكل متحرك من غير أي فحص شغّال.
+                onChooseQuality: _chooseQualityFromCard,
                 onOpenBrowser: () => _openBrowser(),
                 updateAvailable: _updateStatus == UpdateCheckStatus.available &&
                     _updateInfo != null,

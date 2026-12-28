@@ -276,10 +276,17 @@ class YtdlpPlugin(
     /// هل ffmpeg متفكّك وجاهز فعلًا؟ الدمج بيعتمد عليه، والفحص هنا قبل ما
     /// نبدأ تنزيل كبير بدل ما نكتشف المشكلة بعد جيجابايت.
     private fun ffmpegReady(): Boolean {
-        // المكتبة بتفكّ ffmpeg في noBackupFilesDir/youtubedl-android/packages/ffmpeg،
-        // وبنشوف الملف التنفيذي نفسه. الفحص ده بيحصل بعد التهيئة بس، ومش
-        // بيمنع أي تنزيل: لو مش جاهز بننزّل ملف واحد جاهز.
+        // حقيقة الحزمة: `youtubedl-android:ffmpeg` بيفكّ `usr/lib` بس (١٨٤ ملف
+        // مكتبات)، ومفيش `usr/bin` خالص. الملف التنفيذي هو `libffmpeg.so`
+        // اللي بيتحط في مجلد المكتبات الأصلية للتطبيق، والمكتبة بتوصّله
+        // للمحرك بـ`--ffmpeg-location`. فالسؤال الصح: الملف ده موجود؟
+        //
+        // قبل كده كنا بندوّر في usr/bin، وكانت النتيجة دايمًا false —
+        // والتقرير كان بيقول «ffmpeg binary: false» وهو شغّال.
         return try {
+            val native = File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so")
+            if (native.exists() && native.length() > 0) return true
+            // احتياطي: نسخة قديمة فكّت تنفيذي في usr/bin.
             val packages = File(File(context.noBackupFilesDir, "youtubedl-android"), "packages")
             val bin = File(File(packages, "ffmpeg"), "usr/bin")
             bin.list()?.any { it.startsWith("ffmpeg") } == true

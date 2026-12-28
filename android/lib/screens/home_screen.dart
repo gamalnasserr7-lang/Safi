@@ -32,6 +32,7 @@ class HomeScreen extends StatelessWidget {
     required this.isDemo,
     required this.onOpenSite,
     required this.onAudioMode,
+    this.onChooseQuality,
     required this.onOpenBrowser,
     this.updateAvailable = false,
     this.updateVersion,
@@ -77,6 +78,11 @@ class HomeScreen extends StatelessWidget {
   final bool isDemo;
   final ValueChanged<String> onOpenSite;
   final VoidCallback onAudioMode;
+
+  /// زرار «اختر الجودة» في الكارت. التطبيق بيوصّله بمسار الفحص، عشان الشيت
+  /// مايتفتحش فاضي وهو لسه مافيش جودات. لو مش موصّل (اختبارات الواجهة)
+  /// بيفتح الشيت زي الأول.
+  final VoidCallback? onChooseQuality;
 
   /// «المزيد»: بيفتح يوتيوب جوّه التطبيق (متصفح داخلي بالشريط السفلي).
   final VoidCallback onOpenBrowser;
@@ -238,15 +244,16 @@ class HomeScreen extends StatelessWidget {
                 media: media!,
                 // علامة التشغيل في الكارت لازم تروح لمسار التشغيل فعلًا.
                 onPlay: onPlayMedia,
-                onChooseQuality: () => showFormatSheet(
-                  context: context,
-                  media: media!,
-                  videoUrl: mediaUrl,
-                  folder: folder,
-                  folders: folders,
-                  onStart: onStartDownload,
-                  onPrepareWatch: onPrepareWatch,
-                ),
+                onChooseQuality: onChooseQuality ??
+                    () => showFormatSheet(
+                          context: context,
+                          media: media!,
+                          videoUrl: mediaUrl,
+                          folder: folder,
+                          folders: folders,
+                          onStart: onStartDownload,
+                          onPrepareWatch: onPrepareWatch,
+                        ),
                 onOpenDownloads: onOpenDownloads,
               )
             else if (clipboardOffer == null)

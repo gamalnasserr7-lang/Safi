@@ -137,14 +137,53 @@ object MediaStoreSaver {
                 sink.flush()
             }
             // الحجم لازم يطابق: نسخة ناقصة أخطر من فشل واضح.
-            val written = try {
-                resolver.openFileDescriptor(uri, "r")?.use { it.statSize }
-            } catch (t: Throwable) {
-                null
-            }
-            written == null || written >= source.length()
+            val expected = source.length()
+            val written = writtenSize(resolver, uri)
+            if (written != null) return written >= expected
+            // حجم مجهول مش دليل نجاح: بنقرا الملف اللي اتكتب ونعدّ بايتاته.
+            // قبل كده `written == null` كانت بتعتبر النسخة ناجحة، فصف ناقص
+            // كان بيتعلّم «خلص» والملف الأصلي بيتمسح.
+            countBytes(resolver, uri) == expected
         } catch (t: Throwable) {
             false
+        }
+    }
+
+    /// حجم الملف اللي اتكتب في الصف: من الـfile descriptor، أو من عمود SIZE،
+    /// أو null لو الاتنين مش متاحين.
+    private fun writtenSize(resolver: ContentResolver, uri: Uri): Long? {
+        try {
+            resolver.openFileDescriptor(uri, "r")?.use { fd ->
+                if (fd.statSize >= 0L) return fd.statSize
+            }
+        } catch (t: Throwable) {
+            // بنجرّب العمود.
+        }
+        return try {
+            resolver.query(uri, arrayOf(MediaStore.MediaColumns.SIZE), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else null
+                }
+        } catch (t: Throwable) {
+            null
+        }
+    }
+
+    /// عدّ البايتات المقروءة فعلًا من الصف: تحقق نهائي لما الحجم مش معروف.
+    private fun countBytes(resolver: ContentResolver, uri: Uri): Long {
+        return try {
+            resolver.openInputStream(uri)?.use { input ->
+                var total = 0L
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    total += read
+                }
+                total
+            } ?: -1L
+        } catch (t: Throwable) {
+            -1L
         }
     }
 

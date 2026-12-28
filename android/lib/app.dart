@@ -765,6 +765,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     trace.begin(videoHash: PlayTrace.hashVideo(_lastUrl), source: media.source);
     trace.log('RESOLVE_BEGIN', fields: <String, String>{'from': 'probe_payload'});
     // قرار واحد: ستريم أو تجهيز. طالما فيه ستريم، مسار التنزيل مابيتفتحش.
+    final resolveStarted = DateTime.now();
     final route = playbackRouteFor(media.formats);
     final stream = route.stream;
     trace.log(
@@ -773,7 +774,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         'success': stream == null ? '0' : '1',
         'format': stream?.formatId ?? '-',
         'protocol': stream == null ? '-' : 'https',
-        'ms': '0',
+        // الزمن الحقيقي للقرار، مش صفر مكتوب.
+        'ms': '${DateTime.now().difference(resolveStarted).inMilliseconds}',
       },
     );
     await launchPlayback(
@@ -1484,6 +1486,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     final trace = PlayTrace.instance;
     trace.begin(videoHash: PlayTrace.hashVideo(url), source: media.source);
     trace.log('RESOLVE_BEGIN', fields: <String, String>{'from': 'result_tap'});
+    final resolveStarted = DateTime.now();
     final route = playbackRouteFor(media.formats);
     final stream = route.stream;
     trace.log(
@@ -1492,7 +1495,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         'success': stream == null ? '0' : '1',
         'format': stream?.formatId ?? '-',
         'protocol': stream == null ? '-' : 'https',
-        'ms': '0',
+        'ms': '${DateTime.now().difference(resolveStarted).inMilliseconds}',
       },
     );
     final playUrl = stream?.playUrl;

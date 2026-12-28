@@ -69,6 +69,11 @@ dependencies {
     // محرك التنزيل: yt-dlp + Python داخل المكتبة (GPL-3.0).
     implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
     implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
+
+    // تستات JVM على المنطق الصافي بس (بدون أندرويد ولا جهاز):
+    // SafeReplace اللي بيحمي الفيديو الأصلي وقت دمج الترجمة، وحساب
+    // ميزانيات الفحص. JUnit لوحده كفاية، مفيش Robolectric.
+    testImplementation("junit:junit:4.13.2")
 }
 
 kotlin {

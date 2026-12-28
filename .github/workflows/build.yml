@@ -154,6 +154,13 @@ jobs:
           flutter clean
           flutter build apk --release --target-platform android-arm64 --build-number=${{ github.run_number }}
 
+      # تستات Kotlin على المنطق الصافي: بتفشل الـrun قبل التوقيع والرفع، فمفيش
+      # نسخة بتتنشر وتستاتها حمرا. مكانها بعد البناء لأن flutter هو اللي بيحقن
+      # gradlew في المجلد ده أول مرة.
+      - name: Kotlin unit tests (pure JVM)
+        run: ./gradlew :app:testDebugUnitTest --no-daemon --console=plain
+        working-directory: android/android
+
       - name: Record which APK this run produced
         id: mode
         run: |

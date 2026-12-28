@@ -777,11 +777,12 @@ Future<void> showFormatSheet({
                                   child: Text(
                                     // المحرك قال إن مفيش ترجمة؟ دي إجابة،
                                     // مش فشل. الفشل بيتقال بس لما مفيش إجابة.
-                                    live.captionsChecked
-                                        ? 'مفيش ترجمة في الفيديو ده.'
-                                        : (captionsTimedOut || subtitleProblem != null
-                                            ? 'ماعرفتش أجيب ترجمة للفيديو ده دلوقتي. جرّب تاني بعد شوية.'
-                                            : 'مفيش ترجمة في الفيديو ده.'),
+                                    subtitleNoneText(
+                                      source: live.source,
+                                      captionsChecked: live.captionsChecked,
+                                      timedOut: captionsTimedOut,
+                                      problem: subtitleProblem != null,
+                                    ),
                                     style: SafiText.meta.copyWith(fontSize: 11.5),
                                   ),
                                 )

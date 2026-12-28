@@ -1459,9 +1459,67 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   Future<void> _playResult(SearchResult result) async {
     if (_preparingWatch) return;
     _setUrl(result.url);
-    final media = await _probe(result.url, playNow: true);
-    if (media == null || !mounted) return;
-    await _playMedia();
+    final url = result.url;
+    // المشغّل بيفتح على طول بعنوان النتيجة وصورتها، والرابط بيتحل في
+    // الخلفية. مفيش بلوك مموّه بيقف على الشاشة اللي ورا، ومفيش انتظار قبل
+    // ما الشاشة تفتح.
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => PlayerScreen(
+          title: result.title,
+          thumbnailUrl: result.thumbnailUrl,
+          resolveTarget: () => _resolvePlayTarget(url),
+          onCancelResolve: () => unawaited(_service.cancelProbe()),
+        ),
+      ),
+    );
+  }
+
+  /// حل الرابط اللي المشغّل هيتشغّل عليه بعد ما شاشة المشغّل اتفتحت خلاص:
+  /// الفحص الأول، وبعده ستريم مباشر لو موجود، وإلا نفس مسار التجهيز القديم
+  /// (تنزيل + دمج) وبنرجّع الملف المحلي. مسار التنزيل نفسه ماتغيّرش.
+  Future<PlayTarget?> _resolvePlayTarget(String url) async {
+    final media = await _probe(url);
+    if (media == null || !mounted) return null;
+    final trace = PlayTrace.instance;
+    trace.begin(videoHash: PlayTrace.hashVideo(url), source: media.source);
+    trace.log('RESOLVE_BEGIN', fields: <String, String>{'from': 'result_tap'});
+    final route = playbackRouteFor(media.formats);
+    final stream = route.stream;
+    trace.log(
+      'RESOLVE_END',
+      fields: <String, String>{
+        'success': stream == null ? '0' : '1',
+        'format': stream?.formatId ?? '-',
+        'protocol': stream == null ? '-' : 'https',
+        'ms': '0',
+      },
+    );
+    final playUrl = stream?.playUrl;
+    if (playUrl != null && playUrl.isNotEmpty) {
+      return PlayTarget(
+        playUrl,
+        subtitles: media.subtitles,
+        quality: stream!.label,
+      );
+    }
+    final source = route.prepare;
+    if (source == null) return null;
+    trace.log('FALLBACK_BEGIN', fields: <String, String>{'reason': 'no_stream_url'});
+    try {
+      final path = await prepareForWatch(source, (_) {});
+      trace.log('FALLBACK_END', fields: <String, String>{'success': '1'});
+      if (!mounted) return null;
+      return PlayTarget(
+        path,
+        isLocal: true,
+        subtitles: media.subtitles,
+        quality: source.label,
+      );
+    } catch (error) {
+      trace.log('FALLBACK_END', fields: <String, String>{'success': '0'});
+      return null;
+    }
   }
 
   /// ترجمات وصلت قبل ما الفيديو نفسه يظهر: بتتحفظ هنا وتتحط عليه أول ما يجي.

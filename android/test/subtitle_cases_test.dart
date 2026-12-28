@@ -13,11 +13,12 @@ import 'package:safi_app/widgets/format_sheet.dart';
 MediaInfo _media(
   List<SubtitleTrack> tracks, {
   bool checked = true,
+  String source = 'youtube',
 }) =>
     MediaInfo(
       title: 'فيديو',
       uploader: 'قناة',
-      source: 'youtube',
+      source: source,
       durationSeconds: 120,
       formats: const <FormatOption>[
         FormatOption(id: '22', label: '720p', sub: 'MP4', kind: FormatKind.video, height: 720, formatId: '22'),
@@ -86,6 +87,28 @@ Future<void> _close(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('فيديو مش يوتيوب: جملة «مفيش ترجمة متاحة»، مش «جرّب تاني»', (tester) async {
+    await _openSheet(
+      tester,
+      _media(const <SubtitleTrack>[], checked: false, source: 'facebook'),
+    );
+    await _answer(tester, settle: false);
+    // بعد مهلة الانتظار كمان: نفس الجملة.
+    await tester.pump(const Duration(seconds: 26));
+
+    expect(find.text('مفيش ترجمة متاحة للفيديو ده.'), findsOneWidget);
+    expect(find.textContaining('ماعرفتش أجيب ترجمة'), findsNothing);
+  });
+
+  testWidgets('يوتيوب لسه ماردّش: جملة «جرّب تاني» زي ما هي', (tester) async {
+    await _openSheet(tester, _media(const <SubtitleTrack>[], checked: false));
+    await _answer(tester, settle: false);
+    await tester.pump(const Duration(seconds: 26));
+
+    expect(find.textContaining('ماعرفتش أجيب ترجمة'), findsOneWidget);
+    expect(find.text('مفيش ترجمة متاحة للفيديو ده.'), findsNothing);
+  });
+
   testWidgets('الصف موجود ومقفول افتراضيًا، ومفيش لغات قبل ما يفتحه', (tester) async {
     await _openSheet(
       tester,

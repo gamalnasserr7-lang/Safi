@@ -89,7 +89,11 @@ class YtdlpPlugin(
     // ميزانية الفحص: أول محاولة قصيرة لوحدها، والبدائل بعدها بمهلة لكل واحدة،
     // والكل تحت سقف واحد. الأرقام دي بالمللي ثانية.
     private val probeFirstBudgetMs = 9_000L
-    private val probeFallbackBudgetMs = 8_000L
+    private val probeFallbackBudgetMs = 14_000L
+    // فشل بطيء: المحاولة الأولى قعدت للمهلة كلها. معناها إن المشكلة في الشبكة
+    // أو الحجب مش في العميل، فتشغيل عملية بايثون تانية (بداية باردة + ١٤
+    // ثانية) مش هتفرق غير إنها تقرّب الشيت من سقفه.
+    private val probeSlowFailureMs = 12_000L
     private val probeTotalBudgetMs = 28_000L
     // المصادر غير يوتيوب: أول عملية بايثون باردة بتاخد وقت أطول من كده بكتير
     // على جهاز متوسط، ومفيش عميل تاني نجرب عليه، فالميزانية أوسع.
@@ -133,6 +137,11 @@ class YtdlpPlugin(
     private var lastSelector: String = ""
     @Volatile
     private var lastErrorText: String = ""
+
+    /// آخر سطر طلع من المحرك أثناء الفحص. لما المهلة تقتل العملية، السطر ده
+    /// هو اللي بيقول السبب الحقيقي (رفض، بوت تشيك، شبكة) بدل «timeout».
+    @Volatile
+    private var lastEngineLine: String = ""
     private var initialized = false
 
     /// العمليات الشغّالة دلوقتي. الخدمة الأمامية بتفضل عايشة طول ما فيها واحدة،
@@ -1137,14 +1146,22 @@ class YtdlpPlugin(
                 val request = baseRequest(target)
                 request.addOption("--skip-download")
                 request.addOption("--dump-json")
-                // عميل بطيء مايعلّقش الشيت: بنقطع الاتصال بعد ٢٠ ثانية.
-                request.addOption("--socket-timeout", "20")
+                // عميل بطيء مايعلّقش الشيت: بنقطع الاتصال بعد ١٠ ثواني بدل
+                // ٢٠. الاتصال اللي ساكت ٢٠ ثانية ميت أصلًا، وكل ثانية منه
+                // بتاكل من ميزانية العميل اللي بعده في نفس العملية.
+                request.addOption("--socket-timeout", "10")
                 // عميل محدّد: نفس الفيديو من عميل تاني، عشان لو واحد رجّع
                 // قايمة جودات ناقصة نجرب اللي بعده.
                 if (client.isNotEmpty()) {
                     request.addOption("--extractor-args", "youtube:player_client=$client")
                 }
-                val run = YoutubeDL.getInstance().execute(request, id.ifEmpty { currentProbeId() })
+                lastEngineLine = ""
+                val run = YoutubeDL.getInstance().execute(
+                    request,
+                    id.ifEmpty { currentProbeId() },
+                ) { _, _, line ->
+                    if (line.isNotBlank()) lastEngineLine = line.trim().take(300)
+                }
                 val text = run.out.trim()
                 if (text.isEmpty()) {
                     throw IllegalStateException("مفيش رد من المحرك.")
@@ -1216,7 +1233,16 @@ class YtdlpPlugin(
             remember(target, pair)
             return pair
         }
-        // المحرك فشل بالقايمة دي: محاولة تانية بالإعداد الافتراضي بتاعه.
+        // فشل بطيء: مفيش فايدة من عملية تانية. بنوقف هنا بتقرير واضح بدل
+        // ما ناكل ١٤ ثانية كمان على الفاضي.
+        if (first == null && elapsed >= probeSlowFailureMs) {
+            probeTimings = "chain=" + elapsed + "ms(fail) default=skipped"
+            lastProbeReport = "probe plan: " + probeTimings
+            throw IllegalStateException(
+                "المحرك مش راضي يرجّع بيانات الفيديو. جرّب تاني بعد شوية."
+            )
+        }
+        // المحرك فشل بالقايمة دي بسرعة: محاولة تانية بالإعداد الافتراضي بتاعه.
         val retryStart = System.currentTimeMillis()
         val second = attemptWithDeadline(target, "", probeFallbackBudgetMs)
         val retryElapsed = System.currentTimeMillis() - retryStart
@@ -1297,6 +1323,13 @@ class YtdlpPlugin(
                 lastProbeReport += "\nkill after timeout failed: " + (t.message ?: "")
             }
             lastProbeReport += "\nclient " + name + " timeout after " + budgetMs + "ms"
+            // المهلة كانت بتطمس سبب الرفض: بنحط آخر سطر من المحرك في
+            // lastError، فالتقرير يقول «Sign in to confirm» أو «Read timed
+            // out» بدل ما يقول timeout وبس.
+            if (lastEngineLine.isNotEmpty()) {
+                lastErrorText = "timeout after " + budgetMs + "ms; last engine line: " +
+                    Redact.text(lastEngineLine)
+            }
             null
         } catch (error: java.util.concurrent.ExecutionException) {
             lastProbeReport += "\nclient " + name + " failed: " +
@@ -1676,8 +1709,14 @@ class YtdlpPlugin(
                     val captionsKnown = tracksFromWinner.isNotEmpty()
                     // حالة صريحة: فيه ترجمات، ولا المحرك رد وقال مفيش، ولا
                     // الرد مفيهوش كلام عن الترجمات أصلًا (يعني مش عارفين).
+                    // مصدر مش يوتيوب: مسار الترجمات عندنا يوتيوب بس، فلو
+                    // المحرك رد ومجابش تركات يبقى دي إجابة نهائية («مفيش
+                    // ترجمة متاحة»)، مش «لسه بنسأل» — وإلا الشيت يستنى ٢٥
+                    // ثانية على سؤال مفيش له مسار أصلًا.
+                    val captionsCheckedHere = captionsKnown || !isYouTubeHost(target)
                     val captionsState = when {
                         captionsKnown -> "AVAILABLE"
+                        captionsCheckedHere -> "CONFIRMED_NONE"
                         root.has("subtitles") || root.has("automatic_captions") -> "CONFIRMED_NONE"
                         else -> "UNKNOWN"
                     }
@@ -1698,7 +1737,7 @@ class YtdlpPlugin(
                         "subtitles" to tracksFromWinner,
                         // false معناها «لسه بنسأل عميل تاني»: الشيت بيقول
                         // «بندوّر على ترجمة…» بدل «مفيش ترجمة».
-                        "captionsChecked" to captionsKnown,
+                        "captionsChecked" to captionsCheckedHere,
                         "captionsState" to captionsState,
                     )
                 } else {

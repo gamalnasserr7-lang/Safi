@@ -421,6 +421,20 @@ List<Cue> parseJson3(String raw) {
       text: text,
     ));
   }
+  // يوتيوب بيبعت `dDurationMs` غايب أو صفر في كتير من أحداث json3، فيطلع
+  // السطر بداية ونهاية واحدة (طول صفر). أي مشغّل بيدوّر على الموضع مش
+  // بيعرض سطر طوله صفر، فالترجمة كانت بتتحمّل وتتحفظ ومافيش سطر بيبان.
+  // بنمدّ النهاية لحد بداية السطر اللي بعده، وبحد أقصى ٣ ثواني.
+  for (var i = 0; i < cues.length; i++) {
+    final cue = cues[i];
+    if (cue.end > cue.start) continue;
+    final next = i + 1 < cues.length ? cues[i + 1].start : null;
+    cues[i] = Cue(
+      start: cue.start,
+      end: next != null && next > cue.start ? next : cue.start + const Duration(seconds: 3),
+      text: cue.text,
+    );
+  }
   return cues;
 }
 
@@ -503,17 +517,61 @@ List<SubtitleTrack>? subtitleTracksFromPayload(Object? raw) {
 ///
 /// ليه: يوتيوب بيرجّع نفس الرابط بصيغ مختلفة (json3 / vtt / xml). لو رجّع
 /// xml، [parseCues] مابتفهمهوش وترجع صفر سطور — والمستخدم يشوف «مفيش ترجمة».
-String captionUrlForParser(String url) {
+String captionUrlForParser(String url) =>
+    _captionUrlWithFmt(url, 'json3') ?? url.trim();
+
+/// نفس الرابط بصيغة معيّنة، أو null لو الرابط مش بتاع ترجمة يوتيوب.
+/// بنستبدل `fmt` في الـquery بدل ما نلزقه، عشان مايتكررش.
+String? _captionUrlWithFmt(String url, String fmt) {
   final trimmed = url.trim();
-  if (trimmed.isEmpty) return trimmed;
+  if (trimmed.isEmpty) return null;
   final uri = Uri.tryParse(trimmed);
-  if (uri == null) return trimmed;
+  if (uri == null) return null;
   final host = uri.host.toLowerCase();
   final isYouTube = host.endsWith('youtube.com') ||
       host.endsWith('googlevideo.com') ||
       host.endsWith('youtube-nocookie.com');
   final isTimedText = uri.path.contains('/api/timedtext');
-  if (!isYouTube && !isTimedText) return trimmed;
-  final params = <String, String>{...uri.queryParameters, 'fmt': 'json3'};
+  if (!isYouTube && !isTimedText) return null;
+  final params = <String, String>{...uri.queryParameters, 'fmt': fmt};
   return uri.replace(queryParameters: params).toString();
+}
+
+/// الروابط اللي بنجرّبها لملف الترجمة بالترتيب: json3 الأول (أدق صيغة
+/// عندنا)، وبعده vtt، وبعدها الرابط زي ما هو.
+///
+/// ليه: يوتيوب بيرد ٢٠٠ بجسم فاضي لصيغة معيّنة وبيشتغل على التانية،
+/// وقياسنا على timedtext من غير توقيع رجّع ٢٠٠ / صفر بايت. من غير السلسلة
+/// دي المستخدم بيشوف «الترجمة دي جت فاضية» وفيه ترجمة موجودة.
+List<String> captionFetchUrls(String url) {
+  final trimmed = url.trim();
+  final out = <String>[];
+  for (final candidate in <String?>[
+    _captionUrlWithFmt(trimmed, 'json3'),
+    _captionUrlWithFmt(trimmed, 'vtt'),
+    trimmed,
+  ]) {
+    if (candidate == null || candidate.isEmpty) continue;
+    if (out.contains(candidate)) continue;
+    out.add(candidate);
+  }
+  return out;
+}
+
+/// جملة «مفيش ترجمة» المناسبة للحالة.
+///
+/// مصدر مش يوتيوب: مسار الترجمات عندنا يوتيوب بس (InnerTube)، والمحرك لو
+/// مارجّعش تركات يبقى مفيش ترجمة متاحة للفيديو ده — مش «جرّب تاني».
+String subtitleNoneText({
+  required String source,
+  required bool captionsChecked,
+  required bool timedOut,
+  required bool problem,
+}) {
+  final isYouTube = source.toLowerCase().contains('youtube');
+  if (!isYouTube) return 'مفيش ترجمة متاحة للفيديو ده.';
+  if (captionsChecked) return 'مفيش ترجمة في الفيديو ده.';
+  if (timedOut || problem) return 'ماعرفتش أجيب ترجمة للفيديو ده دلوقتي. جرّب تاني بعد شوية.';
+  // لسه بندوّر: مفيش رد نهائي، فمش بنقول «مفيش ترجمة» قبل ما نعرف.
+  return 'بندوّر على ترجمة…';
 }

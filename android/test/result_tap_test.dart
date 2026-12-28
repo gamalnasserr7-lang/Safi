@@ -102,7 +102,7 @@ void main() {
         .setMockMethodCallHandler(_channel, null));
   }
 
-  testWidgets('دوسة على الصف بتجهّز وتشغّل على طول، والشيت مايفتحش', (tester) async {
+  testWidgets('دوسة على الصف بتفتح المشغّل على طول، والشيت مايفتحش', (tester) async {
     // التجهيز بيفضل معلّق: إحنا عايزين نشوف إن التطبيق دخل مسار التشغيل
     // فعلًا، مش إنه وصل للمشغّل (ده بيحتاج جهاز).
     final pending = Completer<Object?>();
@@ -121,19 +121,58 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
-    // مسار التشغيل اشتغل: طلب تجهيز بأقل جودة فيديو، والبلوك بيقول إنه بيجهّز.
+    // المشغّل اتفتح على طول: العنوان ظاهر (في المشغّل وفي القايمة اللي وراه)،
+    // وحلقة الانتظار بتقول إننا بنجهّز.
+    expect(find.text('طريقة عمل القهوة'), findsWidgets);
+    expect(find.textContaining('بنجهّز الفيديو'), findsOneWidget);
+
+    // والرابط بيتحل في الخلفية: مسار التجهيز بيتنادى بأقل جودة فيديو.
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 400));
+      if (calls.any((call) => call.method == 'download')) break;
+    }
     final prepare = calls.where((call) => call.method == 'download').toList();
     expect(prepare, hasLength(1));
     final args = prepare.single.arguments as Map;
     expect(args['prepareOnly'], isTrue);
     expect(args['formatId'], '18');
-    expect(find.textContaining('بنجهّز الفيديو'), findsOneWidget);
 
     // وشيت الجودة مش موجود خالص.
     expect(find.textContaining('شاهد دلوقتي'), findsNothing);
 
     // بنقفل الطلب بخطأ عشان نسيبهوش معلّق: مفيش تايمر مهلة بيفضل شغّال
     // بعد الاختبار.
+    pending.completeError(PlatformException(code: 'ENGINE', message: 'مفيش نت.'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+  });
+
+  testWidgets('الرجوع من المشغّل وهو بيجهّز بيلغي الفحص', (tester) async {
+    final pending = Completer<Object?>();
+    mock((call) async {
+      if (call.method == 'search') return _searchPayload();
+      if (call.method == 'probe') return pending.future;
+      if (call.method == 'download') return Completer<Object?>().future;
+      return null;
+    });
+
+    await _open(tester);
+    await _search(tester);
+    await tester.tap(find.text('طريقة عمل القهوة'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.textContaining('بنجهّز الفيديو'), findsOneWidget);
+
+    // القفل (X) ظاهر وهو بيجهّز: المستخدم مش محبوس في شاشة انتظار.
+    await tester.tap(find.byIcon(Icons.close).hitTestable());
+    // الشاشة بتتقفل بحركة: كام إطار لحد ما الـdispose بيتنادى.
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 120));
+    }
+
+    expect(calls.where((call) => call.method == 'cancelProbe'), isNotEmpty);
+    expect(find.textContaining('بنجهّز الفيديو'), findsNothing);
+
     pending.completeError(PlatformException(code: 'ENGINE', message: 'مفيش نت.'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));

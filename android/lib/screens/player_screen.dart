@@ -18,21 +18,56 @@ import '../widgets/waiting_ring.dart';
 ///
 /// الترجمة بتيجي من نفس استخراج الجودات (مفيش أي نداء تاني للمحرك)، فلو
 /// الفيديو مالوش ترجمة بنقولها بصراحة بدل ما نعرض قايمة فاضية.
+/// هوية المتصفح اللي بنطلب بيها ملف الترجمة. يوتيوب بيربط الملف بالعميل
+/// اللي جاب رابطه، وطلب بـUser-Agent بتاع Dart بيرجع ٢٠٠ فاضي.
+const String timedTextUserAgent =
+    'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 '
+    '(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36';
+
+/// اللي المشغّل بيلاقيه لما حل الرابط يخلص: ستريم مباشر أو ملف محلي،
+/// ومعاهم الترجمات اللي الفحص جابها.
+class PlayTarget {
+  const PlayTarget(
+    this.url, {
+    this.isLocal = false,
+    this.subtitles = const <SubtitleTrack>[],
+    this.quality,
+  });
+
+  final String url;
+  final bool isLocal;
+  final List<SubtitleTrack> subtitles;
+  final String? quality;
+}
+
 class PlayerScreen extends StatefulWidget {
   const PlayerScreen({
     super.key,
     required this.title,
-    required this.url,
+    this.url = '',
     this.quality,
     this.subtitles = const <SubtitleTrack>[],
     this.isLocal = false,
     this.visitorData,
+    this.resolveTarget,
+    this.onCancelResolve,
+    this.thumbnailUrl,
   });
 
   final String title;
   final String url;
   final String? quality;
   final List<SubtitleTrack> subtitles;
+
+  /// المشغّل بيفتح قبل ما الرابط يبقى جاهز: الشاشة بتظهر بالعنوان والصورة
+  /// وحلقة انتظار، والدالة دي بترجّع اللي يتشغّل.
+  final Future<PlayTarget?> Function()? resolveTarget;
+
+  /// المستخدم خرج وهو لسه بيحل الرابط: الفحص الشغّال يتلغي.
+  final VoidCallback? onCancelResolve;
+
+  /// صورة الفيديو اللي بتتعرض وهي بتجهّز.
+  final String? thumbnailUrl;
 
   /// الملف محلي على الجهاز (نسخة مشاهدة اتحضّرت) بدل ستريم على النت.
   final bool isLocal;
@@ -64,6 +99,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
   String? _trackError;
   bool _loadingTrack = false;
 
+  /// الرابط اللي اتحل بعد ما الشاشة اتفتحت، وحالة الانتظار بتاعته.
+  String? _resolvedUrl;
+  bool _resolvedLocal = false;
+  bool _resolving = false;
+  List<SubtitleTrack> _resolvedSubtitles = const <SubtitleTrack>[];
+  String? _resolvedQuality;
+
+  String get _playUrl => _resolvedUrl ?? widget.url;
+  bool get _playIsLocal => _resolvedUrl == null ? widget.isLocal : _resolvedLocal;
+  List<SubtitleTrack> get _subtitles =>
+      widget.subtitles.isNotEmpty ? widget.subtitles : _resolvedSubtitles;
+  String? get _quality => widget.quality ?? _resolvedQuality;
+
   @override
   void initState() {
     super.initState();
@@ -74,20 +122,60 @@ class _PlayerScreenState extends State<PlayerScreen> {
       DeviceOrientation.portraitUp,
     ]);
     _reconnector = ReconnectRunner(
-      factory: () => _VideoHandle(VideoPlayerController.networkUrl(Uri.parse(widget.url))),
+      factory: () => _VideoHandle(
+        _playIsLocal
+            ? VideoPlayerController.file(File(_playUrl))
+            : VideoPlayerController.networkUrl(Uri.parse(_playUrl)),
+      ),
       current: () => _handle,
       adopt: _adopt,
       isAlive: () => mounted,
     );
-    _open();
+    if (widget.url.trim().isEmpty && widget.resolveTarget != null) {
+      // بعد أول إطار: الحل بيكتب في حالة التطبيق، والكتابة أثناء البناء
+      // بترمي «setState called during build».
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_resolveThenOpen());
+      });
+    } else {
+      _open();
+    }
+  }
+
+  /// الشاشة بقت مفتوحة خلاص: بنحل الرابط في الخلفية، والمستخدم شايف العنوان
+  /// والصورة وحلقة انتظار بدل بلوك مموّه على شاشة تانية.
+  Future<void> _resolveThenOpen() async {
+    setState(() => _resolving = true);
+    PlayTarget? target;
+    try {
+      target = await widget.resolveTarget!();
+    } catch (error) {
+      // ignore: avoid_print
+      print('DBG resolve threw $error');
+      target = null;
+    }
+    if (!mounted) return;
+    setState(() => _resolving = false);
+    final resolved = target;
+    if (resolved == null || resolved.url.trim().isEmpty) {
+      setState(() => _error = 'مش عارف أشغّل الفيديو ده دلوقتي. نزّله وشوفه من المكتبة.');
+      return;
+    }
+    setState(() {
+      _resolvedUrl = resolved.url;
+      _resolvedLocal = resolved.isLocal;
+      _resolvedSubtitles = resolved.subtitles;
+      _resolvedQuality = resolved.quality;
+    });
+    await _open();
   }
 
   Future<void> _open() async {
     final trace = PlayTrace.instance;
-    trace.log('PLAYER_CREATE_BEGIN', fields: <String, String>{'local': widget.isLocal ? '1' : '0'});
-    final controller = widget.isLocal
-        ? VideoPlayerController.file(File(widget.url))
-        : VideoPlayerController.networkUrl(Uri.parse(widget.url));
+    trace.log('PLAYER_CREATE_BEGIN', fields: <String, String>{'local': _playIsLocal ? '1' : '0'});
+    final controller = _playIsLocal
+        ? VideoPlayerController.file(File(_playUrl))
+        : VideoPlayerController.networkUrl(Uri.parse(_playUrl));
     _controller = controller;
     _handle = _VideoHandle(controller);
     try {
@@ -170,7 +258,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// إعادة اتصال تلقائية: [ReconnectRunner] هو اللي بيدير المحاولات،
   /// بمحاولة واحدة في المرة، وبملكية واضحة للمشغّل.
   Future<void> _reconnect() async {
-    if (widget.isLocal) return;
+    if (_playIsLocal) return;
     if (_retrying) return;
     _retrying = true;
     setState(() {
@@ -229,19 +317,31 @@ class _PlayerScreenState extends State<PlayerScreen> {
       'has_url': '1',
     });
     try {
-      // نفس الهيدرز اللي مسار التنزيل بيبعتها: اللغة، وهوية الجلسة.
-      final request = await client.getUrl(Uri.parse(captionUrlForParser(url)));
-      request.headers.set(HttpHeaders.acceptLanguageHeader, 'ar,en;q=0.8');
-      final visitor = widget.visitorData;
-      if (visitor != null && visitor.isNotEmpty) {
-        request.headers.set('X-Goog-Visitor-Id', visitor);
+      // بنجرّب الصيغ بالترتيب (json3 → vtt → الرابط زي ما هو): يوتيوب بيرد
+      // ٢٠٠ بجسم فاضي لصيغة وبيشتغل على التانية.
+      var status = 0;
+      var bytes = 0;
+      var cues = const <Cue>[];
+      for (final candidate in captionFetchUrls(url)) {
+        final request = await client.getUrl(Uri.parse(candidate));
+        request.headers.set(HttpHeaders.acceptLanguageHeader, 'ar,en;q=0.8');
+        // نفس هوية العميل اللي جاب الرابط: timedtext بيرفض يوزر-إيجنت
+        // Dart الافتراضي أحيانًا ويرد ٢٠٠ فاضي.
+        request.headers.set(HttpHeaders.userAgentHeader, timedTextUserAgent);
+        final visitor = widget.visitorData;
+        if (visitor != null && visitor.isNotEmpty) {
+          request.headers.set('X-Goog-Visitor-Id', visitor);
+        }
+        final response = await request.close();
+        final text = await response.transform(utf8.decoder).join();
+        status = response.statusCode;
+        bytes = text.length;
+        cues = parseCues(text);
+        if (status == 200 && cues.isNotEmpty) break;
       }
-      final response = await request.close();
-      final text = await response.transform(utf8.decoder).join();
-      final cues = parseCues(text);
       trace.log('subtitle', 'SUBTITLE_TRACK_FETCH_END', fields: <String, String>{
-        'status': '${response.statusCode}',
-        'bytes': '${text.length}',
+        'status': '$status',
+        'bytes': '$bytes',
         'cues': '${cues.length}',
       });
       if (!mounted) return;
@@ -250,7 +350,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _loadingTrack = false;
         // قبل كده كان الفشل بيسكت: رد فاضي أو مش 200 كان بيسيب الشاشة من غير
         // ترجمة ومن غير أي كلمة، والمستخدم يفتكر إن الترجمات مش شغالة.
-        if (response.statusCode != 200) {
+        if (status != 200) {
           _trackError = 'يوتيوب مارجّعش الترجمة دي. جرّب ترجمة تانية.';
         } else if (cues.isEmpty) {
           _trackError = 'الترجمة دي جت فاضية. جرّب ترجمة تانية.';
@@ -269,7 +369,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _openTracks() {
-    final tracks = widget.subtitles;
+    final tracks = _subtitles;
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: const Color(0xFF141615),
@@ -321,6 +421,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // أي محاولة إعادة اتصال شغّالة بقت قديمة: نسختها بتتخلص ومابتنزلش
     // على شاشة اتقفلت.
     _reconnector.invalidate();
+    // خرج وهو لسه مستني: الفحص الشغّال بيتلغي، مش بيفضل شغال في الخلفية.
+    if (_resolving) widget.onCancelResolve?.call();
     _ticker?.cancel();
     _controller?.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -335,7 +437,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       backgroundColor: Colors.black,
       body: PlayerView(
         title: widget.title,
-        quality: widget.quality,
+        quality: _quality,
+        thumbnailUrl: widget.thumbnailUrl,
         ready: _ready && controller != null,
         buffering: _buffering,
         stalled: _stalled,
@@ -347,7 +450,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         trackError: _trackError,
         loadingTrack: _loadingTrack,
         trackLabel: _track?.label,
-        hasTracks: widget.subtitles.isNotEmpty,
+        hasTracks: _subtitles.isNotEmpty,
         onPlayPause: () {
           if (controller == null) return;
           setState(() {
@@ -431,6 +534,7 @@ class PlayerView extends StatelessWidget {
     this.video,
     this.buffering = false,
     this.stalled = false,
+    this.thumbnailUrl,
   });
 
   final String title;
@@ -457,6 +561,40 @@ class PlayerView extends StatelessWidget {
   /// الاتصال قطع: بنحاول نرجّعه لوحدنا.
   final bool stalled;
 
+  /// صورة الفيديو اللي بتتعرض وهي بتجهّز.
+  final String? thumbnailUrl;
+
+  /// اللي المستخدم بيشوفه قبل ما الفيديو يبقى جاهز: صورة الفيديو (لو عندنا)
+  /// وحلقة الانتظار، وجملة بتقول إننا بنجهّز — سواء الرابط لسه بيتحل أو
+  /// النسخة بتتجهّز. حلقة ساكتة لوحدها مش بتقول للمستخدم هو مستني إيه.
+  Widget _loadingState() {
+    const ring = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        WaitingRing(size: 34),
+        SizedBox(height: 10),
+        Text(
+          'بنجهّز الفيديو…',
+          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: SafiColors.text),
+        ),
+      ],
+    );
+    final image = thumbnailUrl;
+    if (image == null || image.isEmpty) return ring;
+    return Stack(
+      fit: StackFit.expand,
+      children: <Widget>[
+        Image.network(
+          image,
+          fit: BoxFit.cover,
+          errorBuilder: (context, error, stack) => const SizedBox.shrink(),
+        ),
+        const ColoredBox(color: Color(0x99000000)),
+        Center(child: ring),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final total = duration.inMilliseconds == 0 ? 1.0 : duration.inMilliseconds.toDouble();
@@ -480,7 +618,7 @@ class PlayerView extends StatelessWidget {
                       )
                     // نفس حلقة الانتظار الدهبية اللي في التطبيق كله، مش
                     // سبينر مختلف.
-                    : const WaitingRing(size: 34)),
+                    : _loadingState()),
           ),
           if (buffering && ready)
             // مؤشر الانتظار فوق الفيديو: الحركة الدهبية نفسها اللي في باقي

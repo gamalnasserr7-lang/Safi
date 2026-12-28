@@ -157,14 +157,27 @@ jobs:
       - name: Record which APK this run produced
         id: mode
         run: |
+          APK_DIR=build/app/outputs/flutter-apk
+          mkdir -p "$APK_DIR"
           if [ "${{ steps.full.outcome }}" = "success" ]; then
             echo "suffix=full" >> "$GITHUB_OUTPUT"
+            echo "full" > "$APK_DIR/apk-mode.txt"
             echo "### APK mode: full (yt-dlp + ffmpeg bundled)" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "suffix=ui-only" >> "$GITHUB_OUTPUT"
+            echo "ui-only" > "$APK_DIR/apk-mode.txt"
             echo "### APK mode: UI-only (engine dependencies disabled after a failed build)" >> "$GITHUB_STEP_SUMMARY"
             echo "The app installs and runs; downloads will report that the engine is missing." >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      # الحاجز ده قبل الرفع مش بعده: نسخة من غير محرك ممنوع تبقى أصلًا
+      # artifact ممكن حد ينشره بإيده. الـrun بيفشل هنا، فـpublish (اللي
+      # بيشتغل بس على بناء ناجح) مابيوصلهوش خبر أصلًا.
+      - name: Refuse to publish a build without the engine
+        if: steps.mode.outputs.suffix == 'ui-only'
+        run: |
+          echo "::error title=UI-only APK::the download engine failed to build, so this run must not publish"
+          exit 1
 
       # AGP generates its own debug key on the runner, so the APK that leaves the
       # build is signed with a throwaway key and Android refuses to install an
@@ -268,17 +281,11 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: safi-apk-${{ steps.mode.outputs.suffix }}
-          path: android/build/app/outputs/flutter-apk/*.apk
+          path: |
+            android/build/app/outputs/flutter-apk/*.apk
+            android/build/app/outputs/flutter-apk/apk-mode.txt
           if-no-files-found: error
           retention-days: 30
-
-      # نسخة من غير محرك ممنوع تبقى «أحدث نسخة». الخطوة دي بتفشّل الـrun نفسه،
-      # فـpublish.yml (اللي بيشتغل بس على بناء ناجح) مابيوصلهاش الخبر أصلًا.
-      - name: Refuse to publish a build without the engine
-        if: steps.mode.outputs.suffix == 'ui-only'
-        run: |
-          echo "::error title=UI-only APK::the download engine failed to build, so this run must not publish"
-          exit 1
 
       - name: Attach APK to the release
         if: startsWith(github.ref, 'refs/tags/v')

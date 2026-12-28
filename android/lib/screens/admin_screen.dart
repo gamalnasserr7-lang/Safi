@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import '../format_utils.dart';
 import '../models/models.dart';
 import '../services/crash_log.dart';
+import '../services/play_trace.dart';
+import '../services/redact.dart';
 import '../services/storage_service.dart';
 import '../services/ytdlp_service.dart';
 import '../theme/app_theme.dart';
@@ -92,11 +94,37 @@ class _AdminScreenState extends State<AdminScreen> {
       buffer.writeln('last selector: ${d.lastSelector}');
       buffer.writeln('last error: ${d.lastError}');
       buffer.writeln('probe timings: ${d.probeTimings.isEmpty ? '(no probe yet)' : d.probeTimings}');
+      buffer.writeln(
+        'prepare timings: ${d.prepareTimings.isEmpty ? '(no watch attempt yet)' : d.prepareTimings}',
+      );
       buffer.writeln('last crash: ${_crash.isEmpty ? '(none)' : _crash}');
       if (d.report.isNotEmpty) {
         buffer.writeln('--- environment ---');
         buffer.writeln(d.report);
       }
+    }
+    // أثر التشغيل: سطور SAFI_PLAY بالصيغة اللي بتتقرا آليًا.
+    final playTrace = PlayTrace.instance.text();
+    if (playTrace.isNotEmpty) {
+      buffer.writeln('--- play trace (dart clock) ---');
+      buffer.writeln(playTrace);
+    }
+    // أثر الفحص: الجودات والترجمات، كل واحدة بقسمها.
+    final discoveryTrace = DiscoveryTrace.instance.text();
+    if (discoveryTrace.isNotEmpty) {
+      buffer.writeln('--- quality/subtitle trace (dart clock) ---');
+      buffer.writeln(discoveryTrace);
+    }
+    // الأرقام المشتقة من آخر محاولة: أسماء بتقول اللي بيتقاس فعلًا.
+    final metrics = derivePlayMetrics(PlayTrace.instance.currentText());
+    if (!metrics.isEmpty) {
+      buffer.writeln('--- derived (last attempt) ---');
+      buffer.writeln(metrics.line);
+    }
+    final nativeTrace = d?.playTraceNative ?? '';
+    if (nativeTrace.isNotEmpty) {
+      buffer.writeln('--- play trace (native clock) ---');
+      buffer.writeln(nativeTrace);
     }
     if (_history.isNotEmpty) {
       buffer.writeln('--- attempts ---');
@@ -107,13 +135,22 @@ class _AdminScreenState extends State<AdminScreen> {
         );
       }
     }
-    return buffer.toString();
+    // مفيش رابط موقّع ولا هيدر سرّي بيطلع من التطبيق، في النص ولا في الملف.
+    return redactText(buffer.toString());
   }
 
   Future<void> _copy() async {
     await Clipboard.setData(ClipboardData(text: _reportText()));
     if (!mounted) return;
     _snack('اتنسخ التقرير.');
+  }
+
+  /// الزرار الواحد اللي بيسلّم التقرير: بيفتح شيت المشاركة بتاع النظام
+  /// بالنص كامل، فيبعته المستخدم على واتساب أو تيليجرام على طول.
+  Future<void> _share() async {
+    final ok = await _service.shareText(_reportText());
+    if (!mounted) return;
+    _snack(ok ? 'اختار التطبيق اللي هتبعت عليه.' : 'مقدرتش أفتح المشاركة. جرّب «انسخ التقرير».');
   }
 
   Future<void> _export() async {
@@ -152,6 +189,32 @@ class _AdminScreenState extends State<AdminScreen> {
           : ListView(
               padding: const EdgeInsets.fromLTRB(14, 6, 14, 24),
               children: [
+                // الأول والأوضح: ابعت التقرير. الباقي تحته كاختيارات تانية.
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: _share,
+                    icon: const Icon(Icons.ios_share_rounded, size: 18),
+                    label: const Text(
+                      'ابعت التقرير',
+                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+                    ),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: SafiColors.gold,
+                      foregroundColor: const Color(0xFF191307),
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 4),
+                  child: Text(
+                    'بيفتح شيت المشاركة بنص التقرير كامل، ابعته زي ما هو.',
+                    style: TextStyle(fontSize: 10.5, color: SafiColors.muted),
+                  ),
+                ),
+                const SizedBox(height: 12),
                 _card(
                   title: 'الجهاز',
                   children: [
@@ -189,6 +252,22 @@ class _AdminScreenState extends State<AdminScreen> {
                   title: 'آخر محاولة',
                   children: [
                     _row('المرحلة', _diagnostics?.lastStage.isEmpty ?? true ? '—' : _diagnostics!.lastStage),
+                    // توقيت آخر فحص: بيفضل ظاهر حتى لو الفحص لسه معلّق، فبيقول
+                    // لنا هو بدأ امتى ووقف فين.
+                    _row(
+                      'توقيت آخر فحص',
+                      (_diagnostics?.probeTimings.isEmpty ?? true)
+                          ? 'لسه مفيش فحص'
+                          : _diagnostics!.probeTimings,
+                    ),
+                    // خط زمني لمسار «شاهد دلوقتي»: من غير الأرقام دي أي كلام
+                    // عن بطء التشغيل يبقى تخمين.
+                    _row(
+                      'توقيت التجهيز',
+                      (_diagnostics?.prepareTimings.isEmpty ?? true)
+                          ? 'لسه مفيش مشاهدة'
+                          : _diagnostics!.prepareTimings,
+                    ),
                     _row(
                       'الـselector',
                       _diagnostics?.lastSelector.isEmpty ?? true ? '—' : _diagnostics!.lastSelector,
@@ -283,6 +362,41 @@ class _AdminScreenState extends State<AdminScreen> {
                     'حدّث البيانات',
                     style: TextStyle(fontSize: 11.5, color: SafiColors.muted),
                   ),
+                ),
+                                _card(
+                  title: 'أثر الفحص: جودات وترجمات',
+                  children: [
+                    if (DiscoveryTrace.instance.text().isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 6),
+                        child: Text(
+                          'لسه مفيش فحص مسجّل.',
+                          style: TextStyle(fontSize: 11.5, color: SafiColors.muted),
+                        ),
+                      )
+                    else
+                      _mono(DiscoveryTrace.instance.text()),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                _card(
+                  title: 'أثر التشغيل (SAFI_PLAY)',
+                  children: [
+                    if (PlayTrace.instance.text().isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 6),
+                        child: Text(
+                          'لسه مفيش تشغيل مسجّل من التطبيق ده.',
+                          style: TextStyle(fontSize: 11.5, color: SafiColors.muted),
+                        ),
+                      )
+                    else
+                      _mono(PlayTrace.instance.text()),
+                    if ((_diagnostics?.playTraceNative ?? '').isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      _mono(_diagnostics!.playTraceNative),
+                    ],
+                  ],
                 ),
               ],
             ),

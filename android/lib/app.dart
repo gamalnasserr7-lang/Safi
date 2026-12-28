@@ -37,6 +37,7 @@ import 'widgets/waiting_overlay.dart';
 import 'services/watch_prepare.dart';
 import 'services/url_validator.dart';
 import 'services/engine_errors.dart';
+import 'services/play_trace.dart';
 import 'services/ytdlp_service.dart';
 import 'services/youtube_links.dart';
 import 'theme/app_theme.dart';
@@ -480,7 +481,18 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     if (!mounted) return;
 
     // ٣) خدمة الترجمة الخارجية آخر احتياطي.
+    final fallbackTrace = DiscoveryTrace.instance;
+    fallbackTrace.begin('subtitle',
+        videoHash: PlayTrace.hashVideo(item.url ?? _lastUrl), source: 'third_party');
+    fallbackTrace.log('subtitle', 'SUBTITLE_FALLBACK_BEGIN', fields: <String, String>{
+      'source': 'transcript_api',
+      'lang': track.code,
+    });
     final fetched = await _transcriptApi.vtt(item.url ?? _lastUrl, lang: track.code);
+    fallbackTrace.log('subtitle', 'SUBTITLE_FALLBACK_END', fields: <String, String>{
+      'status': fetched.status.name,
+      'bytes': '${fetched.vtt?.length ?? 0}',
+    });
     if (fetched.status == TranscriptStatus.ok && fetched.vtt != null) {
       final saved = await _writeSubtitleCues(item, parseCues(fetched.vtt!), track);
       if (saved || !mounted) return;
@@ -746,11 +758,51 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   Future<void> _playMedia() async {
     final media = _media;
     if (media == null || _preparingWatch) return;
-    final source = watchSourceFor(media.formats);
-    if (source == null) {
-      _snack('الرابط ده مالوش فيديو يتشغّل. جرّب «اختر الجودة» لو عايز تنزّله.');
-      return;
-    }
+    // الأساسي: ستريم مباشر جواه صوت. المشغّل بيفتح على طول والفيديو بيشتغل
+    // من الشبكة، ومفيش أي تنزيل قبل التشغيل.
+    final trace = PlayTrace.instance;
+    trace.begin(videoHash: PlayTrace.hashVideo(_lastUrl), source: media.source);
+    trace.log('RESOLVE_BEGIN', fields: <String, String>{'from': 'probe_payload'});
+    // قرار واحد: ستريم أو تجهيز. طالما فيه ستريم، مسار التنزيل مابيتفتحش.
+    final route = playbackRouteFor(media.formats);
+    final stream = route.stream;
+    trace.log(
+      'RESOLVE_END',
+      fields: <String, String>{
+        'success': stream == null ? '0' : '1',
+        'format': stream?.formatId ?? '-',
+        'protocol': stream == null ? '-' : 'https',
+        'ms': '0',
+      },
+    );
+    await launchPlayback(
+      formats: media.formats,
+      onStream: (picked) async {
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => PlayerScreen(
+              title: media.title,
+              url: picked.playUrl!,
+              quality: picked.label,
+              subtitles: media.subtitles,
+              isLocal: false,
+            ),
+          ),
+        );
+      },
+      onPrepare: (source) async {
+        trace.log('FALLBACK_BEGIN', fields: <String, String>{'reason': 'no_stream_url'});
+        await _prepareAndPlay(media, source, trace);
+      },
+      onNothing: () {
+        _snack('الرابط ده مالوش فيديو يتشغّل. جرّب «اختر الجودة» لو عايز تنزّله.');
+      },
+    );
+  }
+
+  /// الاحتياطي: تجهيز نسخة (تنزيل + دمج) وتشغيلها. ده مسار التنزيل الأصلي
+  /// زي ما هو، وبيتفتح بس لما مفيش ستريم.
+  Future<void> _prepareAndPlay(MediaInfo media, FormatOption source, PlayTrace trace) async {
     _preparingWatch = true;
     final percent = ValueNotifier<double?>(null);
     unawaited(showDialog<void>(
@@ -760,6 +812,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     ));
     try {
       final path = await prepareForWatch(source, (value) => percent.value = value);
+      trace.log('FALLBACK_END', fields: <String, String>{'success': '1'});
       if (!mounted) return;
       final navigator = Navigator.of(context);
       navigator.pop();
@@ -775,6 +828,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         ),
       );
     } on WatchPrepareError catch (error) {
+      trace.log('FALLBACK_END', fields: <String, String>{'success': '0', 'error': 'prepare_failed'});
       if (!mounted) return;
       Navigator.of(context).pop();
       _snack(error.message);
@@ -902,18 +956,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       // غير العلامة معناه إن الحدث مش بيتكلم عن الترجمات.
       final checked = event['checked'] == true;
       if (tracks.isEmpty && !checked) return;
-      final updated = MediaInfo(
-        title: media.title,
-        uploader: media.uploader,
-        source: media.source,
-        durationSeconds: media.durationSeconds,
-        thumbnailUrl: media.thumbnailUrl,
-        formats: media.formats,
-        isDemo: media.isDemo,
-        limited: media.limited,
-        subtitles: tracks,
-        captionsChecked: checked || tracks.isNotEmpty,
-      );
+      // دمج مش استبدال: صف InnerTube اللي المستخدم شايفه مايختفيش لما
+      // المحرك يرد، والمحرك بيكسب لو الاتنين عندهم نفس اللغة.
+      final updated = mergeCaptionsEvent(media, tracks, checked: checked);
       setState(() => _media = updated);
       _mediaNotifier.value = updated;
       return;
@@ -1437,7 +1482,15 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     final canonical = youtubeVideoId(url) ?? url;
     final key = '$canonical|$openSheet|$playNow|${provisional?.id ?? ''}';
     final running = _inflightProbes[key];
-    if (running != null) return running;
+    if (running != null) {
+      // نفس الفيديو بيتفحص دلوقتي: الطلب التاني بيستنى الأول، مش بيبدأ فحص جديد.
+      DiscoveryTrace.instance.log(
+        'quality',
+        'QUALITY_REQUEST_BEGIN',
+        fields: <String, String>{'cache': 'inflight', 'video': PlayTrace.hashVideo(url)},
+      );
+      return running;
+    }
     final future = _probeOnce(url, openSheet: openSheet, playNow: playNow, provisional: provisional);
     _inflightProbes[key] = future;
     try {
@@ -1473,6 +1526,11 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     // هوية الفيديو وترجماته من InnerTube الأول (لو الرابط يوتيوب): الكارت
     // بيظهر في نص ثانية، والجودات بتيجي بعده من المحرك.
     final videoId = youtubeVideoId(url);
+    // أثرين منفصلين: الجودات والترجمات. كل واحد ليه معرّف، فتعطّل واحدة
+    // مايلخبطش أرقام التانية.
+    final discovery = DiscoveryTrace.instance;
+    discovery.begin('quality', videoHash: PlayTrace.hashVideo(url), source: 'probe');
+    discovery.begin('subtitle', videoHash: PlayTrace.hashVideo(url), source: 'probe');
     // ترجمات المسار السريع: بتتحفظ هنا عشان المحرك لما يرد مايمسحهاش.
     List<SubtitleTrack>? fastTracks;
     if (videoId != null) {
@@ -1519,6 +1577,15 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     }
     try {
       final probed = await _service.probe(url);
+      discovery.log('quality', 'QUALITY_FORMATS_READY', fields: <String, String>{
+        'formats': '${probed.formats.length}',
+        'limited': probed.limited ? '1' : '0',
+        'source': probed.source,
+      });
+      discovery.log('subtitle', 'SUBTITLE_ENGINE_END', fields: <String, String>{
+        'tracks': '${probed.subtitles.length}',
+        'checked': probed.captionsChecked ? '1' : '0',
+      });
       if (!mounted) return null;
       _hidePrepareOverlay();
       // المستخدم جرّب رابط تاني وهو مستني؟ النتيجة القديمة ماتغطيش على
@@ -1540,9 +1607,12 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
               limited: probed.limited,
               // الترجمة اللي جت من المسار السريع بتفضل لو المحرك مارجّعش
               // حاجة: الرد ده بيضيف، مايمسحش.
-              subtitles: probed.subtitles.isNotEmpty
-                  ? probed.subtitles
-                  : ((fastTracks?.isNotEmpty ?? false) ? fastTracks! : pending.$1),
+              // المحرك الأول، وبعده تركات InnerTube اللي المحرك مارجّعش
+              // لغتها: كلها معاها رابط بنقدر ننزّله.
+              subtitles: mergeSubtitleSources(
+                probed.subtitles.isNotEmpty ? probed.subtitles : pending.$1,
+                fastTracks ?? const <SubtitleTrack>[],
+              ),
               captionsChecked: probed.captionsChecked ||
                   pending.$2 ||
                   (fastTracks?.isNotEmpty ?? false) ||
@@ -1553,12 +1623,44 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         _searchResults = <SearchResult>[];
       });
       _mediaNotifier.value = media;
+      discovery.log('subtitle', 'SUBTITLE_OPTIONS_READY', fields: <String, String>{
+        'tracks': '${media.subtitles.length}',
+        'languages': '${media.subtitles.map((t) => t.code).toSet().length}',
+        'engine': '${probed.subtitles.length}',
+        'fast': '${fastTracks?.length ?? 0}',
+      });
+      discovery.log('quality', 'QUALITY_REQUEST_END', fields: <String, String>{
+        'formats': '${media.formats.length}',
+      });
+      discovery.log('subtitle', 'SUBTITLE_REQUEST_END', fields: <String, String>{
+        'tracks': '${media.subtitles.length}',
+      });
+      // الرسم: بعد ما الشيت يبني الإطار اللي فيه السطور.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        DiscoveryTrace.instance.log('quality', 'QUALITY_UI_RENDERED', fields: <String, String>{
+          'formats': '${media.formats.length}',
+          'method': 'post_frame_after_notifier',
+        });
+        DiscoveryTrace.instance.log('subtitle', 'SUBTITLE_UI_RENDERED', fields: <String, String>{
+          'tracks': '${media.subtitles.length}',
+          'method': 'post_frame_after_notifier',
+        });
+      });
       if (openSheet && !_sheetOpened) {
         _sheetOpened = true;
         await _openQualitySheet();
       }
       return media;
     } on YtdlpUnavailable catch (error) {
+      discovery.log('quality', 'QUALITY_REQUEST_ERROR', fields: <String, String>{
+        'error': 'engine_unavailable',
+        'stage': 'probe',
+      });
+      discovery.log('subtitle', 'SUBTITLE_REQUEST_ERROR', fields: <String, String>{
+        'error': 'engine_unavailable',
+        'stage': 'probe',
+      });
       if (!mounted) return null;
       _hidePrepareOverlay();
       if (_sheetOpened) {

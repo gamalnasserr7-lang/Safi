@@ -21,6 +21,18 @@ void main() {
     expect(humanEngineError('Video unavailable'), restrictedVideoMessage);
   });
 
+  test('مهلة من غير سبب اتصال بتتحسب بطء، مش شبكة مقطوعة', () {
+    // السيرفر ماردش: الجملة الصادقة «خد وقت أطول»، مش «مفيش نت».
+    expect(humanEngineError('Unable to download webpage: timed out'), tooSlowMessage);
+    expect(humanEngineError('read timeout'), tooSlowMessage);
+    // لكن لو السبب اتصال، بيفضل «مفيش نت» حتى لو فيه كلمة timed out.
+    expect(humanEngineError('Connection timed out'), noInternetMessage);
+  });
+
+  test('رسالة NO_NETWORK من المحرك بتوصل زي ما هي', () {
+    expect(humanEngineError('مفيش نت. اتأكد من الاتصال وجرّب تاني.'), noInternetMessage);
+  });
+
   test('بطء الاستخراج مابيوصلش للمستخدم كنص تقني', () {
     final message = humanEngineError('IllegalStateException: الاستخراج أخد وقت أطول من المسموح');
     expect(message, tooSlowMessage);

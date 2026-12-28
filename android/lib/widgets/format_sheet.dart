@@ -46,7 +46,9 @@ Future<void> showFormatSheet({
   /// خدمة الترجمة: بتتبدّل في الاختبارات.
   TranscriptApi? transcriptApi,
 }) {
-  final api = transcriptApi ?? TranscriptApi();
+  // خدمة النص بقت للاحتياطي وقت التنزيل بس (app.dart _finishSubtitle)، مش
+  // لمصدر اللغات: القايمة من المحرك. البارامتر سايبه عشان الاختبارات
+  // القديمة ماتتكسرش.
   // القوايم بتتحسب جوّه الباني كل مرة، عشان تحديث الجودات اللي بيوصل من
   // المحرك يغيّر اللي معروض على طول والشيت مفتوح.
   List<FormatOption> audio = const <FormatOption>[];
@@ -69,11 +71,14 @@ Future<void> showFormatSheet({
   // لسه بندوّر على ترجمة؟ البلوك المموّه ظاهر في نص الشاشة لحد ما الإجابة
   // توصل، وبعدها بيقفل لوحده.
   bool checkingSubtitles = false;
+  // الشيت فتح وهو مستني الجودات، والانتظار طال: بنقول للمستخدم بدل ما
+  // يفضل قاعد قصاد هياكل فاضية للأبد.
+  bool formatTimedOut = false;
+  Timer? formatTimer;
   // المستخدم لغى الانتظار: مانقولش «مفيش ترجمة» ولا «فشلت»، بنسكت.
   bool subtitleCancelled = false;
   OverlayEntry? checkEntry;
-  // اللغات اللي خدمة الترجمة رجّعتها (أول طريقة)، وسبب فشلها لو فشلت.
-  List<SubtitleTrack> apiTracks = const <SubtitleTrack>[];
+  // سبب فشل التحقق من الترجمات، لو حصل.
   String? subtitleProblem;
   // استنينا الترجمات ووصلت متأخرة: بنقول للمستخدم بدل ما نفضل بندور.
   bool captionsTimedOut = false;
@@ -81,6 +86,11 @@ Future<void> showFormatSheet({
   // مفتاح الترجمة: لما يتفتح بنزوّد الشيت لمكانه، فاللغات تبان تحته على طول
   // بدل ما يفضل المستخدم يدوّر عليها بسكرول.
   final switchKey = GlobalKey();
+  // صفّ «جنب الفيديو / جوّه الفيديو»: بنزوّد الشيت لمكانه أول ما يختار لغة،
+  // وبنلمّح عليه لحظة عشان يشوف إن ده السؤال اللي بعده.
+  final embedKey = GlobalKey();
+  bool embedHighlight = false;
+  Timer? embedHighlightTimer;
   // القايمة أطول من الشيت، والسكرول بيسيب صف مقصوص على الحد. عشان مايبقاش
   // شكل قايمة مكسورة، بنخفّف الحد بحجاب ناعم أول ما يبقى فيه حاجة مستخبية.
   final scrollController = ScrollController();
@@ -134,6 +144,28 @@ Future<void> showFormatSheet({
   }
 
 
+  /// بعد اختيار اللغة: بنوّدي المستخدم للسؤال اللي بعده على طول (جنب الفيديو
+  /// ولا جوّه الفيديو)، وبنلمّح على الصفّ لحظة. القايمة نفسها مابتتغيّرش.
+  void _revealEmbedChoice() {
+    if (tab != FormatKind.video) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final anchor = embedKey.currentContext;
+      if (anchor != null) {
+        Scrollable.ensureVisible(
+          anchor,
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOut,
+          alignment: 0.5,
+        );
+      }
+      refresh?.call(() => embedHighlight = true);
+      embedHighlightTimer?.cancel();
+      embedHighlightTimer = Timer(const Duration(milliseconds: 1400), () {
+        refresh?.call(() => embedHighlight = false);
+      });
+    });
+  }
+
   /// بنزوّد الشيت لمكان المفتاح، فاللغات تبان تحته على طول.
   void _scrollToSwitch() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -144,28 +176,6 @@ Future<void> showFormatSheet({
         duration: const Duration(milliseconds: 200),
         curve: Curves.easeOut,
       );
-    });
-  }
-
-  /// تحسين القايمة في الخلفية: بتضيف لغات جديدة لو الخدمة عندها أكتر،
-  /// ومابتلمسش الاختيار ولا اللي معروض.
-  Future<void> _refineLanguages(List<SubtitleTrack> known) async {
-    final target = (videoUrl ?? '').trim();
-    if (target.isEmpty) return;
-    final result = await api.languages(target);
-    if (!subtitleOn || checkingSubtitles) return;
-    if (result.status != TranscriptStatus.ok) return;
-    final mapped = <SubtitleTrack>[
-      for (final language in result.languages)
-        SubtitleTrack(code: language.code, name: language.label, auto: language.auto),
-    ];
-    if (mapped.isEmpty) return;
-    refresh?.call(() {
-      final shown = apiTracks.isNotEmpty ? apiTracks : known;
-      final ids = shown.map((track) => track.id).toSet();
-      final extra = mapped.where((track) => !ids.contains(track.id)).toList();
-      if (extra.isEmpty) return;
-      apiTracks = <SubtitleTrack>[...shown, ...extra];
     });
   }
 
@@ -186,8 +196,7 @@ Future<void> showFormatSheet({
         checkingSubtitles = false;
         captionsTimedOut = false;
         subtitleChoice = null;
-        apiTracks = const <SubtitleTrack>[];
-        subtitleProblem = null;
+          subtitleProblem = null;
       });
       return;
     }
@@ -200,14 +209,10 @@ Future<void> showFormatSheet({
         checkingSubtitles = false;
         captionsTimedOut = false;
         subtitleProblem = null;
-        apiTracks = known;
         // اختيار المستخدم مابيتغيّرش لو كان اختار قبل كده.
         subtitleChoice ??= known.first;
       });
       _scrollToSwitch();
-      // الخدمة بتتسأل في الخلفية للتحسين بس: لو رجّعت لغات زيادة بنضيفها،
-      // ومابنشيلش اللي معروف ومابنغيّرش الاختيار.
-      unawaited(_refineLanguages(known));
       return;
     }
     refresh?.call(() {
@@ -216,70 +221,26 @@ Future<void> showFormatSheet({
       subtitleCancelled = false;
       captionsTimedOut = false;
       subtitleProblem = null;
-      apiTracks = const <SubtitleTrack>[];
       subtitleChoice = null;
     });
     _showCheck(sheetContext);
     _scrollToSwitch();
 
-    // ١) خدمة النص. من غير رابط مفيش سؤال أصلًا، والمحرك هو اللي بيقول.
-    final target = (videoUrl ?? '').trim();
-    final result = target.isEmpty
-        ? const TranscriptLanguages(status: TranscriptStatus.failed)
-        : await api.languages(target);
-    // المستخدم قفل المفتاح أو لغى الانتظار وهو مستني؟ مفيش حاجة تتعرض.
-    if (!subtitleOn || !checkingSubtitles) return;
-
-    if (result.status == TranscriptStatus.ok) {
-      final mapped = <SubtitleTrack>[
-        for (final language in result.languages)
-          SubtitleTrack(code: language.code, name: language.label, auto: language.auto),
-      ];
-      _hideCheck();
-      refresh?.call(() {
-        checkingSubtitles = false;
-        apiTracks = mapped;
-        subtitleChoice = mapped.isNotEmpty ? mapped.first : null;
-      });
-      return;
-    }
-
-    if (result.status == TranscriptStatus.empty) {
-      // ٢٠٠ بقايمة فاضية: الفيديو فعلًا مالوش ترجمة. دي الحالة الوحيدة اللي
-      // بنقول فيها كده على طول.
-      final engineTracks = usableSubtitleTracks(live.subtitles);
-      _hideCheck();
-      refresh?.call(() {
-        checkingSubtitles = false;
-        apiTracks = engineTracks;
-        subtitleChoice = engineTracks.isNotEmpty ? engineTracks.first : null;
-      });
-      return;
-    }
-
-    // ٢) الخدمة فشلت: المحرك.
-    final engineTracks = usableSubtitleTracks(live.subtitles);
-    if (engineTracks.isNotEmpty) {
-      _hideCheck();
-      refresh?.call(() {
-        checkingSubtitles = false;
-        apiTracks = engineTracks;
-        subtitleChoice = engineTracks.first;
-      });
-      return;
-    }
+    // القايمة من المحرك بس.
+    //
+    // خدمة النص مش بتضيف صفوف هنا: اللغة اللي بتتعرض للمستخدم لازم المحرك
+    // يقدر ينزّلها فعلًا، والخدمة بتعرف فيديوهات المحرك مش عارف ينزّلها.
+    // اللي المحرك رجّعه فاضي وعنده إجابة نهائية معناه «مفيش ترجمة»، واللي
+    // لسه بيدوّر بنستنى حدثه أو المهلة.
     if (live.captionsChecked) {
       // المحرك قال إن الفيديو مالوش ترجمة (رد فعلًا، مش تخمين).
       _hideCheck();
       refresh?.call(() {
         checkingSubtitles = false;
-        subtitleProblem = result.message;
+        subtitleProblem = null;
       });
       return;
     }
-    // المحرك لسه بيدوّر: بنستنى حدثه شوية. السبب التقني بيتسجل في تقرير
-    // الأدمن بدل ما يتعرض في الشيت.
-    refresh?.call(() => subtitleProblem = result.message);
     captionsTimer = Timer(const Duration(seconds: 25), () {
       _hideCheck();
       refresh?.call(() {
@@ -291,6 +252,12 @@ Future<void> showFormatSheet({
 
   void onMediaChanged() {
     final live = mediaNotifier?.value;
+    // الجودات وصلت: مفيش انتظار يتسقّف.
+    if (live != null && live.formats.isNotEmpty && formatTimer != null) {
+      formatTimer?.cancel();
+      formatTimer = null;
+      if (formatTimedOut) refresh?.call(() => formatTimedOut = false);
+    }
     if (checkingSubtitles && live != null) {
       final known = usableSubtitleTracks(live.subtitles);
       if (known.isNotEmpty || live.captionsChecked) {
@@ -300,8 +267,7 @@ Future<void> showFormatSheet({
         refresh?.call(() {
           checkingSubtitles = false;
           if (known.isNotEmpty) {
-            apiTracks = known;
-            if (subtitleChoice == null) subtitleChoice = known.first;
+                if (subtitleChoice == null) subtitleChoice = known.first;
           }
         });
         return;
@@ -349,6 +315,17 @@ Future<void> showFormatSheet({
   // الترجمات اللي بتيجي من المحرك بعد ما الشيت فتح بتوصل من النوتيفاير ده،
   // ومن غيره البلوك بيفضل لحد المهلة حتى لو الإجابة وصلت.
   mediaNotifier?.addListener(onMediaChanged);
+
+  // سقف انتظار الجودات: الفحص نفسه ليه مهلة، والشيت ليه مهلة أطول شوية.
+  // من غير السقف ده، فحص فشل بيسيب الشيت هياكل فاضية ومفيش زرار تنزيل
+  // ومفيش سبب مكتوب.
+  if (loading) {
+    formatTimer = Timer(const Duration(seconds: 45), () {
+      refresh?.call(() {
+        if ((mediaNotifier?.value ?? media).formats.isEmpty) formatTimedOut = true;
+      });
+    });
+  }
 
   return showModalBottomSheet<void>(
     context: context,
@@ -423,11 +400,12 @@ Future<void> showFormatSheet({
             if (selected != null && !head.any((option) => option.id == selected!.id)) selected!,
           ];
           final moreCount = shown.length - head.length;
-          final pending = loading && live.formats.isEmpty;
+          final pending = loading && live.formats.isEmpty && !formatTimedOut;
           // اللغات المعروضة: اللي خدمة الترجمة رجّعتها الأول، وإلا اللي
           // المحرك رجّعها.
           final engineTracks = usableSubtitleTracks(live.subtitles);
-          final tracks = withTranslations(apiTracks.isNotEmpty ? apiTracks : engineTracks);
+          // المحرك هو مصدر القايمة: كل صف بيتعرض لازم يكون قابل للتنزيل.
+          final tracks = withTranslations(engineTracks);
 
           return Container(
             decoration: BoxDecoration(
@@ -683,7 +661,9 @@ Future<void> showFormatSheet({
                       child: _fadedScroll(
                         SingleChildScrollView(
                         controller: scrollController,
-                        padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
+                        // مساحة تحت كفاية إن آخر صف (خيارات جنب/جوّه الفيديو)
+                        // يبان كامل فوق شريط التنزيل الثابت.
+                        padding: const EdgeInsets.fromLTRB(16, 2, 16, 74),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
@@ -710,9 +690,13 @@ Future<void> showFormatSheet({
                               Padding(
                                 padding: const EdgeInsets.symmetric(vertical: 18),
                                 child: Text(
-                                  tab == FormatKind.audio
-                                      ? 'مفيش صوت منفصل للرابط ده، جرّب تبويب الفيديو.'
-                                      : 'مفيش فيديو للرابط ده، جرّب تبويب الصوت.',
+                                  // انتظرنا وملقيناش جودات: دي حالة نهائية
+                                  // بنقولها، مش هياكل فاضية للأبد.
+                                  formatTimedOut && live.formats.isEmpty
+                                      ? 'خد وقت أطول من المعتاد. جرّب تاني بعد شوية.'
+                                      : (tab == FormatKind.audio
+                                          ? 'مفيش صوت منفصل للرابط ده، جرّب تبويب الفيديو.'
+                                          : 'مفيش فيديو للرابط ده، جرّب تبويب الصوت.'),
                                   textAlign: TextAlign.center,
                                   style: SafiText.meta,
                                 ),
@@ -813,7 +797,10 @@ Future<void> showFormatSheet({
                                         : track.label,
                                     sub: track.translateTo != null ? track.note : null,
                                     selected: subtitleChoice?.id == track.id,
-                                    onTap: () => setSheetState(() => subtitleChoice = track),
+                                    onTap: () {
+                                      setSheetState(() => subtitleChoice = track);
+                                      _revealEmbedChoice();
+                                    },
                                   ),
                                 if (!subtitleAll && tracks.length > subtitleShown)
                                   _SubtitleChoice(
@@ -823,9 +810,13 @@ Future<void> showFormatSheet({
                                   ),
                                 const SizedBox(height: 4),
                                 if (subtitleChoice != null && tab == FormatKind.video)
-                                  _EmbedChoice(
-                                    embed: embedSubtitle,
-                                    onChanged: (value) => setSheetState(() => embedSubtitle = value),
+                                  KeyedSubtree(
+                                    key: embedKey,
+                                    child: _EmbedChoice(
+                                      embed: embedSubtitle,
+                                      highlight: embedHighlight,
+                                      onChanged: (value) => setSheetState(() => embedSubtitle = value),
+                                    ),
                                   ),
                               ],
                             _ExpandRow(
@@ -906,6 +897,10 @@ Future<void> showFormatSheet({
     _hideCheck();
     scrollController.dispose();
     mediaNotifier?.removeListener(onMediaChanged);
+    formatTimer?.cancel();
+    formatTimer = null;
+    embedHighlightTimer?.cancel();
+    embedHighlightTimer = null;
     fromController.dispose();
     toController.dispose();
   });
@@ -1274,10 +1269,17 @@ class _SubtitleCheckingRow extends StatelessWidget {
 /// «جنبه» بيحفظ ملف srt بنفس اسم الفيديو، والمشغّل بيلاقيه لوحده.
 /// «جوّاه» بيدمج الترجمة في الفيديو بنسخ مباشر من غير إعادة ترميز.
 class _EmbedChoice extends StatelessWidget {
-  const _EmbedChoice({required this.embed, required this.onChanged});
+  const _EmbedChoice({
+    required this.embed,
+    required this.onChanged,
+    this.highlight = false,
+  });
 
   final bool embed;
   final ValueChanged<bool> onChanged;
+
+  /// لمسة دهب لحظة بعد اختيار اللغة: بتقول «السؤال اللي بعده هنا».
+  final bool highlight;
 
   @override
   Widget build(BuildContext context) {
@@ -1310,8 +1312,16 @@ class _EmbedChoice extends StatelessWidget {
       );
     }
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(2, 0, 2, 8),
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 220),
+      padding: const EdgeInsets.fromLTRB(2, 2, 2, 8),
+      decoration: BoxDecoration(
+        color: highlight ? SafiColors.gold.withValues(alpha: 0.07) : Colors.transparent,
+        borderRadius: BorderRadius.circular(11),
+        border: Border.all(
+          color: highlight ? SafiColors.gold.withValues(alpha: 0.45) : Colors.transparent,
+        ),
+      ),
       child: Row(
         children: <Widget>[
           chip('ملف جنب الفيديو', false),

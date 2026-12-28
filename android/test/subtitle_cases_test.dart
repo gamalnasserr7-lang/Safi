@@ -263,7 +263,9 @@ void main() {
     TranscriptApi api(Future<TranscriptHttpResponse> Function(Uri) fetch) =>
         TranscriptApi(fetcher: fetch, timeout: const Duration(milliseconds: 50));
 
-    testWidgets('اللغات اللي بترجعها الخدمة هي اللي بتتعرض', (tester) async {
+    // القايمة من المحرك بس: لغة الخدمة اللي المحرك مش عنده مايظهرش صف ليها،
+    // لأن الصف اللي بيظهر لازم يكون قابل للتنزيل فعلًا.
+    testWidgets('لغات الخدمة مش بتتعرض لو المحرك مالوش ترجمة', (tester) async {
       await _openSheet(
         tester,
         _media(const <SubtitleTrack>[], checked: false),
@@ -277,16 +279,18 @@ void main() {
       await _answer(tester, settle: false);
       await tester.pumpAndSettle();
 
-      expect(find.text('الإنجليزية'), findsOneWidget);
-      expect(find.text('الإنجليزية · تلقائي'), findsOneWidget);
+      expect(find.text('الإنجليزية'), findsNothing);
+      expect(find.text('الإنجليزية · تلقائي'), findsNothing);
+      // ولسه بيدوّر: المحرك ماردّش، فمفيش ادعاء إن فيه أو مفيش.
       expect(find.text('مفيش ترجمة في الفيديو ده.'), findsNothing);
       await _close(tester);
     });
 
-    testWidgets('٢٠٠ بقايمة فاضية: بتقول مفيش ترجمة', (tester) async {
+    // «مفيش ترجمة» بتتقال لما المحرك يقولها هو، مش لما الخدمة ترجّع قايمة فاضية.
+    testWidgets('المحرك قال مفيش ترجمة: بتقول مفيش ترجمة', (tester) async {
       await _openSheet(
         tester,
-        _media(const <SubtitleTrack>[], checked: false),
+        _media(const <SubtitleTrack>[], checked: true),
         videoUrl: 'https://youtu.be/x',
         transcriptApi: api((uri) async => const TranscriptHttpResponse(200, '{"availableLanguages":[]}')),
       );

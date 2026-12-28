@@ -4,6 +4,7 @@ import 'dart:io';
 
 import '../models/models.dart';
 import 'subtitles.dart';
+import 'play_trace.dart';
 
 /// نداء InnerTube جاهز: المسار، والجسم، والهيدرز اللي بتخص العميل اللي بيبعته.
 class InnerTubeCall {
@@ -272,10 +273,32 @@ class InnerTube {
   Future<InnerTubePlayer?> player(String videoId) async {
     if (videoId.trim().isEmpty) return null;
     final key = 'player:$videoId';
+    final trace = DiscoveryTrace.instance;
+    // فحص الجودة بيبدأ من الشاشة؛ لو مفيش أثر مفتوح (نداء مباشر) بنفتح واحد.
+    final started = trace.traceIdFor('quality') ??
+        trace.begin(
+          'quality',
+          videoHash: PlayTrace.hashVideo(videoId),
+          source: 'innertube_player',
+        );
     final hit = _cached(key);
-    if (hit is InnerTubePlayer) return hit;
+    if (hit is InnerTubePlayer) {
+      trace.log('quality', 'QUALITY_METADATA_READY', fields: <String, String>{
+        'cache': 'hit',
+        'client': hit.client,
+        'tracks': '${hit.subtitles.length}',
+      }, traceId: started);
+      trace.log('subtitle', 'SUBTITLE_INNERTUBE_END', fields: <String, String>{
+        'cache': 'hit',
+        'tracks': '${hit.subtitles.length}',
+      });
+      return hit;
+    }
+    trace.log('subtitle', 'SUBTITLE_INNERTUBE_BEGIN', fields: <String, String>{'source': 'innertube'});
     final visitor = await ensureVisitorData();
     for (final client in const <String>['ANDROID', 'ANDROID_VR']) {
+      trace.log('quality', 'QUALITY_INNERTUBE_BEGIN', fields: <String, String>{'client': client},
+          traceId: started);
       final body = jsonEncode(<String, Object?>{
         'context': _context(client, visitorData: visitor ?? _visitorData),
         'videoId': videoId,
@@ -298,12 +321,37 @@ class InnerTube {
           subtitles: parsed.subtitles,
           client: client,
         );
+        trace.log('quality', 'QUALITY_INNERTUBE_END', fields: <String, String>{
+          'client': client,
+          'ok': '1',
+          'tracks': '${parsed.subtitles.length}',
+          'cache': 'miss',
+        }, traceId: started);
+        trace.log('subtitle', 'SUBTITLE_INNERTUBE_END', fields: <String, String>{
+          'cache': 'miss',
+          'tracks': '${parsed.subtitles.length}',
+        });
+        trace.log('quality', 'QUALITY_METADATA_READY', fields: <String, String>{
+          'cache': 'miss',
+          'client': client,
+          'tracks': '${parsed.subtitles.length}',
+          'trace': started,
+        });
         _remember(key, withClient);
         return withClient;
-      } catch (_) {
+      } catch (error) {
         // العميل ده ماردّش: بنجرب اللي بعده.
+        trace.log('quality', 'QUALITY_INNERTUBE_END', fields: <String, String>{
+          'client': client,
+          'ok': '0',
+          'error': error.runtimeType.toString(),
+        }, traceId: started);
       }
     }
+    trace.log('quality', 'QUALITY_REQUEST_ERROR', fields: <String, String>{
+      'error': 'no_client_answered',
+      'stage': 'innertube_player',
+    });
     return null;
   }
 

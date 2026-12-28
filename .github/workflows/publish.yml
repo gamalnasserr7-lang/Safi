@@ -267,6 +267,16 @@ jobs:
           path: incoming
           merge-multiple: true
 
+      # السكربت ده بيتأكد إن اللي وصل APK كامل بمحرك التنزيل: مفيش أثر
+      # ui-only، والعلامة apk-mode.txt مكتوب فيها full، وفيه APK واحد.
+      # نفس السكربت ليه اختبار في test/release_guard_test.dart.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Verify the artifact is a full-engine APK
+        run: bash scripts/verify-release-artifacts.sh incoming out
+
       - name: Give the files fixed names
         run: |
           set -uo pipefail

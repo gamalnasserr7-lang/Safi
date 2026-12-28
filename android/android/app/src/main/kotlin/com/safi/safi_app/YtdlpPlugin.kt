@@ -106,12 +106,24 @@ class YtdlpPlugin(
     // جهاز متوسط بيخلص بالجهاز وهو بينفد الذاكرة.
     private val probePool = java.util.concurrent.Executors.newFixedThreadPool(2)
 
+    /// مسار المكتبة القديم (`getInfo`): المكتبة مابتقبلش معرّف عملية، فمفيش
+    /// طريقة نقتل بيها بايثون بعد المهلة (الفرق عن `dumpJson` اللي بيتقتل
+    /// بمعرّفه). عشان كده ليه ثريد واحد لوحده، ومابنحطش عليه أكتر من محاولة
+    /// واحدة في نفس الوقت: ثريد عالق هنا مايقدرش ياكل ثريدات الفحص التانية.
+    private val libraryPool = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val libraryBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+
     /// شغل الترجمات: ثريدين بالكتير، ونفس الفيديو مايتكررش.
     private val captionPool = java.util.concurrent.Executors.newFixedThreadPool(2)
     private val captionJobs: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     /// أزمنة آخر فحص لكل عميل، بتظهر في صفحة الأدمن.
     @Volatile
     private var probeTimings: String = ""
+
+    // خط زمني لمسار «شاهد دلوقتي» بس: كل مرحلة ووقتها من أول الطلب.
+    // الهدف قياس، مش تغيير سلوك: من غير الأرقام دي أي كلام عن البطء تخمين.
+    @Volatile
+    private var prepareTimeline: String = ""
 
     /// آخر محاولة تنزيل: المرحلة اللي وقفت عندها، الـselector اللي اتستخدم،
     /// والخطأ الخام. صفحة الأدمن هي اللي بتقرا التلاتة دول.
@@ -198,6 +210,8 @@ class YtdlpPlugin(
             "playlist" -> playlist(call, result)
             "openFile" -> openFile(call, result)
             "shareFile" -> shareFile(call, result)
+            // مشاركة نص (تقرير الأدمن) من غير ملف: المستخدم بيبعته زي أي نص.
+            "shareText" -> shareText(call, result)
             "engine" -> engine(result)
             "engineVersion" -> engineVersion(result)
             "updateEngine" -> updateEngine(result)
@@ -209,6 +223,12 @@ class YtdlpPlugin(
             // ترجمة نزلت مع الفيديو: بنحطها جنب الملف في Movies/Safi.
             "publishSubtitle" -> publishSubtitle(call, result)
             "storage" -> storage(result)
+            // Dart بيبلّغ الأثر بمعرّف المحاولة، عشان سطور الجافا والسطور
+            // الأصلية تتجمع تحت نفس trace.
+            "setPlayTraceId" -> {
+                PlayTraceNative.begin(call.argument<String>("id") ?: "-")
+                result.success(null)
+            }
             "diagnostics" -> diagnostics(result)
             "exportDiagnostics" -> exportDiagnostics(result)
             "openFolder" -> openFolder(call.argument<Boolean>("isAudio") ?: false, result)
@@ -441,6 +461,31 @@ class YtdlpPlugin(
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
+            result.success(true)
+        } catch (t: Throwable) {
+            result.success(false)
+        }
+    }
+
+    /// مشاركة نص جاهز (تقرير التشخيص) بشيت المشاركة بتاع النظام.
+    ///
+    /// المستخدم عايز يبعتلنا اللي حصل، ومن غير الزرار الواحد ده كان لازم
+    /// ينسخ ويلزق في تطبيق تاني. النص نفسه هو اللي بيتشارك، مفيش ملف.
+    private fun shareText(call: MethodCall, result: MethodChannel.Result) {
+        val text = call.argument<String>("text").orEmpty()
+        if (text.isBlank()) {
+            result.success(false)
+            return
+        }
+        try {
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, text)
+            }
+            val chooser = Intent.createChooser(send, "ابعت التقرير").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
             result.success(true)
         } catch (t: Throwable) {
             result.success(false)
@@ -1043,24 +1088,38 @@ class YtdlpPlugin(
         target: String,
         budgetMs: Long = 12_000,
     ): com.yausername.youtubedl_android.mapper.VideoInfo? {
-        val future = probePool.submit(
-            java.util.concurrent.Callable {
-                @Suppress("DEPRECATION")
-                YoutubeDL.getInstance().getInfo(target)
+        // محاولة واحدة بس على المسار ده. لو اللي قبلها لسه عالق، بنرجّع
+        // «مفيش» فورًا بدل ما نصطف عليه: المستخدم بياخد رسالة، والفحص
+        // العادي بيفضل شغّال.
+        if (!libraryBusy.compareAndSet(false, true)) {
+            lastProbeReport += "\ngetInfo skipped: the previous library call is still running"
+            return null
+        }
+        try {
+            val future = libraryPool.submit(
+                java.util.concurrent.Callable {
+                    @Suppress("DEPRECATION")
+                    YoutubeDL.getInstance().getInfo(target)
+                }
+            )
+            return try {
+                future.get(budgetMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+            } catch (timeout: java.util.concurrent.TimeoutException) {
+                // cancel(true) بيوقف الاستنى بس: المكتبة مابتقبلش معرّف
+                // عملية، فبايثون بيكمّل لحد ما يخلص لوحده. الثريد بتاعه هنا
+                // لوحده، فمابيأثرش على باقي الفحص.
+                future.cancel(true)
+                lastProbeReport += "\ngetInfo timeout after " + budgetMs + "ms"
+                null
+            } catch (error: java.util.concurrent.ExecutionException) {
+                lastProbeReport += "\ngetInfo failed: " + (error.cause?.message ?: "").take(400)
+                null
+            } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+                null
             }
-        )
-        return try {
-            future.get(budgetMs, java.util.concurrent.TimeUnit.MILLISECONDS)
-        } catch (timeout: java.util.concurrent.TimeoutException) {
-            future.cancel(true)
-            lastProbeReport += "\ngetInfo timeout after " + budgetMs + "ms"
-            null
-        } catch (error: java.util.concurrent.ExecutionException) {
-            lastProbeReport += "\ngetInfo failed: " + (error.cause?.message ?: "").take(400)
-            null
-        } catch (interrupted: InterruptedException) {
-            Thread.currentThread().interrupt()
-            null
+        } finally {
+            libraryBusy.set(false)
         }
     }
 
@@ -1479,10 +1538,12 @@ class YtdlpPlugin(
             val started = System.currentTimeMillis()
             val plan = StringBuilder()
             var answered = false
+            var budgetOut = false
             var tracks: List<Map<String, Any?>> = emptyList()
             for (client in captionClientOrder) {
                 val left = captionTotalBudgetMs - (System.currentTimeMillis() - started)
                 if (left <= 0L) {
+                    budgetOut = true
                     plan.append("(budget out) ")
                     break
                 }
@@ -1503,8 +1564,16 @@ class YtdlpPlugin(
                 tracks = found
                 if (found.isNotEmpty()) break
             }
+            // نتيجة صريحة بدل بولين واحد: فيه فرق بين «مفيش ترجمة» و«معرفناش»
+            // و«المحرك فشل» و«خلصت ميزانية الوقت».
+            val state = when {
+                tracks.isNotEmpty() -> "AVAILABLE"
+                answered -> "CONFIRMED_NONE"
+                budgetOut -> "TIMED_OUT"
+                else -> "TEMPORARY_FAILURE"
+            }
             lastProbeReport += "\ncaptions: " + plan.toString().trim() +
-                " answered=" + answered + " tracks=" + tracks.size
+                " answered=" + answered + " tracks=" + tracks.size + " state=" + state
             mainHandler.post {
                 events?.success(
                     mapOf(
@@ -1512,6 +1581,7 @@ class YtdlpPlugin(
                         "url" to probeUrl,
                         "subtitles" to tracks,
                         "checked" to answered,
+                        "captionsState" to state,
                     )
                 )
             }
@@ -1537,13 +1607,38 @@ class YtdlpPlugin(
         // تاني ويستنى اللي قبله يخلص.
         probePool.execute {
             try {
+                // نبضة قبل أي شغل: من غيرها فحص بيعمل تعليق بيسيب صفحة
+                // الأدمن تعرض نتيجة أمس، والمستخدم يقول «لسه من امبارح»
+                // وإحنا مش عارفين هو واقف فين.
+                lastStage = "probe: starting"
+                probeTimings = "started " + java.text.SimpleDateFormat(
+                    "HH:mm:ss",
+                    java.util.Locale.US,
+                ).format(java.util.Date()) + " host=" + (java.net.URI(target).host ?: "?")
                 ensureInit()
+                lastStage = "probe: engine ready"
                 // أحدث فحص بيكسب: فحص جديد بيلغي اللي قبله بدل ما اتنين
                 // يشتغلوا على نفس الجهاز ويقسموا الذاكرة.
                 startProbe()
                 // الترجمات بتبدأ مع الفحص مش بعده: لو الإجابة وصلت الأول،
-                // الشيت بيلاقيها جاهزة وقت ما يفتح.
-                fetchCaptionsInBackground(target, target)
+                // الشيت بيلاقيها جاهزة وقت ما يفتح. عملاء الترجمات بتوع
+                // يوتيوب بس: فيسبوك/إنستجرام/تيك توك مالهمش ترجمات عندهم،
+                // فالسؤال بيهم مضيعة وقت ورد «مش عارف».
+                if (isYouTubeHost(target)) {
+                    fetchCaptionsInBackground(target, target)
+                } else {
+                    mainHandler.post {
+                        events?.success(
+                            mapOf(
+                                "type" to "subtitles",
+                                "url" to target,
+                                "subtitles" to emptyList<Map<String, Any?>>(),
+                                "checked" to false,
+                                "captionsState" to "UNSUPPORTED_PROVIDER",
+                            )
+                        )
+                    }
+                }
                 val resolved = try {
                     resolveFast(target)
                 } catch (error: Throwable) {
@@ -1572,6 +1667,13 @@ class YtdlpPlugin(
                     // لسه معندناش إجابة، والشيت بيستنى بدل ما يقول «مفيش».
                     val tracksFromWinner = subtitleTracksFrom(root)
                     val captionsKnown = tracksFromWinner.isNotEmpty()
+                    // حالة صريحة: فيه ترجمات، ولا المحرك رد وقال مفيش، ولا
+                    // الرد مفيهوش كلام عن الترجمات أصلًا (يعني مش عارفين).
+                    val captionsState = when {
+                        captionsKnown -> "AVAILABLE"
+                        root.has("subtitles") || root.has("automatic_captions") -> "CONFIRMED_NONE"
+                        else -> "UNKNOWN"
+                    }
 
                     val limited = !richEnough(root)
                     val jsonFormats = root.optJSONArray("formats")?.length() ?: 0
@@ -1590,6 +1692,7 @@ class YtdlpPlugin(
                         // false معناها «لسه بنسأل عميل تاني»: الشيت بيقول
                         // «بندوّر على ترجمة…» بدل «مفيش ترجمة».
                         "captionsChecked" to captionsKnown,
+                        "captionsState" to captionsState,
                     )
                 } else {
                     // getInfo القديم من غير مهلة: بيتنادى في ثريد لوحده
@@ -1621,14 +1724,26 @@ class YtdlpPlugin(
                 // بيطلع UnsatisfiedLinkError وهو Error مش Exception، وكان بيقفل التطبيق.
                 lastProbeReport = "probe FAILED: " + error.javaClass.name + ": " +
                     (error.message ?: "").take(20000)
+                // شبكة ميتة (مفيش تحقّق فعلي) والخطأ شكله شبكة؟ دي مش
+                // بطء سيرفر، دي «مفيش نت». بنقولها للمستخدم بصراحة بدل
+                // «خد وقت أطول».
+                val raw = error.message ?: ""
+                val deadNetwork = !hasValidatedNetwork() && looksLikeNetworkFailure(raw)
+                lastProbeReport = (lastProbeReport + "\nprobe failure: " +
+                    (if (deadNetwork) "no route (unvalidated network)" else "engine") +
+                    " :: " + raw.take(400)).trim()
                 mainHandler.post {
-                    result.error(
-                        "PROBE_FAILED",
-                        // الرسالة للمستخدم: من غير اسم كلاس الاستثناء.
-                        // الاسم التقني بيفضل في تقرير التشخيص بس.
-                        (error.message ?: "").ifBlank { "تعذّر قراءة الرابط." },
-                        null,
-                    )
+                    if (deadNetwork) {
+                        result.error("NO_NETWORK", "مفيش نت. اتأكد من الاتصال وجرّب تاني.", null)
+                    } else {
+                        result.error(
+                            "PROBE_FAILED",
+                            // الرسالة للمستخدم: من غير اسم كلاس الاستثناء.
+                            // الاسم التقني بيفضل في تقرير التشخيص بس.
+                            raw.ifBlank { "تعذّر قراءة الرابط." },
+                            null,
+                        )
+                    }
                 }
             }
         }
@@ -1843,8 +1958,29 @@ class YtdlpPlugin(
             fun note(line: String) {
                 if (report.length < 400_000) report.append(line).append('\n')
             }
+            // قياس مسار المشاهدة: نفس النقاط اللي المستخدم بيحس بيها.
+            val timelineStart = System.currentTimeMillis()
+            val timeline = StringBuilder()
+            fun mark(stage: String) {
+                // نفس المرحلة على الساعة الأصلية، بنفس trace id.
+                PlayTraceNative.mark(
+                    "PREPARE_" + stage.uppercase(java.util.Locale.US),
+                    mapOf("clock" to "elapsedRealtimeNanos"),
+                )
+                if (!prepareOnly) return
+                if (timeline.isNotEmpty()) timeline.append(" | ")
+                timeline.append(stage).append(' ').append(System.currentTimeMillis() - timelineStart)
+                    .append("ms")
+                prepareTimeline = timeline.toString()
+            }
+            if (prepareOnly) {
+                mark("request")
+                lastStage = "prepare: request accepted"
+            }
             try {
                 ensureInit()
+                mark("engine")
+                if (prepareOnly) lastStage = "prepare: engine ready"
                 // التحويلات: الفحص بيحل الرابط لآخره وبيحفظه. بنعيد الفحص
                 // هنا كمان، لأن إعادة المحاولة من السجل ممكن تبدأ من غير
                 // فحص جديد، وممنوع نطاق محجوب يعدي من باب التحويل.
@@ -1874,7 +2010,7 @@ class YtdlpPlugin(
                     note("selftest --version FAILED: " + t.javaClass.name + ": " + t.message?.take(2000))
                 }
                 note(
-                    "request: url=$target mode=$mode formatId=$formatId height=$height " +
+                    "request: url=" + Redact.url(target) + " mode=$mode formatId=$formatId height=$height " +
                         "audioFormat=$audioFormat audioQuality=$audioQuality resume=$resume " +
                         "expectedBytes=${call.argument<Number>("expectedBytes")} " +
                         "staging=${staging.absolutePath}",
@@ -2020,13 +2156,13 @@ class YtdlpPlugin(
 
                 fun runRequest(request: YoutubeDLRequest, label: String, retried: Boolean = false) {
                     note("=== $label ===")
-                    note("args (ours): " + request.buildCommand().joinToString(" "))
+                    note("args (ours): " + Redact.text(request.buildCommand().joinToString(" ")))
                     // Function3: (progress: Float, etaInSeconds: Long, line: String).
                     var lastNotified = -1
                     var mergeNotified = false
                     val response = try {
                     YoutubeDL.getInstance().execute(request, jobId) { progress, etaInSeconds, line ->
-                        if (line.isNotBlank()) note("engine> " + line)
+                        if (line.isNotBlank()) note("engine> " + Redact.text(line))
                         // الدمج بيحصل بعد التنزيل، والنسبة بتقف عند ١٠٠٪.
                         // بنقول للواجهة إنه بيدمج بدل ما تبان واقفة.
                         if (!mergeNotified &&
@@ -2071,12 +2207,12 @@ class YtdlpPlugin(
                     }
                     // الأمر الكامل زي ما اتنفّذ فعلًا: المكتبة بتضيف خياراتها
                     // (--js-runtimes و--ffmpeg-location) بعد خياراتنا.
-                    note("args (full, with the library's own): " + response.command.joinToString(" "))
+                    note("args (full, with the library's own): " + Redact.text(response.command.joinToString(" ")))
                     note("exitCode: " + response.exitCode)
                     note("stdout:")
-                    note(response.out.takeLast(200_000))
+                    note(Redact.text(response.out.takeLast(200_000)))
                     note("stderr:")
-                    note(response.err.takeLast(200_000))
+                    note(Redact.text(response.err.takeLast(200_000)))
                 }
 
                 /// ملفات المحاولة اللي خلصت فعلًا (من غير المؤقتات).
@@ -2112,6 +2248,8 @@ class YtdlpPlugin(
                 }
 
                 // المحاولة الأولى: اللي المستخدم اختاره بالظبط.
+                mark("extract")
+                if (prepareOnly) lastStage = "prepare: extraction done"
                 lastStage = "download"
                 lastErrorText = ""
                 var firstError: Throwable? = null
@@ -2231,6 +2369,7 @@ class YtdlpPlugin(
                     }
                 }
 
+                mark("format")
                 val published = mutableListOf<String>()
                 if (prepareOnly) {
                     mediaFiles(publishFrom).forEach { file -> published.add(file.absolutePath) }
@@ -2242,6 +2381,8 @@ class YtdlpPlugin(
                 if (published.isEmpty()) {
                     throw firstError ?: IllegalStateException("التنزيل خلص من غير أي ملف.")
                 }
+                mark("ready")
+                if (prepareOnly) lastStage = "prepare: file ready"
                 keepStaging = published.any { it.startsWith(staging.absolutePath) }
                 note("staged before publish: " + stagedFiles(publishFrom).joinToString { it.name })
                 note("published: " + published.joinToString(", "))
@@ -2476,6 +2617,8 @@ class YtdlpPlugin(
                 "lastSelector" to lastSelector,
                 "lastError" to lastErrorText,
                 "probeTimings" to probeTimings,
+                "prepareTimings" to prepareTimeline,
+                "playTraceNative" to PlayTraceNative.text(),
                 "report" to environmentReport(),
             )
         )
@@ -2491,6 +2634,12 @@ class YtdlpPlugin(
             append("last selector: ").append(lastSelector).append('\n')
             append("last error: ").append(lastErrorText).append('\n')
             append("probe timings: ").append(probeTimings.ifEmpty { "(no probe yet)" }).append('\n')
+            append("prepare timings: ").append(prepareTimeline.ifEmpty { "(no watch attempt yet)" })
+                .append('\n')
+            val nativeTrace = PlayTraceNative.text()
+            if (nativeTrace.isNotEmpty()) {
+                append("--- play trace (native clock) ---\n").append(nativeTrace).append('\n')
+            }
         }
         result.success(writeDiagnosticNamed("safi-diagnostic-" + stamp + ".txt", text))
     }
@@ -2596,6 +2745,46 @@ class YtdlpPlugin(
     /// بدل ما يرمي استثناء يوقف التنزيل. الفحص هنا مساعدة للمستخدم، مش حاجز:
     /// الأولوية إن التنزيل يشتغل.
     /// فيه اتصال شبكة أصلًا؟
+    /// الشبكة موصولة، لكن هل فعلاً بتوصل للإنترنت؟
+    ///
+    /// NET_CAPABILITY_INTERNET معناها إن الشبكة «بتقول» إن عندها نت، مش إنها
+    /// وصلت فعلًا؛ اللي بيثبت ده NET_CAPABILITY_VALIDATED. شبكة ميتة (واي
+    /// فاي من غير راوتر، أو باقة خلصت، أو بوابة تسجيل) بتعدّي الأولى وتفشل
+    /// في التانية — وده اللي كان بيخلي المستخدم يشوف «خد وقت أطول» بدل
+    /// «مفيش نت».
+    private fun hasValidatedNetwork(): Boolean {
+        return try {
+            val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val network = manager.activeNetwork ?: return false
+            val caps = manager.getNetworkCapabilities(network) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        } catch (t: Throwable) {
+            // مش قادرين نتأكد: مانتهمش الشبكة بالعطل.
+            true
+        }
+    }
+
+    /// الخطأ ده شكله مشكلة شبكة (مش سيرفر بطيء)؟
+    ///
+    /// المحرك بيرمي رسائل زي «Unable to download webpage: timed out» أو
+    /// «getaddrinfo failed» لما مفيش اتصال أصلًا، ونفس الشكل بيتقري في
+    /// الواجهة كأنه «بطيء». بنفرّقهم هنا، مش في الواجهة.
+    private fun looksLikeNetworkFailure(message: String): Boolean {
+        val text = message.lowercase()
+        return listOf(
+            "timed out",
+            "timeout",
+            "unable to download",
+            "connection",
+            "resolve",
+            "getaddrinfo",
+            "network",
+            "socket",
+            "urlopen",
+            "ssl",
+        ).any { text.contains(it) }
+    }
+
     private fun hasNetwork(): Boolean {
         return try {
             val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager

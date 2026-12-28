@@ -6,8 +6,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 
+import '../services/play_trace.dart';
+import '../services/reconnect.dart';
 import '../services/subtitles.dart';
 import '../theme/app_theme.dart';
+import '../widgets/busy_pulse.dart';
+import '../widgets/waiting_ring.dart';
 
 /// مشاهدة قبل التنزيل: بيشغّل الستريم المباشر اللي جواه صوت، وبيرسم الترجمة
 /// اللي المستخدم اختارها فوق الفيديو.
@@ -40,6 +44,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
   VideoPlayerController? _controller;
   String? _error;
   bool _ready = false;
+  // المشغّل بيشتغل من الشبكة: لما الاتصال يتقطع بنعرض «بنستنى النت» وبنجرّب
+  // من نفس المكان لوحده، من غير ما المستخدم يدوس حاجة.
+  bool _buffering = false;
+  bool _stalled = false;
+  bool _retrying = false;
+  bool _firstPositionTick = false;
+  PlaybackHandle? _handle;
+  late final ReconnectRunner _reconnector;
   Timer? _ticker;
   SubtitleTrack? _track;
   List<Cue> _cues = const <Cue>[];
@@ -56,31 +68,137 @@ class _PlayerScreenState extends State<PlayerScreen> {
       DeviceOrientation.landscapeRight,
       DeviceOrientation.portraitUp,
     ]);
+    _reconnector = ReconnectRunner(
+      factory: () => _VideoHandle(VideoPlayerController.networkUrl(Uri.parse(widget.url))),
+      current: () => _handle,
+      adopt: _adopt,
+      isAlive: () => mounted,
+    );
     _open();
   }
 
   Future<void> _open() async {
+    final trace = PlayTrace.instance;
+    trace.log('PLAYER_CREATE_BEGIN', fields: <String, String>{'local': widget.isLocal ? '1' : '0'});
     final controller = widget.isLocal
         ? VideoPlayerController.file(File(widget.url))
         : VideoPlayerController.networkUrl(Uri.parse(widget.url));
     _controller = controller;
+    _handle = _VideoHandle(controller);
     try {
       await controller.initialize();
+      trace.log('PLAYER_READY');
       if (!mounted) return;
       setState(() => _ready = true);
+      trace.log('PLAYER_WIDGET_VISIBLE');
+      trace.log('SOURCE_SET_BEGIN');
       await controller.play();
-      _ticker = Timer.periodic(const Duration(milliseconds: 250), (_) {
-        if (!mounted) return;
-        final text = cueAt(_cues, controller.value.position);
-        if (text != _cueText) setState(() => _cueText = text);
-      });
+      trace.log('SOURCE_SET_END', fields: <String, String>{'ok': '1'});
+      controller.addListener(_onPlayerValue);
+      _startCueTicker(controller);
     } catch (_) {
       if (!mounted) return;
+      // فشل أول تشغيل مش نهاية: بنجرّب تاني بنفس طريقة الاستئناف.
       setState(() {
         _ready = false;
         _error = 'مش عارف أشغّل الفيديو ده مباشر. نزّله وشوفه من المكتبة.';
       });
+      unawaited(_reconnect());
+      return;
     }
+  }
+
+  void _startCueTicker(VideoPlayerController controller) {
+    // ٤ مرات في الثانية: الشريط وزرار التشغيل بيتحدّثوا مع الفيديو، والترجمة
+    // بتتغيّر لما يحين وقتها. قبل كده كان بيبني بس لما نص الترجمة يتغيّر،
+    // فالمؤشر كان بيقف مكانه في فيديو من غير ترجمة.
+    _ticker = Timer.periodic(const Duration(milliseconds: 250), (_) {
+      if (!mounted) return;
+      final text = cueAt(_cues, controller.value.position);
+      setState(() => _cueText = text);
+    });
+  }
+
+  /// حالة المشغّل: تخزين (buffering) وخطأ. الاتنين بيتحلّوا لوحدهم.
+  void _onPlayerValue() {
+    final controller = _controller;
+    if (!mounted || controller == null) return;
+    final value = controller.value;
+    if (!value.isInitialized) return;
+    final buffering = value.isBuffering ||
+        (!value.isPlaying && !value.hasError && !value.isCompleted && _ready);
+    if (buffering != _buffering) {
+      PlayTrace.instance.log(buffering ? 'BUFFERING_BEGIN' : 'BUFFERING_END');
+      setState(() => _buffering = buffering);
+    }
+    // أول «تكّة» في موضع التشغيل. دي مش إطار أول: الموضع بيتحرك حتى لو
+    // الصورة لسه ماظهرتش (الصوت بيسبق الصورة). الحدث اسمه بيقول كده.
+    //
+    // قياس الإطار الأول الحقيقي محتاج `onRenderedFirstFrame` من ExoPlayer،
+    // و`video_player_android` 2.13.0 مابيوصّلهاش (المستمع بتاعه فيه
+    // onPlaybackStateChanged وonIsPlayingChanged وبس). فالقياس ده مسجّل
+    // كـ«أول تكّة موضع»، ومفيش FIRST_FRAME هنا.
+    if (!_firstPositionTick && value.isPlaying && value.position > Duration.zero) {
+      _firstPositionTick = true;
+      PlayTrace.instance.log(
+        'FIRST_POSITION_TICK',
+        fields: <String, String>{'source': 'position_tick', 'ms_pos': '${value.position.inMilliseconds}'},
+      );
+    }
+    if (value.hasError) {
+      PlayTrace.instance.log(
+        'PLAY_ERROR',
+        fields: <String, String>{
+          'code': 'player_error',
+          'category': 'player',
+          'stage': _ready ? 'playing' : 'init',
+        },
+      );
+      setState(() {
+        _buffering = true;
+        _stalled = true;
+      });
+      unawaited(_reconnect());
+    }
+  }
+
+  /// إعادة اتصال تلقائية: [ReconnectRunner] هو اللي بيدير المحاولات،
+  /// بمحاولة واحدة في المرة، وبملكية واضحة للمشغّل.
+  Future<void> _reconnect() async {
+    if (widget.isLocal) return;
+    if (_retrying) return;
+    _retrying = true;
+    setState(() {
+      _buffering = true;
+      _stalled = true;
+    });
+    final recovered = await _reconnector.run();
+    _retrying = false;
+    if (!mounted) return;
+    if (!recovered) {
+      setState(() {
+        _stalled = false;
+        _buffering = false;
+        _error = 'النت قطع والفيديو وقف. جرّب تشغّله تاني، أو نزّله وشوفه من المكتبة.';
+      });
+    }
+  }
+
+  /// المشغّل الجديد بقى هو النشط: الملكية بتتنقل هنا بس.
+  void _adopt(PlaybackHandle fresh) {
+    final handle = fresh as _VideoHandle;
+    _ticker?.cancel();
+    setState(() {
+      _controller = handle.controller;
+      _ready = true;
+      _buffering = false;
+      _stalled = false;
+      _error = null;
+      // مصدر جديد: حالة «أول تكّة موضع» بتبدأ من الأول.
+      _firstPositionTick = false;
+    });
+    handle.controller.addListener(_onPlayerValue);
+    _startCueTicker(handle.controller);
   }
 
   Future<void> _pickTrack(SubtitleTrack? track) async {
@@ -97,12 +215,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
       return;
     }
     setState(() => _loadingTrack = true);
+    // الكلاينت بيتقفل على كل المسارات: نجاح، فشل، أو خروج من الشاشة.
+    final client = HttpClient();
     try {
-      final client = HttpClient();
       final request = await client.getUrl(Uri.parse(url));
       final response = await request.close();
       final text = await response.transform(utf8.decoder).join();
-      client.close();
       if (!mounted) return;
       setState(() {
         _cues = parseCues(text);
@@ -114,6 +232,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _loadingTrack = false;
         _trackError = 'مش عارف أحمّل الترجمة دي. الفيديو بيكمل عادي.';
       });
+    } finally {
+      client.close(force: true);
     }
   }
 
@@ -167,6 +287,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   void dispose() {
+    // أي محاولة إعادة اتصال شغّالة بقت قديمة: نسختها بتتخلص ومابتنزلش
+    // على شاشة اتقفلت.
+    _reconnector.invalidate();
     _ticker?.cancel();
     _controller?.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -183,6 +306,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
         title: widget.title,
         quality: widget.quality,
         ready: _ready && controller != null,
+        buffering: _buffering,
+        stalled: _stalled,
         error: _error,
         position: controller?.value.position ?? Duration.zero,
         duration: controller?.value.duration ?? Duration.zero,
@@ -212,6 +337,46 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 }
 
+/// مشغّل حقيقي ورا الواجهة اللي إعادة الاتصال بتتعامل معاها.
+class _VideoHandle implements PlaybackHandle {
+  _VideoHandle(this.controller);
+
+  final VideoPlayerController controller;
+
+  @override
+  Future<void> initialize() => controller.initialize();
+
+  @override
+  Future<void> seekTo(Duration position) => controller.seekTo(position);
+
+  @override
+  Future<void> play() => controller.play();
+
+  @override
+  Future<void> pause() => controller.pause();
+
+  @override
+  Future<void> setSpeed(double speed) => controller.setPlaybackSpeed(speed);
+
+  @override
+  Future<void> setVolume(double volume) => controller.setVolume(volume);
+
+  @override
+  Future<void> dispose() => controller.dispose();
+
+  @override
+  Duration get position => controller.value.position;
+
+  @override
+  bool get isPlaying => controller.value.isPlaying;
+
+  @override
+  double get speed => controller.value.playbackSpeed;
+
+  @override
+  double get volume => controller.value.volume;
+}
+
 /// الشكل نفسه، من غير أي اعتماد على مشغّل حقيقي، عشان يتعرض ويتصور ويتختبر.
 class PlayerView extends StatelessWidget {
   const PlayerView({
@@ -233,6 +398,8 @@ class PlayerView extends StatelessWidget {
     this.trackLabel,
     this.hasTracks = false,
     this.video,
+    this.buffering = false,
+    this.stalled = false,
   });
 
   final String title;
@@ -252,6 +419,12 @@ class PlayerView extends StatelessWidget {
   final VoidCallback onPickTracks;
   final VoidCallback onClose;
   final Widget? video;
+
+  /// الفيديو واقف مستني بيانات من الشبكة.
+  final bool buffering;
+
+  /// الاتصال قطع: بنحاول نرجّعه لوحدنا.
+  final bool stalled;
 
   @override
   Widget build(BuildContext context) {
@@ -274,8 +447,37 @@ class PlayerView extends StatelessWidget {
                           ],
                         ),
                       )
-                    : const CircularProgressIndicator(color: SafiColors.gold)),
+                    // نفس حلقة الانتظار الدهبية اللي في التطبيق كله، مش
+                    // سبينر مختلف.
+                    : const WaitingRing(size: 34)),
           ),
+          if (buffering && ready)
+            // مؤشر الانتظار فوق الفيديو: الحركة الدهبية نفسها اللي في باقي
+            // التطبيق، والنص بيقول إننا مستنيين الشبكة مش بنجهّز تنزيل.
+            Positioned.fill(
+              child: IgnorePointer(
+                child: ColoredBox(
+                  color: const Color(0x66000000),
+                  child: Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        const BusyEmoji(size: 34),
+                        const SizedBox(height: 8),
+                        Text(
+                          stalled ? 'النت قطع، بنحاول نرجّع الفيديو…' : 'بنستنى النت…',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: SafiColors.text,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
           if (cueText != null)
             Positioned(
               left: 20,

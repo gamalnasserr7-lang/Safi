@@ -122,6 +122,28 @@ MediaInfo mergeFormatsEvent(MediaInfo media, Map<String, dynamic> event) {
   );
 }
 
+/// حدث ترجمات وصل بعد ما الفيديو ظهر: بيدمج مع اللي على الشاشة، مش
+/// بيستبدله.
+///
+/// السبب: تركات InnerTube بتوصل أول (مع الكارت)، وتركات المحرك بعدها. لو
+/// الحدث استبدل القايمة، صف InnerTube اللي المستخدم شايفه يختفي فجأة. فبندمج:
+/// تركات الحدث (المحرك) الأول، وبعدها اللي كان موجود — والدمج نفسه في
+/// `mergeSubtitleSources` بنفس قواعد الشيت.
+MediaInfo mergeCaptionsEvent(MediaInfo media, List<SubtitleTrack> eventTracks, {required bool checked}) {
+  return MediaInfo(
+    title: media.title,
+    uploader: media.uploader,
+    source: media.source,
+    durationSeconds: media.durationSeconds,
+    thumbnailUrl: media.thumbnailUrl,
+    formats: media.formats,
+    isDemo: media.isDemo,
+    limited: media.limited,
+    subtitles: mergeSubtitleSources(eventTracks, media.subtitles),
+    captionsChecked: checked || eventTracks.isNotEmpty || media.captionsChecked,
+  );
+}
+
 /// حالة التنزيل. `queued` و`paused` اتضافوا مع الطابور، والقراءة من السجل
 /// القديم بتشتغل عادي لأن الأسماء القديمة لسه موجودة زي ما هي.
 enum DownloadPhase { queued, running, paused, done, failed, cancelled }

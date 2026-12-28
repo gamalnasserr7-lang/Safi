@@ -25,6 +25,12 @@ String humanEngineError(String? raw) {
 
   bool has(List<String> needles) => needles.any(text.contains);
 
+  // «مش قادر أوصل» الأول: دي مشكلة اتصال، مش بطء.
+  //
+  // ملاحظة مهمة: «timed out» لوحدها مش بالضرورة شبكة مقطوعة — ممكن يكون
+  // السيرفر بطيء. عشان كده اللي فيه «connection» أو DNS بيتحسب شبكة،
+  // والمهلة المجردة بتتحسب بطء (تحت). والمحرك بقى بيبعت NO_NETWORK بنفسه
+  // لما الشبكة مش متحققة، فالحالة دي مابتوصلش هنا أصلًا.
   if (has(const <String>[
     'no internet',
     'no address associated',
@@ -36,13 +42,16 @@ String humanEngineError(String? raw) {
     'connection refused',
     'connection reset',
     'connection timed out',
-    'timed out',
-    'timeout',
+    'connection aborted',
     'socket',
     'temporary failure in name resolution',
     'مفيش نت',
   ])) {
     return noInternetMessage;
+  }
+  // مهلة من غير سبب اتصال: السيرفر بطيء، مش الشبكة مقطوعة.
+  if (has(const <String>['timed out', 'timeout'])) {
+    return tooSlowMessage;
   }
   if (has(const <String>['unsupported url', 'is not a valid url', 'no video formats found', 'unable to extract'])) {
     return unsupportedLinkMessage;

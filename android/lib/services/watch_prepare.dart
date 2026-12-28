@@ -39,6 +39,22 @@ FormatOption? watchSourceFor(List<FormatOption> formats) {
   return video.first;
 }
 
+/// ستريم يتشغّل على طول من غير تنزيل: أول جودة فيها صوت ومعاها رابط مباشر.
+///
+/// ده المسار الأساسي للمشاهدة: المشغّل بيفتح على طول والفيديو بيشتغل من
+/// الشبكة زي أي مشغّل. التنزيل-وبعدين-تشغيل بقى احتياطي لما مفيش رابط
+/// ستريم خالص.
+FormatOption? streamSourceFor(List<FormatOption> formats) {
+  for (final option in formats) {
+    if (option.kind != FormatKind.video) continue;
+    if (!option.hasAudio) continue;
+    final url = option.playUrl;
+    if (url == null || url.trim().isEmpty) continue;
+    return option;
+  }
+  return null;
+}
+
 /// عنوان صف المشاهدة: كلام، مش رقم.
 ///
 /// رقم الزرار بيخص التنزيل، فلو حطينا رقم تاني بنفس الحجم هنا المستخدم بيقرا
@@ -50,3 +66,54 @@ String watchRowTitle({required bool picked}) =>
 /// الجزء الهادي في آخر صف المشاهدة: الجودة اللي هتتجهّز، ومن غير تنزيل.
 String watchRowMeta(String qualityLabel, {bool preparing = false}) =>
     preparing ? 'بيتجهّز' : '$qualityLabel · بدون تنزيل';
+
+/// قرار التشغيل: ستريم مباشر، أو تجهيز نسخة (تنزيل + دمج) كاحتياطي.
+///
+/// القرار هنا لوحده عشان يتختبر من غير واجهة: طالما فيه ستريم، مفيش تجهيز،
+/// وبالتالي مسار التنزيل مابيتنادىش أصلًا.
+class PlaybackRoute {
+  const PlaybackRoute({this.stream, this.prepare});
+
+  final FormatOption? stream;
+  final FormatOption? prepare;
+
+  /// ستريم مباشر جاهز.
+  bool get isStream => stream != null;
+
+  /// مفيش ستريم، وفيه فيديو يتجهّز (تنزيل + دمج).
+  bool get needsPrepare => stream == null && prepare != null;
+
+  /// مفيش حاجة تتشغّل خالص.
+  bool get nothing => stream == null && prepare == null;
+}
+
+PlaybackRoute playbackRouteFor(List<FormatOption> formats) {
+  final stream = streamSourceFor(formats);
+  // هدف التجهيز بيتحسب دايمًا: لو الستريم فشل بعد كده، فيه حاجة المستخدم
+  // ينزّلها. القرار بيفضّل للستريم طالما موجود.
+  return PlaybackRoute(stream: stream, prepare: watchSourceFor(formats));
+}
+
+/// التشغيل: بيفتح الستريم لو موجود، ومابيلمسش مسار التنزيل خالص في الحالة دي.
+///
+/// الفصل ده مقصود: الاختبار بيقدر يثبت إن مسار التنزيل مابيتنادىش لما
+/// الستريم بينجح، من غير واجهة ولا مشغّل حقيقي.
+Future<void> launchPlayback({
+  required List<FormatOption> formats,
+  required Future<void> Function(FormatOption stream) onStream,
+  required Future<void> Function(FormatOption source) onPrepare,
+  required void Function() onNothing,
+}) async {
+  final route = playbackRouteFor(formats);
+  final stream = route.stream;
+  if (stream != null) {
+    await onStream(stream);
+    return;
+  }
+  final source = route.prepare;
+  if (source != null) {
+    await onPrepare(source);
+    return;
+  }
+  onNothing();
+}

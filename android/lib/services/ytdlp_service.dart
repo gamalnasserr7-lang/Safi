@@ -55,6 +55,8 @@ class Diagnostics {
     required this.lastError,
     required this.probeTimings,
     required this.report,
+    this.prepareTimings = '',
+    this.playTraceNative = '',
   });
 
   final String? ytdlp;
@@ -66,6 +68,14 @@ class Diagnostics {
   final String lastStage;
   final String lastSelector;
   final String lastError;
+
+  /// خط زمني لمسار «شاهد دلوقتي»: request / engine / extract / format / ready
+  /// بالأجزاء من الثانية. فاضي لو مفيش محاولة مشاهدة.
+  final String prepareTimings;
+
+  /// سطور SAFI_PLAY اللي كتبها الجانب الأصلي على ساعة elapsedRealtimeNanos.
+  /// فاضية لو مفيش تشغيل حصل من بعد آخر تشغيل للتطبيق.
+  final String playTraceNative;
 
   /// أزمنة آخر فحص لكل عميل يوتيوب: `default=3200ms tv=5100ms(fail)`.
   final String probeTimings;
@@ -323,6 +333,15 @@ class YtdlpService {
   }
 
   /// مشاركة الملف مع تطبيق تاني.
+  /// مشاركة نص جاهز (تقرير الأدمن) بشيت المشاركة بتاع النظام.
+  Future<bool> shareText(String text) async {
+    try {
+      return await _channel.invokeMethod<bool>('shareText', {'text': text}) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<bool> shareFile(String path, {required bool isAudio}) async {
     try {
       return await _channel.invokeMethod<bool>('shareFile', {'path': path, 'isAudio': isAudio}) ?? false;
@@ -342,6 +361,8 @@ class YtdlpService {
       }
 
       return Diagnostics(
+        prepareTimings: (raw['prepareTimings'] as String?) ?? '',
+        playTraceNative: (raw['playTraceNative'] as String?) ?? '',
         ytdlp: (raw['ytdlp'] as String?)?.trim(),
         ffmpegBinary: raw['ffmpegBinary'] == true,
         ffmpegDir: raw['ffmpegDir'] == true,

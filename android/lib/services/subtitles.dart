@@ -111,6 +111,33 @@ List<SubtitleTrack> usableSubtitleTracks(List<SubtitleTrack> all) {
   return out;
 }
 
+/// دمج مصادر الترجمات: تركات المحرك الأول، وبعدها تركات InnerTube اللي
+/// المحرك مارجّعش لغتها.
+///
+/// ليه InnerTube مسموح وخدمة النص لأ؟ لأن كل تركة من InnerTube معاها
+/// `baseUrl` بنقدر ننزّلها بيه، فهي قابلة للتنزيل زي تركات المحرك بالظبط.
+/// خدمة النص بتعرف لغات مش معانا رابطها، فصفها مش مضمون.
+///
+/// شرطين: التركة يكون معانا رابطها، واللغة ماتكونش موجودة أصلًا (المحرك
+/// بيكسب لو الاتنين عندهم نفس اللغة).
+List<SubtitleTrack> mergeSubtitleSources(
+  List<SubtitleTrack> engine,
+  List<SubtitleTrack> innerTube,
+) {
+  final out = <SubtitleTrack>[...engine];
+  final seen = <String>{
+    for (final track in engine) track.code.toLowerCase().split(RegExp(r'[-_]')).first,
+  };
+  for (final track in innerTube) {
+    final url = track.url;
+    if (url == null || url.trim().isEmpty) continue;
+    final base = track.code.toLowerCase().split(RegExp(r'[-_]')).first;
+    if (!seen.add(base)) continue;
+    out.add(track);
+  }
+  return out;
+}
+
 /// اللغات اللي بنعرض ترجمة ليها لما الفيديو مش عنده اللغة دي بنفسه.
 ///
 /// قايمة قصيرة مقصودة: كل لغة زيادة هي صف زيادة في الشيت، واللي بيظهر

@@ -98,6 +98,15 @@ class InnerTube {
 
   final Map<String, (DateTime, Object)> _cache = <String, (DateTime, Object)>{};
 
+  /// بدايات العملاء اللي اتسجلت خلاص لنفس الأثر: قبل كده كان سطر
+  /// QUALITY_INNERTUBE_BEGIN بيتكتب مرتين لنفس العميل لما المسار السريع
+  /// ومسار الفحص يطلبوا نفس الفيديو.
+  final Set<String> _loggedBegin = <String>{};
+
+  /// إحنا مش بنبعت مفتاح API خالص (الـURI فيه prettyPrint بس). الرقم ده
+  /// بيتسجل في الأثر عشان يبان في التقرير من غير ما نغيّر الطلب.
+  static const bool _apiKeyPresent = false;
+
   /// visitorData: يوتيوب بيربطه بالجلسة، وبيرفض /player من غيره أحيانًا.
   /// بناخده من أول رد بحث، ولو مفيش بحث قبله بنجيبه مرة واحدة من
   /// `/visitor_id`.
@@ -131,31 +140,39 @@ class InnerTube {
   };
 
   /// سياق العميل. كل عميل ليه نسخته وuser agent بتاعه؛ خلطهم بيرجّع
-  /// LOGIN_REQUIRED.
+  /// LOGIN_REQUIRED، ونسخة قديمة بترجّع رد رفض قصير من غير تفاصيل.
+  ///
+  /// الأرقام دي مش من الذاكرة: متطابقة حرفيًا مع
+  /// `yt_dlp/extractor/youtube/_base.py` → `INNERTUBE_CLIENTS` في نسخة
+  /// yt-dlp المحزومة جوه التطبيق (2026.12.12، res/raw/ytdlp في
+  /// library-0.18.1.aar). قبل كده كنا شايلين أرقام أقدم (ANDROID
+  /// 19.44.38 وANDROID_VR 1.60.19)، وده الفرق الحقيقي بين طلبنا وطلب
+  /// المحرك — مش مفتاح API.
   static Map<String, Object?> clientContext(String name, {String? visitorData}) {
     final base = <String, Object?>{'hl': 'ar', 'gl': 'EG'};
     final client = switch (name) {
       'ANDROID' => <String, Object?>{
           'clientName': 'ANDROID',
-          'clientVersion': '19.44.38',
+          'clientVersion': '20.10.38',
           'androidSdkVersion': 30,
           'osName': 'Android',
           'osVersion': '11',
-          'userAgent': 'com.google.android.youtube/19.44.38 (Linux; U; Android 11) gzip',
+          'userAgent': 'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip',
         },
       'ANDROID_VR' => <String, Object?>{
           'clientName': 'ANDROID_VR',
-          'clientVersion': '1.60.19',
+          'clientVersion': '1.65.10',
           'androidSdkVersion': 32,
           'deviceMake': 'Oculus',
           'deviceModel': 'Quest 3',
           'osName': 'Android',
-          'osVersion': '12',
-          'userAgent': 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12) gzip',
+          'osVersion': '12L',
+          'userAgent': 'com.google.android.apps.youtube.vr.oculus/1.65.10 '
+              '(Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
         },
       _ => <String, Object?>{
           'clientName': 'WEB',
-          'clientVersion': '2.20241201.01.00',
+          'clientVersion': '2.20250925.01.00',
           'userAgent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 '
               '(KHTML, like Gecko) Chrome/120 Mobile Safari/537.36',
         },
@@ -314,8 +331,25 @@ class InnerTube {
     trace.log('subtitle', 'SUBTITLE_INNERTUBE_BEGIN', fields: <String, String>{'source': 'innertube'});
     final visitor = await ensureVisitorData();
     for (final client in const <String>['ANDROID', 'ANDROID_VR']) {
-      trace.log('quality', 'QUALITY_INNERTUBE_BEGIN', fields: <String, String>{'client': client},
-          traceId: started);
+      // اللي بنبعته: اسم العميل، نسخته، رقم الهيدر، وهل الهيدرات المهمة
+      // متحطة. مفيش قيم سرية هنا (مفتاح الـAPI بنقول موجود ولا لأ بس).
+      final clientCtx = clientContext(client, visitorData: visitor);
+      final beginKey = '$started|$client';
+      if (_loggedBegin.add(beginKey)) {
+        trace.log(
+          'quality',
+          'QUALITY_INNERTUBE_BEGIN',
+          fields: <String, String>{
+            'client': client,
+            'clientVersion': '${clientCtx['clientVersion'] ?? '-'}',
+            'clientNameHeader': _clientNumber[client] ?? '1',
+            'visitorId': (visitor != null && visitor.isNotEmpty) ? 'yes' : 'no',
+            'userAgent': '${clientCtx['userAgent'] ?? '-'}',
+            'apiKey': _apiKeyPresent ? 'yes' : 'no',
+          },
+          traceId: started,
+        );
+      }
       final body = jsonEncode(<String, Object?>{
         'context': _context(client, visitorData: visitor ?? _visitorData),
         'videoId': videoId,
@@ -328,6 +362,19 @@ class InnerTube {
           client: client,
           body: body,
         )).timeout(timeout);
+        final playability = describePlayability(text);
+        trace.log(
+          'quality',
+          'QUALITY_PLAYABILITY',
+          fields: <String, String>{
+            'client': client,
+            'exists': playability['exists'] ?? '0',
+            'status': playability['status'] ?? '-',
+            'reason': playability['reason'] ?? '-',
+            'subreason': playability['subreason'] ?? '-',
+          },
+          traceId: started,
+        );
         final parsed = parsePlayer(text);
         if (parsed == null) {
           // العميل رد بجسم مش مفهوم. قبل كده كنا بنكمل من غير أي سطر END،
@@ -671,6 +718,36 @@ class EarlyStream {
 
   final String url;
   final String label;
+}
+
+/// حالة `playabilityStatus` من رد /player: هل الحقل موجود أصلًا، وحالته
+/// وسببه. يوتيوب بيكتب هنا LOGIN_REQUIRED / UNPLAYABLE / ERROR / «Sign in
+/// to confirm you're not a bot» / حجب البلد / تقييد السن. الرد القصير (٩٨٦
+/// بايت) كله رفض، وده المكان الوحيد اللي بيقول السبب.
+///
+/// مفيش أي بيانات شخصية هنا: حالة وسبب ونص قصير، من غير روابط.
+Map<String, String> describePlayability(String raw) {
+  final result = <String, String>{'exists': '0', 'status': '-', 'reason': '-', 'subreason': '-'};
+  try {
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map) return result;
+    final status = decoded['playabilityStatus'];
+    if (status is! Map) return result;
+    result['exists'] = '1';
+    String clean(Object? value) {
+      final text = (value ?? '').toString().trim();
+      if (text.isEmpty) return '-';
+      // أي رابط بيتشال، وأي استعلام كمان.
+      final stripped = text.replaceAll(RegExp(r'https?://\S+'), '<url>');
+      return stripped.length <= 160 ? stripped : stripped.substring(0, 160);
+    }
+    result['status'] = clean(status['status']);
+    result['reason'] = clean(status['reason']);
+    result['subreason'] = clean(status['subreason']);
+  } catch (_) {
+    // جسم مش JSON: الحالة تفضل «مش موجودة».
+  }
+  return result;
 }
 
 /// وصف مختصر لجسم رد /player اتفتح وماتفهمش: طوله، أول ٤٠٠ حرف بعد شيل

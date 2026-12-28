@@ -84,16 +84,29 @@ class Diagnostics {
 
 /// يُرمى عندما لا يكون محرك التنزيل متاحًا على الجهاز.
 class YtdlpUnavailable implements Exception {
-  const YtdlpUnavailable(this.message, {this.kind});
+  const YtdlpUnavailable(this.message, {this.kind, this.engineLine});
   final String message;
 
   /// تصنيف الفشل من المحرك (REJECTED / TIMEOUT / NO_FORMATS / ...)، لو وصّل.
   final String? kind;
+
+  /// آخر سطر من stderr المحرك: بيقول سبب الرفض بكلام yt-dlp نفسه.
+  final String? engineLine;
   @override
   String toString() => message;
 }
 
 /// نوع الفشل اللي المحرك بيبعته في تفاصيل الخطأ، لو موجود.
+/// آخر سطر من stderr المحرك، لو المحرك بعته.
+String? _engineLine(PlatformException error) {
+  final details = error.details;
+  if (details is Map) {
+    final line = details['engineLine'];
+    if (line is String && line.trim().isNotEmpty) return line.trim();
+  }
+  return null;
+}
+
 String? _failureKind(PlatformException error) {
   final details = error.details;
   if (details is Map) {
@@ -179,6 +192,7 @@ class YtdlpService {
       throw YtdlpUnavailable(
         error.message ?? 'تعذّر قراءة الرابط.',
         kind: _failureKind(error),
+        engineLine: _engineLine(error),
       );
     }
   }

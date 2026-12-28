@@ -2097,7 +2097,12 @@ class YtdlpPlugin(
                             raw.ifBlank { "تعذّر قراءة الرابط." },
                             // نوع الفشل بيوصل للواجهة عشان كل حالة تبقى
                             // جملة مختلفة، مش «بطء» للكل.
-                            mapOf("kind" to kind),
+                            mapOf(
+                                "kind" to kind,
+                                // آخر سطر من stderr المحرك: yt-dlp بيقول فيه
+                                // السبب الحقيقي (bot check / بلد / تسجيل دخول).
+                                "engineLine" to Redact.text(lastEngineLine).take(200),
+                            ),
                         )
                     }
                 }

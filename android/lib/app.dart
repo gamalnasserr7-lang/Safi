@@ -1887,6 +1887,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       discovery.log('quality', 'QUALITY_REQUEST_ERROR', fields: <String, String>{
         'error': 'engine_unavailable',
         'stage': 'probe',
+        'kind': error.kind ?? '-',
+        // كلام yt-dlp نفسه: هو اللي بيقول السبب (حجب/تسجيل دخول/بلد).
+        'engine': (error.engineLine ?? '-').replaceAll(RegExp(r'\s+'), ' '),
       });
       // الترجمات مسار مستقل: فشل المحرك مايفشّلش الترجمات. اللي وصل من
       // InnerTube بيفضل، وبنقول في الأثر إن المحرك هو اللي وقع مش الترجمات.

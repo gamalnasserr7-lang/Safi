@@ -217,16 +217,36 @@ class _PlayerScreenState extends State<PlayerScreen> {
     setState(() => _loadingTrack = true);
     // الكلاينت بيتقفل على كل المسارات: نجاح، فشل، أو خروج من الشاشة.
     final client = HttpClient();
+    final trace = DiscoveryTrace.instance;
+    trace.begin('subtitle', videoHash: PlayTrace.hashVideo(widget.url), source: 'player_track');
+    trace.log('subtitle', 'SUBTITLE_TRACK_FETCH_BEGIN', fields: <String, String>{
+      'lang': track.code,
+      'has_url': '1',
+    });
     try {
       final request = await client.getUrl(Uri.parse(url));
       final response = await request.close();
       final text = await response.transform(utf8.decoder).join();
+      final cues = parseCues(text);
+      trace.log('subtitle', 'SUBTITLE_TRACK_FETCH_END', fields: <String, String>{
+        'status': '${response.statusCode}',
+        'bytes': '${text.length}',
+        'cues': '${cues.length}',
+      });
       if (!mounted) return;
       setState(() {
-        _cues = parseCues(text);
+        _cues = cues;
         _loadingTrack = false;
+        // قبل كده كان الفشل بيسكت: رد فاضي أو مش 200 كان بيسيب الشاشة من غير
+        // ترجمة ومن غير أي كلمة، والمستخدم يفتكر إن الترجمات مش شغالة.
+        if (response.statusCode != 200) {
+          _trackError = 'يوتيوب مارجّعش الترجمة دي. جرّب ترجمة تانية.';
+        } else if (cues.isEmpty) {
+          _trackError = 'الترجمة دي جت فاضية. جرّب ترجمة تانية.';
+        }
       });
     } catch (_) {
+      trace.log('subtitle', 'SUBTITLE_TRACK_FETCH_END', fields: <String, String>{'status': 'error'});
       if (!mounted) return;
       setState(() {
         _loadingTrack = false;

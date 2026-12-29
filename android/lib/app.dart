@@ -1553,7 +1553,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       if (url == null || url.isEmpty) return null;
       return (
         url: url,
-        label: player?.streamLabel ?? 'MP4',
+        // فاضي للمانيفست: مفيش جودة نعرضها، ومابنخترعش كلمة.
+        label: player?.streamLabel ?? '',
         subtitles: player?.subtitles ?? const <SubtitleTrack>[],
       );
     } catch (_) {

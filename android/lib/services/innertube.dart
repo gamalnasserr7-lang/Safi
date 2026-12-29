@@ -46,6 +46,7 @@ class InnerTubePlayer {
     this.streamUrl,
     this.streamLabel,
     this.streamKind = '-',
+    this.streamClient = '',
     this.progressiveCount = 0,
     this.adaptiveCount = 0,
     this.fastFormats = const <FormatOption>[],
@@ -69,6 +70,11 @@ class InnerTubePlayer {
   /// نوع الرابط المبكّر: progressive / dash / hls / videoOnly / -.
   final String streamKind;
 
+  /// العميل اللي جاب رابط التشغيل ده: ANDROID أو ANDROID_VR أو WEB_SAFARI.
+  /// فاضي معناها مفيش رابط تشغيل أصلًا. بيتسجل في الأثر عشان سطر واحد يقول
+  /// مين اللي أنقذ الصوت.
+  final String streamClient;
+
   /// عدد ملفات الصوت+الصورة وعدد ملفات adaptive في الرد.
   final int progressiveCount;
   final int adaptiveCount;
@@ -87,6 +93,30 @@ class InnerTubePlayer {
   /// لغات الترجمة اللي يوتيوب قال إنها متاحة في نفس الرد (translationLanguages).
   /// مابنعرضهاش للمستخدم لحد ما نتأكد إن timedtext بيرجّعها فعلًا.
   final Map<String, String> translationLanguages;
+
+  /// نفس الرد بعد ما مسار HLS يجيب رابط فيه صوت. باقي الحقول زي ما هي.
+  InnerTubePlayer copyWith({
+    String? streamUrl,
+    String? streamLabel,
+    String? streamKind,
+    String? streamClient,
+  }) =>
+      InnerTubePlayer(
+        title: title,
+        channel: channel,
+        durationSeconds: durationSeconds,
+        thumbnailUrl: thumbnailUrl,
+        subtitles: subtitles,
+        client: client,
+        streamUrl: streamUrl ?? this.streamUrl,
+        streamLabel: streamLabel ?? this.streamLabel,
+        streamKind: streamKind ?? this.streamKind,
+        streamClient: streamClient ?? this.streamClient,
+        progressiveCount: progressiveCount,
+        adaptiveCount: adaptiveCount,
+        fastFormats: fastFormats,
+        translationLanguages: translationLanguages,
+      );
 }
 
 /// InnerTube: نفس نقاط النهاية اللي يوتيوب نفسه بيستخدمها، من غير مفتاح.
@@ -156,6 +186,8 @@ class InnerTube {
     'WEB': '1',
     'ANDROID': '3',
     'ANDROID_VR': '28',
+    // Safari بيبعت نفس اسم العميل WEB، فالرقم واحد. الفرق في الـUA.
+    'WEB_SAFARI': '1',
   };
 
   /// سياق العميل. كل عميل ليه نسخته وuser agent بتاعه؛ خلطهم بيرجّع
@@ -188,6 +220,16 @@ class InnerTube {
           'osVersion': '12L',
           'userAgent': 'com.google.android.apps.youtube.vr.oculus/1.65.10 '
               '(Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+        },
+      'WEB_SAFARI' => <String, Object?>{
+          // اسم العميل WEB بنسخته، وuser agent سفاري ماك. ده اللي بيرجّع
+          // مانيفست HLS بصورة وصوت مدمجين (تعليق yt-dlp على العميل ده)،
+          // وسياسة HLS في نفس الملف required=False: مفيش توكن PO مطلوب.
+          'clientName': 'WEB',
+          'clientVersion': '2.20250925.01.00',
+          'userAgent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) '
+              'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 '
+              'Safari/605.1.15,gzip(gfe)',
         },
       _ => <String, Object?>{
           'clientName': 'WEB',
@@ -408,13 +450,25 @@ class InnerTube {
           }, traceId: started);
           continue;
         }
-        final withClient = InnerTubePlayer(
+        // كل حقول الرد لازم تتنقل. قبل كده الباني ده كان بياخد العنوان
+        // والترجمات بس، فصفوف الجودات السريعة ورابط التشغيل المبكّر كانوا
+        // بيتحسبوا ويتسجلوا في الأثر (progressive=/adaptive=/stream=) وبعدين
+        // يضيعوا هنا: الشيت يفضل فاضي والمشغّل مايشوفش رابط.
+        var result = InnerTubePlayer(
           title: parsed.title,
           channel: parsed.channel,
           durationSeconds: parsed.durationSeconds,
           thumbnailUrl: parsed.thumbnailUrl,
           subtitles: parsed.subtitles,
           client: client,
+          streamUrl: parsed.streamUrl,
+          streamLabel: parsed.streamLabel,
+          streamKind: parsed.streamKind,
+          streamClient: parsed.streamUrl == null ? '' : client,
+          progressiveCount: parsed.progressiveCount,
+          adaptiveCount: parsed.adaptiveCount,
+          fastFormats: parsed.fastFormats,
+          translationLanguages: parsed.translationLanguages,
         );
         trace.log('quality', 'QUALITY_INNERTUBE_END', fields: <String, String>{
           'client': client,
@@ -426,6 +480,20 @@ class InnerTube {
           'cache': 'miss',
           'tracks': '${parsed.subtitles.length}',
         });
+        // مفيش صوت؟ (فيديو بس، أو مفيش رابط خالص). ساعتها بس — ومش قبلها —
+        // بنسأل عميل سفاري عن مانيفست HLS فيه صورة وصوت مع بعض. الرد ده
+        // إضافة: أي فشل فيه بيرجّع نفس نتيجة android زي ما هي.
+        if (result.streamKind == 'videoOnly' || result.streamKind == '-') {
+          final hls = await _hlsStream(videoId, visitor: visitor ?? _visitorData, traceId: started);
+          if (hls != null) {
+            result = result.copyWith(
+              streamUrl: hls.url,
+              streamLabel: hls.label,
+              streamKind: hls.kind,
+              streamClient: _hlsClient,
+            );
+          }
+        }
         trace.log('quality', 'QUALITY_METADATA_READY', fields: <String, String>{
           'cache': 'miss',
           'client': client,
@@ -433,11 +501,14 @@ class InnerTube {
           // إحنا على أنهي مسار؟ الملف الواحد ولا الـadaptive ولا مانيفست.
           'progressive': '${parsed.progressiveCount}',
           'adaptive': '${parsed.adaptiveCount}',
-          'stream': parsed.streamKind,
+          'stream': result.streamKind,
+          // مين اللي جاب الرابط ده: العميل اللي رد، أو web_safari لو أنقذ الصوت.
+          'streamClient': result.streamClient.isEmpty ? '-' : result.streamClient,
+          'fastRows': '${result.fastFormats.length}',
           'trace': started,
         });
-        _remember(key, withClient);
-        return withClient;
+        _remember(key, result);
+        return result;
       } catch (error) {
         // العميل ده ماردّش: بنجرب اللي بعده.
         trace.log('quality', 'QUALITY_INNERTUBE_END', fields: <String, String>{
@@ -451,6 +522,69 @@ class InnerTube {
       'error': 'no_client_answered',
       'stage': 'innertube_player',
     });
+    return null;
+  }
+
+  /// عميل سفاري: اسمه في الطلب WEB_SAFARI.
+  static const String _hlsClient = 'WEB_SAFARI';
+
+  /// نداء واحد لعميل سفاري عشان مانيفست HLS.
+  ///
+  /// ليه: مانيفست HLS من العميل ده بيبقى فيه صورة وصوت مدمجين، والمشغّل
+  /// (ExoPlayer) بيشغّل HLS بنفسه — يعني صوت من غير تنزيل ومن غير دمج.
+  /// سياسة HLS في yt-dlp المحزوم: required=False، يعني مفيش توكن PO مطلوب
+  /// على المسار ده.
+  ///
+  /// الشرط اللي بيحمي المسار الأساسي: أي فشل هنا (خطأ، مهلة، مفيش مانيفست)
+  /// بيرجّع null، واللي بينادي بيسيب نتيجة android زي ما هي. مفيش استثناء
+  /// بيطلع من هنا.
+  Future<EarlyStream?> _hlsStream(
+    String videoId, {
+    String? visitor,
+    required String traceId,
+  }) async {
+    final trace = DiscoveryTrace.instance;
+    final startedAt = DateTime.now();
+    String elapsed() => '${DateTime.now().difference(startedAt).inMilliseconds}';
+    var reason = 'absent';
+    try {
+      final body = jsonEncode(<String, Object?>{
+        'context': _context(_hlsClient, visitorData: visitor ?? _visitorData),
+        'videoId': videoId,
+        'contentCheckOk': true,
+        'racyCheckOk': true,
+      });
+      final text = await _transport(InnerTubeCall(
+        path: _playerPath,
+        client: _hlsClient,
+        body: body,
+      )).timeout(timeout);
+      final root = _decode(text);
+      final streaming = root?['streamingData'];
+      if (streaming is! Map) reason = 'no_streaming_data';
+      final url = streaming is Map ? (streaming['hlsManifestUrl'] ?? '').toString() : '';
+      if (url.startsWith('http')) {
+        trace.log('quality', 'QUALITY_HLS_ROUTE', fields: <String, String>{
+          'stream': 'hls',
+          'client': _hlsClient,
+          'ok': '1',
+          'ms': elapsed(),
+        }, traceId: traceId);
+        // بلا تسمية: الشارة في المشغّل مابتعرضش كلمة إنجليزية زي HLS.
+        return EarlyStream(url, '', kind: 'hls');
+      }
+    } on TimeoutException {
+      reason = 'timeout';
+    } catch (error) {
+      reason = 'error:${error.runtimeType}';
+    }
+    trace.log('quality', 'QUALITY_HLS_ROUTE', fields: <String, String>{
+      'stream': 'hls',
+      'client': _hlsClient,
+      'ok': '0',
+      'reason': reason,
+      'ms': elapsed(),
+    }, traceId: traceId);
     return null;
   }
 
@@ -825,13 +959,16 @@ EarlyStream? earlyStream(Object? streamingData) {
   // فالرابط كان بيرجع null والمستخدم يقعد يستنى المحرك.
   final progressive = _bestProgressive(streamingData['formats']);
   if (progressive != null) return progressive;
+  // المانيفست مالوش جودة معروفة: الرابط بيختار الجودة وقت التشغيل، وإحنا
+  // مابنقراش البلاي ليست. عشان كده التسمية فاضية — الشارة في المشغّل مابتعرضش
+  // حاجة، وأحسن من كلمة إنجليزية زي HLS مالهاش معنى للمستخدم.
   final dash = (streamingData['dashManifestUrl'] ?? '').toString();
   if (dash.startsWith('http')) {
-    return EarlyStream(dash, 'DASH', kind: 'dash');
+    return EarlyStream(dash, '', kind: 'dash');
   }
   final hls = (streamingData['hlsManifestUrl'] ?? '').toString();
   if (hls.startsWith('http')) {
-    return EarlyStream(hls, 'HLS', kind: 'hls');
+    return EarlyStream(hls, '', kind: 'hls');
   }
   return _bestVideoOnly(streamingData['adaptiveFormats']);
 }

@@ -800,7 +800,8 @@ class PlayerView extends StatelessWidget {
                     style: SafiText.label,
                   ),
                 ),
-                if (quality != null) Text(quality!, style: SafiText.meta),
+                if (quality != null && quality!.isNotEmpty)
+                  Text(quality!, style: SafiText.meta),
               ],
             ),
           ),

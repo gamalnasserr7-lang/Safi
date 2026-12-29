@@ -85,7 +85,9 @@ void _newTests() {
     final info = await tube.player('erjMgola4fQ');
     expect(info, isNotNull);
     expect(info!.client, 'ANDROID_VR');
-    expect(clients, <String>['ANDROID', 'ANDROID_VR']);
+    // ترتيب عملاء الفحص زي ما هو. web_safari بيجي بعدهم كإضافة للصوت بس
+    // (الرد ده مالوش ملف واحد بصوت وصورة)، ومش جزء من ترتيب الفحص.
+    expect(clients, <String>['ANDROID', 'ANDROID_VR', 'WEB_SAFARI']);
   });
 
   test('التعليقات بتعلّم اللغة القابلة للترجمة', () {
@@ -99,8 +101,133 @@ void _newTests() {
   });
 }
 
+/// رد android على فيديو مالوش ملف واحد بصوت وصورة: adaptive بس (فيديو من
+/// غير صوت + صوت لوحده). ده اللي بيوصل على شبكة المستخدم.
+const _videoOnlyJson = '''
+{"videoDetails":{"title":"فيديو بصوت","author":"قناة","lengthSeconds":"100"},
+ "streamingData":{"adaptiveFormats":[
+  {"itag":137,"url":"https://rr1---sn-x.googlevideo.com/videoplayback?itag=137","mimeType":"video/mp4","height":1080,"contentLength":"5000000"},
+  {"itag":136,"url":"https://rr1---sn-x.googlevideo.com/videoplayback?itag=136","mimeType":"video/mp4","height":720,"contentLength":"3000000"},
+  {"itag":140,"url":"https://rr1---sn-x.googlevideo.com/videoplayback?itag=140","mimeType":"audio/mp4","contentLength":"900000"}
+ ]}}
+''';
+
+/// رد سفاري: مانيفست HLS فيه صورة وصوت مدمجين.
+const _hlsJson = '''
+{"videoDetails":{"title":"فيديو بصوت","author":"قناة","lengthSeconds":"100"},
+ "streamingData":{"hlsManifestUrl":"https://manifest.googlevideo.com/api/manifest/hls_playlist/expire/1/id/vid123/index.m3u8"}}
+''';
+
+/// رد سفاري من غير مانيفست (فيديو مش متاح على المسار ده).
+const _hlsAbsentJson = '''
+{"videoDetails":{"title":"فيديو بصوت","author":"قناة","lengthSeconds":"100"},
+ "streamingData":{"adaptiveFormats":[]}}
+''';
+
+/// رد فيه ملف واحد بصوت وصورة: مفيش أي داعي لسفاري.
+const _progressiveJson = '''
+{"videoDetails":{"title":"فيديو بصوت","author":"قناة","lengthSeconds":"100"},
+ "streamingData":{"formats":[
+  {"itag":18,"url":"https://rr1---sn-x.googlevideo.com/videoplayback?itag=18","mimeType":"video/mp4","height":360,"qualityLabel":"360p","contentLength":"2000000"}
+ ]}}
+''';
+
+/// مسار HLS: مش بيتسأل غير لما رد android يبقى من غير صوت، وكل فشل فيه
+/// بيسيب نتيجة android زي ما هي. الأربع حالات اللي لازم تتغطى: موجود،
+/// ناقص، خطأ، مهلة.
+void _hlsRouteTests() {
+  /// بيجمع العملاء اللي اتبعتلهم طلب /player (بعد شيل WEB بتاع visitorData).
+  List<String> playerClients(List<String> calls) =>
+      calls.where((client) => client != 'WEB').toList();
+
+  test('مفيش صوت من android: سفاري بيجيب HLS والرابط بيتنقل للنتيجة', () async {
+    final calls = <String>[];
+    final tube = InnerTube(transport: (call) async {
+      calls.add(call.client);
+      if (call.path != 'player') throw Exception('visitor');
+      if (call.client == 'ANDROID') return _videoOnlyJson;
+      if (call.client == 'WEB_SAFARI') return _hlsJson;
+      throw Exception('unexpected ${call.client}');
+    });
+    final info = await tube.player('vid123');
+    expect(info, isNotNull);
+    expect(info!.title, 'فيديو بصوت');
+    expect(info.streamKind, 'hls');
+    expect(info.streamClient, 'WEB_SAFARI');
+    expect(info.streamUrl, startsWith('https://manifest.googlevideo.com'));
+    // مفيش جودة معروفة للمانيفست: شارة المشغّل مابتعرضش تسمية.
+    expect(info.streamLabel, isEmpty);
+    // صفوف الجودات السريعة كانت بتتحسب وتضيع قبل كده.
+    expect(info.fastFormats, isNotEmpty);
+    expect(info.fastFormats.where((row) => row.id.startsWith('fast-v-')), isNotEmpty);
+    expect(playerClients(calls), <String>['ANDROID', 'WEB_SAFARI']);
+  });
+
+  test('سفاري من غير مانيفست: نتيجة android بتفضل زي ما هي', () async {
+    final tube = InnerTube(transport: (call) async {
+      if (call.path != 'player') throw Exception('visitor');
+      if (call.client == 'ANDROID') return _videoOnlyJson;
+      if (call.client == 'WEB_SAFARI') return _hlsAbsentJson;
+      throw Exception('unexpected ${call.client}');
+    });
+    final info = await tube.player('vid123');
+    expect(info, isNotNull);
+    expect(info!.streamKind, 'videoOnly');
+    expect(info.streamClient, 'ANDROID');
+    expect(info.streamUrl, contains('itag=137'));
+    expect(info.title, 'فيديو بصوت');
+  });
+
+  test('سفاري بيرمي خطأ: نتيجة android بتفضل زي ما هي', () async {
+    final tube = InnerTube(transport: (call) async {
+      if (call.path != 'player') throw Exception('visitor');
+      if (call.client == 'ANDROID') return _videoOnlyJson;
+      if (call.client == 'WEB_SAFARI') throw Exception('boom');
+      throw Exception('unexpected ${call.client}');
+    });
+    final info = await tube.player('vid123');
+    expect(info, isNotNull);
+    expect(info!.streamKind, 'videoOnly');
+    expect(info.streamClient, 'ANDROID');
+    expect(info.streamUrl, isNotNull);
+  });
+
+  test('سفاري بيعلّق: المهلة بتقفل الطلب ونتيجة android بتفضل', () async {
+    final tube = InnerTube(
+      timeout: const Duration(milliseconds: 50),
+      transport: (call) {
+        if (call.path != 'player') return Future<String>.error(Exception('visitor'));
+        if (call.client == 'ANDROID') return Future<String>.value(_videoOnlyJson);
+        return Completer<String>().future;
+      },
+    );
+    final info = await tube.player('vid123');
+    expect(info, isNotNull);
+    expect(info!.streamKind, 'videoOnly');
+    expect(info.streamClient, 'ANDROID');
+    expect(info.streamUrl, isNotNull);
+  });
+
+  test('فيه ملف واحد بصوت وصورة: سفاري مش بيتسأل خالص', () async {
+    final calls = <String>[];
+    final tube = InnerTube(transport: (call) async {
+      calls.add(call.client);
+      if (call.path != 'player') throw Exception('visitor');
+      if (call.client == 'ANDROID') return _progressiveJson;
+      throw Exception('unexpected ${call.client}');
+    });
+    final info = await tube.player('vid123');
+    expect(info, isNotNull);
+    expect(info!.streamKind, 'progressive');
+    expect(info.streamClient, 'ANDROID');
+    expect(info.streamUrl, contains('itag=18'));
+    expect(playerClients(calls), <String>['ANDROID']);
+  });
+}
+
 void main() {
   _vrShapeTests();
+  _hlsRouteTests();
   _newTests();
   test('البحث بيتقرا: صفوف وثاني صفحة', () async {
     final tube = InnerTube(transport: (call) async {

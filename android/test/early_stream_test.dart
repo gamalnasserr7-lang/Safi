@@ -37,6 +37,33 @@ void main() {
     expect(early.silent, isTrue);
   });
 
+  test('المانيفست مالوش جودة نعرضها: التسمية فاضية', () {
+    // الشارة في المشغّل بتعرض التسمية زي ما هي، وكلمة HLS أو DASH إنجليزية
+    // ومابتقولش للمستخدم حاجة عن جودة الفيديو. المانيفست بيختار الجودة وقت
+    // التشغيل، فالأمان إننا مانعرضش تسمية أصلًا.
+    final dash = earlyStream(<String, Object?>{
+      'dashManifestUrl': 'https://manifest.googlevideo.com/dash/x.mpd',
+    });
+    expect(dash, isNotNull);
+    expect(dash!.kind, 'dash');
+    expect(dash.label, isEmpty);
+
+    final hls = earlyStream(<String, Object?>{
+      'hlsManifestUrl': 'https://manifest.googlevideo.com/hls/x.m3u8',
+    });
+    expect(hls, isNotNull);
+    expect(hls!.kind, 'hls');
+    expect(hls.label, isEmpty);
+
+    // الملف الواحد فيه جودة معروفة، فالتسمية بتفضل زي ما هي.
+    final progressive = earlyStream(<String, Object?>{
+      'formats': <Object?>[
+        <String, Object?>{'url': 'https://x/360', 'mimeType': 'video/mp4', 'height': 360, 'qualityLabel': '360p'},
+      ],
+    });
+    expect(progressive!.label, '360p');
+  });
+
   test('صوت لوحده في adaptive: مفيش تشغيل', () {
     final early = earlyStream(<String, Object?>{
       'adaptiveFormats': <Object?>[

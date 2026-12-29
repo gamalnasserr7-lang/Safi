@@ -2,6 +2,8 @@ allprojects {
     repositories {
         google()
         mavenCentral()
+        // NewPipeExtractor بيتنشر على JitPack، مش على Maven Central.
+        maven { url = uri("https://jitpack.io") }
     }
 }
 

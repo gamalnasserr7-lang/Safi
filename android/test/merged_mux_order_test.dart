@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-/// الدمج المباشر بيجرب `MediaMuxer` الأول، وffmpeg وراه.
+/// الدمج المباشر بيعتمد على `MediaMuxer` وحده، وffmpeg خرج من المسار.
 ///
 /// ليه ده اختبار على الملف نفسه: الترتيب جوّه الكود الأصلي (Kotlin)، ومفيش
 /// اختبار Dart بيشغّل Kotlin. الحراسة هنا بتقول إن أول أداة بتتنادى في
@@ -13,17 +13,17 @@ void main() {
     'android/app/src/main/kotlin/com/safi/safi_app/YtdlpPlugin.kt',
   ).readAsStringSync();
 
-  test('muxParts بينادي MediaMuxer قبل ffmpeg', () {
+  test('muxParts بينادي MediaMuxer ومابيناديش ffmpeg', () {
     final start = source.indexOf('private fun muxParts(');
     expect(start, greaterThan(0), reason: 'muxParts مش موجودة');
     final end = source.indexOf('private fun mergeWithFfmpeg(', start);
     expect(end, greaterThan(start), reason: 'نهاية muxParts مش واضحة');
     final body = source.substring(start, end);
 
-    final muxer = body.indexOf('FastMediaMuxer.muxMp4(');
-    final ffmpeg = body.indexOf('mergeWithFfmpeg(');
-    expect(muxer, greaterThan(0), reason: 'الموكسر مش في muxParts');
-    expect(ffmpeg, greaterThan(muxer), reason: 'ffmpeg بيتنادي قبل الموكسر');
+    expect(body.contains('FastMediaMuxer.muxMp4('), isTrue,
+        reason: 'الموكسر مش في muxParts');
+    expect(body.contains('mergeWithFfmpeg('), isFalse,
+        reason: 'ffmpeg لسه في مسار الدمج');
   });
 
   test('مسار الدمج المباشر بيعدي على muxParts ومابيناديش ffmpeg على طول', () {

@@ -2015,7 +2015,24 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     final session = ProbeSession(
       url: url,
       videoId: videoId,
-      engine: _service.probe,
+      // الترتيب: قراءة الجافا الأول (NewPipeExtractor) — مفيش بايثون ومفيش
+      // yt-dlp في المسار ده، وده اللي بيخلّي الشيت يفتح بسرعة. المحرك
+      // بيفضل وراه للروابط اللي مش يوتيوب أو لو القراءة فشلت.
+      engine: (target) async {
+        final native = await _service.nativeProbe(target);
+        if (native != null) {
+          discovery.log(
+            'quality',
+            'QUALITY_NATIVE_ROWS',
+            fields: <String, String>{
+              'formats': '${native.formats.length}',
+              'ms': '${DateTime.now().difference(probeStarted).inMilliseconds}',
+            },
+          );
+          return native;
+        }
+        return _service.probe(target);
+      },
       fast: _innerTube.player,
       isCurrent: stillCurrent,
       onUpdate: (media) {
@@ -2214,8 +2231,11 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     SubtitleTrack? subtitle, {
     bool embedSubtitle = false,
   }) async {
-    // لقطة الشيت لو مفتوح، وإلا الحالة الحيّة (مسار زي «الموسيقى» مثلًا).
-    final media = _sheetMedia ?? _media;
+    // الجودات اللي الشيت بيعرضها فعلًا بتيجي من `_mediaNotifier`: الشيت
+    // بيفتح الأول على هوية من غير جودات، والصفوف بتوصل بعده. اللقطة اللي
+    // اتاخدت وقت الفتح بتكون فاضية، فصف الصوت كان بيتقرا من قايمة فاضية
+    // والدمج بيترفض (audio_row_missing، rows=0).
+    final media = _mediaNotifier.value ?? _sheetMedia ?? _media;
     if (media == null) return;
 
     // الترجمة بقت إعداد محفوظ، فمفيش أي فحص قبل التنزيل: الطلب بيتبني من

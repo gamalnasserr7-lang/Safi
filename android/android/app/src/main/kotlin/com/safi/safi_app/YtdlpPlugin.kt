@@ -298,6 +298,8 @@ class YtdlpPlugin(
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "probe" -> probe(call, result)
+            // فحص يوتيوب من غير المحرك: NewPipeExtractor بيقرأ الصفحة بنفسه.
+            "nativeProbe" -> nativeProbe(call, result)
             // تشخيص رابط ميديا فشل المشغّل فيه (طلب واحد صغير، مش مسار تشغيل).
             "probeStream" -> probeStream(call, result)
             // تنزيل صف من رد InnerTube: مسارين + دمج بـffmpeg + نشر.
@@ -1412,15 +1414,11 @@ class YtdlpPlugin(
             directMuxers[jobId] = "none"
             return null
         }
-        directMuxers[jobId] = "ffmpeg"
-        note("muxer refused, trying ffmpeg")
-        return try {
-            mergeWithFfmpeg(video, audio, out)
-            out
-        } catch (t: Throwable) {
-            note("ffmpeg failed: " + describe(t))
-            null
-        }
+        // مفيش خيار تالت: ffmpeg اتشال من مسار الدمج خلاص، لأن اللي على
+        // الجهاز مكتبة مش برنامج. لو الموكسر ماعرفش، العنصر بيفشل ويقول
+        // السبب بدل ما يجرب حاجة مابتعملش حاجة.
+        directMuxers[jobId] = "none"
+        return null
     }
 
     private fun mergeWithFfmpeg(video: File, audio: File, output: File) {
@@ -2272,6 +2270,24 @@ class YtdlpPlugin(
                         "captionsState" to state,
                     )
                 )
+            }
+        }
+    }
+
+    /// فحص يوتيوب بالجافا: مفيش بايثون ومفيش yt-dlp في المسار ده.
+    private fun nativeProbe(call: MethodCall, result: MethodChannel.Result) {
+        val target = try {
+            UrlValidator.check(call.argument<String>("url"))
+        } catch (error: IllegalArgumentException) {
+            result.error("BAD_URL", error.message, null)
+            return
+        }
+        NativeYoutubeExtractor.probe(target) { payload, failure ->
+            if (payload != null) {
+                result.success(payload)
+            } else {
+                lastProbeReport += "\nnativeProbe: " + (failure ?: "ماعرفتش أقرأ الفيديو.")
+                result.error("NATIVE_FAILED", failure ?: "ماعرفتش أقرأ الفيديو.", null)
             }
         }
     }

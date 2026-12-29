@@ -13,6 +13,9 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        // NewPipeExtractor مبني بـJava 17 وبيستخدم واجهات أحدث من minSdk
+        // بتاعنا، والـdesugaring هو اللي بيخلّيها تشتغل على أندرويد ٧+.
+        isCoreLibraryDesugaringEnabled = true
     }
 
     defaultConfig {
@@ -70,6 +73,11 @@ dependencies {
     implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
     implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
 
+    // فحص يوتيوب بجافا خالص، من غير بايثون: NewPipeExtractor بيقرأ صفحة
+    // الفيديو بنفسه. (GPL-3.0، زي محرك yt-dlp اللي في المشروع أصلًا.)
+    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.2")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.4")
+
     // تستات JVM على المنطق الصافي بس (بدون أندرويد ولا جهاز):
     // SafeReplace اللي بيحمي الفيديو الأصلي وقت دمج الترجمة، وحساب
     // ميزانيات الفحص. JUnit لوحده كفاية، مفيش Robolectric.
@@ -79,6 +87,11 @@ dependencies {
 kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+        // NewPipeExtractor اللي على JitPack اتبنى بـKotlin 2.5، والكومبايلر
+        // هنا 2.4.20. الفحص بيقرا الـmetadata ويرفضها؛ الـAPI المستخدم
+        // (Java في الأساس) مابيتغيّرش، فبنتخطى فحص النسخة بدل ما نرفع
+        // إصدار Kotlin في المشروع كله.
+        freeCompilerArgs.add("-Xskip-metadata-version-check")
     }
 }
 

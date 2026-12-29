@@ -24,7 +24,10 @@ class SaveFolders {
   final String video;
   final String audio;
 
-  static const SaveFolders fallback = SaveFolders(video: 'Movies/Safi', audio: 'Music/Safi');
+  static const SaveFolders fallback = SaveFolders(
+    video: 'Movies/Safi',
+    audio: 'Music/Safi',
+  );
 }
 
 /// نتيجة محاولة تحديث محرك yt-dlp من داخل التطبيق.
@@ -150,7 +153,9 @@ class YtdlpService {
 
   static const MethodChannel _channel = MethodChannel('safi/ytdlp');
   static const MethodChannel _adminChannel = MethodChannel('safi/admin');
-  static const EventChannel _progressChannel = EventChannel('safi/ytdlp/progress');
+  static const EventChannel _progressChannel = EventChannel(
+    'safi/ytdlp/progress',
+  );
 
   bool _demo = false;
   bool get isDemo => _demo;
@@ -166,9 +171,15 @@ class YtdlpService {
       final raw = await _channel.invokeMapMethod<String, dynamic>('engine');
       final ok = raw?['ok'] == true;
       if (ok) return const EngineStatus(ok: true);
-      return EngineStatus(ok: false, error: (raw?['error'] as String?) ?? 'فشل غير معروف');
+      return EngineStatus(
+        ok: false,
+        error: (raw?['error'] as String?) ?? 'فشل غير معروف',
+      );
     } on MissingPluginException {
-      return const EngineStatus(ok: false, error: 'المحرك غير موصول في هذا البناء');
+      return const EngineStatus(
+        ok: false,
+        error: 'المحرك غير موصول في هذا البناء',
+      );
     } catch (error) {
       return EngineStatus(ok: false, error: error.toString());
     }
@@ -187,20 +198,42 @@ class YtdlpService {
   /// [clients] بيحدد مجموعة عملاء يوتيوب للمحاولة دي بس (إعادة استخراج
   /// محدودة). معاها بنتخطى الكاش، لأن المطلوب نتيجة من عميل تاني مش نفس
   /// النتيجة القديمة.
+  /// فحص يوتيوب بالجافا: NewPipeExtractor بيقرأ الصفحة بنفسه، من غير
+  /// بايثون ومن غير yt-dlp. بيرجّع null لو الرابط مش يوتيوب أو القراءة
+  /// فشلت، وساعتها المسار العادي بيكمّل زي ما هو.
+  Future<MediaInfo?> nativeProbe(String url) async {
+    if (_demo) return null;
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'nativeProbe',
+        <String, dynamic>{'url': url},
+      );
+      if (raw == null) return null;
+      final media = _mediaFromMap(raw);
+      if (media.formats.isEmpty) return null;
+      _rememberProbe(probeCacheKey(url), media);
+      return media;
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
   Future<MediaInfo> probe(String url, {String? clients}) async {
     final key = probeCacheKey(url);
     final cached = _probeCache[key];
-    if (clients == null && cached != null && _clock().difference(cached.at) < _probeTtl) {
+    if (clients == null &&
+        cached != null &&
+        _clock().difference(cached.at) < _probeTtl) {
       return cached.media;
     }
     try {
-      final raw = await _channel.invokeMapMethod<String, dynamic>(
-        'probe',
-        <String, dynamic>{
-          'url': probeTargetUrl(url),
-          if (clients != null && clients.isNotEmpty) 'clients': clients,
-        },
-      );
+      final raw = await _channel
+          .invokeMapMethod<String, dynamic>('probe', <String, dynamic>{
+            'url': probeTargetUrl(url),
+            if (clients != null && clients.isNotEmpty) 'clients': clients,
+          });
       if (raw == null) {
         throw const YtdlpUnavailable('لم يرجع المحرك أي بيانات عن الرابط.');
       }
@@ -221,7 +254,9 @@ class YtdlpService {
 
   void _rememberProbe(String key, MediaInfo media) {
     final now = _clock();
-    _probeCache.removeWhere((_, entry) => now.difference(entry.at) >= _probeTtl);
+    _probeCache.removeWhere(
+      (_, entry) => now.difference(entry.at) >= _probeTtl,
+    );
     if (_probeCache.length >= _probeCacheLimit) {
       // الأقدم بيخرج الأول: الترتيب هنا إدخال، والكاش صغير أصلًا.
       _probeCache.remove(_probeCache.keys.first);
@@ -237,10 +272,12 @@ class YtdlpService {
     int? expectedBytes,
     String? stagingKey,
     bool resume = false,
+
     /// مشاهدة قبل التنزيل: نفس التنزيل والدمج، بس الملف بيفضل في الكاش
     /// وبيرجع مساره بدل ما يتنشر في الجاليري.
     bool prepareOnly = false,
     List<DownloadOption> extras = const <DownloadOption>[],
+
     /// الترجمة تتحط جوّه الفيديو بعد التنزيل (mov_text/MKV) بدل ملف جنبه.
     bool embedSubtitle = false,
   }) async {
@@ -322,9 +359,12 @@ class YtdlpService {
         'url': url,
         'limit': limit,
       });
-      if (raw == null) throw const YtdlpUnavailable('القائمة مارجّعتش أي حاجة.');
+      if (raw == null)
+        throw const YtdlpUnavailable('القائمة مارجّعتش أي حاجة.');
       if (raw['ok'] != true) {
-        throw YtdlpUnavailable((raw['error'] as String?) ?? 'تعذّر قراءة القائمة.');
+        throw YtdlpUnavailable(
+          (raw['error'] as String?) ?? 'تعذّر قراءة القائمة.',
+        );
       }
       final list = raw['items'] as List<dynamic>? ?? const [];
       return PlaylistInfo(
@@ -333,7 +373,9 @@ class YtdlpService {
             : 'قائمة',
         items: list
             .whereType<Map>()
-            .map((entry) => PlaylistItem.fromMap(Map<String, dynamic>.from(entry)))
+            .map(
+              (entry) => PlaylistItem.fromMap(Map<String, dynamic>.from(entry)),
+            )
             .toList(),
       );
     } on MissingPluginException {
@@ -357,7 +399,9 @@ class YtdlpService {
       final list = raw['results'] as List<dynamic>? ?? const [];
       return list
           .whereType<Map>()
-          .map((entry) => SearchResult.fromMap(Map<String, dynamic>.from(entry)))
+          .map(
+            (entry) => SearchResult.fromMap(Map<String, dynamic>.from(entry)),
+          )
           .toList();
     } on MissingPluginException {
       throw const YtdlpUnavailable('المحرك غير موصول في هذا البناء.');
@@ -370,7 +414,9 @@ class YtdlpService {
   /// مفيش نسبة تقدّم من المكتبة، فالعملية بترجع كاملة في الآخر.
   Future<EngineUpdate> updateEngine() async {
     try {
-      final raw = await _channel.invokeMapMethod<String, dynamic>('updateEngine');
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'updateEngine',
+      );
       if (raw == null) {
         return const EngineUpdate(ok: false, error: 'المحرك مارجّعش أي نتيجة.');
       }
@@ -381,9 +427,15 @@ class YtdlpService {
         error: raw['error'] as String?,
       );
     } on MissingPluginException {
-      return const EngineUpdate(ok: false, error: 'المحرك غير موصول في هذا البناء');
+      return const EngineUpdate(
+        ok: false,
+        error: 'المحرك غير موصول في هذا البناء',
+      );
     } on PlatformException catch (error) {
-      return EngineUpdate(ok: false, error: error.message ?? 'تعذّر تحديث المحرك.');
+      return EngineUpdate(
+        ok: false,
+        error: error.message ?? 'تعذّر تحديث المحرك.',
+      );
     }
   }
 
@@ -415,7 +467,8 @@ class YtdlpService {
   /// لوحده بعد الرجوع)، وأي حاجة تانية معناها فشل.
   Future<String> installApk(String url) async {
     try {
-      return await _channel.invokeMethod<String>('installApk', {'url': url}) ?? 'failed';
+      return await _channel.invokeMethod<String>('installApk', {'url': url}) ??
+          'failed';
     } on PlatformException {
       return 'failed';
     } on MissingPluginException {
@@ -427,7 +480,11 @@ class YtdlpService {
   /// الملف مش موجود في MediaStore.
   Future<bool> openFile(String path, {required bool isAudio}) async {
     try {
-      return await _channel.invokeMethod<bool>('openFile', {'path': path, 'isAudio': isAudio}) ?? false;
+      return await _channel.invokeMethod<bool>('openFile', {
+            'path': path,
+            'isAudio': isAudio,
+          }) ??
+          false;
     } catch (_) {
       return false;
     }
@@ -437,7 +494,8 @@ class YtdlpService {
   /// مشاركة نص جاهز (تقرير الأدمن) بشيت المشاركة بتاع النظام.
   Future<bool> shareText(String text) async {
     try {
-      return await _channel.invokeMethod<bool>('shareText', {'text': text}) ?? false;
+      return await _channel.invokeMethod<bool>('shareText', {'text': text}) ??
+          false;
     } catch (_) {
       return false;
     }
@@ -445,7 +503,11 @@ class YtdlpService {
 
   Future<bool> shareFile(String path, {required bool isAudio}) async {
     try {
-      return await _channel.invokeMethod<bool>('shareFile', {'path': path, 'isAudio': isAudio}) ?? false;
+      return await _channel.invokeMethod<bool>('shareFile', {
+            'path': path,
+            'isAudio': isAudio,
+          }) ??
+          false;
     } catch (_) {
       return false;
     }
@@ -454,7 +516,9 @@ class YtdlpService {
   /// تشخيص كامل للجهاز (إصدار المحرك، ffmpeg، المساحة، آخر محاولة).
   Future<Diagnostics?> diagnostics() async {
     try {
-      final raw = await _channel.invokeMapMethod<String, dynamic>('diagnostics');
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'diagnostics',
+      );
       if (raw == null) return null;
       String text(String key) {
         final value = raw[key];
@@ -501,7 +565,9 @@ class YtdlpService {
 
   Future<String?> engineVersion() async {
     try {
-      final raw = await _channel.invokeMapMethod<String, dynamic>('engineVersion');
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'engineVersion',
+      );
       final version = raw?['version'] as String?;
       return version == null || version.isEmpty ? null : version;
     } catch (_) {
@@ -565,7 +631,10 @@ class YtdlpService {
   Future<bool> openFolder({required bool isAudio}) async {
     if (_demo) return true;
     try {
-      return await _channel.invokeMethod<bool>('openFolder', {'isAudio': isAudio}) ?? false;
+      return await _channel.invokeMethod<bool>('openFolder', {
+            'isAudio': isAudio,
+          }) ??
+          false;
     } on PlatformException {
       return false;
     } on MissingPluginException {
@@ -577,10 +646,15 @@ class YtdlpService {
   Future<SaveFolders> saveFolders() async {
     if (_demo) return SaveFolders.fallback;
     try {
-      final raw = await _channel.invokeMapMethod<String, dynamic>('saveFolders');
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'saveFolders',
+      );
       final video = raw?['video'];
       final audio = raw?['audio'];
-      if (video is String && audio is String && video.isNotEmpty && audio.isNotEmpty) {
+      if (video is String &&
+          audio is String &&
+          video.isNotEmpty &&
+          audio.isNotEmpty) {
         return SaveFolders(video: video, audio: audio);
       }
       return SaveFolders.fallback;
@@ -605,17 +679,21 @@ class YtdlpService {
   Future<String?> publishSubtitle({
     required String path,
     String mime = 'application/x-subrip',
+
     /// اسم ملف الفيديو المحفوظ فعلًا: الترجمة بتاخد نفس الاسم عشان أي
     /// مشغّل يلاقيها، حتى لو MediaStore غيّر اسم الفيديو (« (1)» مثلًا).
     String? videoName,
   }) async {
     if (_demo) return null;
     try {
-      return await _channel.invokeMethod<String>('publishSubtitle', <String, dynamic>{
-        'path': path,
-        'mime': mime,
-        if (videoName != null) 'videoName': videoName,
-      });
+      return await _channel.invokeMethod<String>(
+        'publishSubtitle',
+        <String, dynamic>{
+          'path': path,
+          'mime': mime,
+          if (videoName != null) 'videoName': videoName,
+        },
+      );
     } catch (_) {
       return null;
     }
@@ -637,7 +715,9 @@ class YtdlpService {
           audioFormat: map['audioFormat'] as String?,
           audioQuality: map['audioQuality'] as String?,
           hasAudio: map['hasAudio'] == true,
-          playUrl: (map['playUrl'] as String?)?.isEmpty == true ? null : map['playUrl'] as String?,
+          playUrl: (map['playUrl'] as String?)?.isEmpty == true
+              ? null
+              : map['playUrl'] as String?,
           codec: (map['vcodec'] ?? map['codec'] ?? '').toString(),
         ),
       );
@@ -660,7 +740,9 @@ class YtdlpService {
       thumbnailUrl: raw['thumbnailUrl'] as String?,
       formats: formats,
       limited: raw['limited'] == true,
-      subtitles: subtitleTracksFromPayload(raw['subtitles']) ?? const <SubtitleTrack>[],
+      subtitles:
+          subtitleTracksFromPayload(raw['subtitles']) ??
+          const <SubtitleTrack>[],
       // مفتاح غايب (نسخة أقدم من المحرك) = اعتبر الإجابة نهائية زي الأول.
       captionsChecked: raw['captionsChecked'] != false,
       // أصل الاستخراج: أي مجموعة عملاء جابته، وهل هي المفضّلة ولا البديلة.
@@ -671,7 +753,8 @@ class YtdlpService {
 
   /// بيانات عرض ثابتة، بتظهر بس لما المحرك مش موصول.
   MediaInfo demoMedia(String url) {
-    final source = Uri.tryParse(url)?.host.replaceFirst('www.', '') ?? 'archive.org';
+    final source =
+        Uri.tryParse(url)?.host.replaceFirst('www.', '') ?? 'archive.org';
     return MediaInfo(
       title: 'Big Buck Bunny — فيلم قصير',
       uploader: source,
@@ -679,16 +762,89 @@ class YtdlpService {
       durationSeconds: 596,
       isDemo: true,
       formats: const [
-        FormatOption(id: 'mp3-320', label: 'MP3 320', sub: '22.8 م.ب', kind: FormatKind.audio, sizeBytes: 23907532, audioFormat: 'mp3', audioQuality: '320'),
-        FormatOption(id: 'mp3-192', label: 'MP3 192', sub: '13.7 م.ب', kind: FormatKind.audio, sizeBytes: 14365158, audioFormat: 'mp3', audioQuality: '192'),
-        FormatOption(id: 'mp3-128', label: 'MP3 128', sub: '9.1 م.ب', kind: FormatKind.audio, sizeBytes: 9541888, audioFormat: 'mp3', audioQuality: '128'),
-        FormatOption(id: 'm4a', label: 'M4A', sub: 'بدون تحويل', kind: FormatKind.audio, audioFormat: 'm4a', audioQuality: '0'),
-        FormatOption(id: '1080', label: '1080p', sub: '59.0 م.ب', kind: FormatKind.video, sizeBytes: 61878609, height: 1080),
-        FormatOption(id: '720', label: '720p', sub: '32.4 م.ب', kind: FormatKind.video, sizeBytes: 33973862, height: 720),
-        FormatOption(id: '480', label: '480p', sub: '18.2 م.ب', kind: FormatKind.video, sizeBytes: 19084083, height: 480),
-        FormatOption(id: '360', label: '360p', sub: '9.4 م.ب', kind: FormatKind.video, sizeBytes: 9856614, height: 360),
-        FormatOption(id: '240', label: '240p', sub: '4.1 م.ب', kind: FormatKind.video, sizeBytes: 4299162, height: 240),
-        FormatOption(id: '144', label: '144p', sub: '2.3 م.ب', kind: FormatKind.video, sizeBytes: 2411725, height: 144),
+        FormatOption(
+          id: 'mp3-320',
+          label: 'MP3 320',
+          sub: '22.8 م.ب',
+          kind: FormatKind.audio,
+          sizeBytes: 23907532,
+          audioFormat: 'mp3',
+          audioQuality: '320',
+        ),
+        FormatOption(
+          id: 'mp3-192',
+          label: 'MP3 192',
+          sub: '13.7 م.ب',
+          kind: FormatKind.audio,
+          sizeBytes: 14365158,
+          audioFormat: 'mp3',
+          audioQuality: '192',
+        ),
+        FormatOption(
+          id: 'mp3-128',
+          label: 'MP3 128',
+          sub: '9.1 م.ب',
+          kind: FormatKind.audio,
+          sizeBytes: 9541888,
+          audioFormat: 'mp3',
+          audioQuality: '128',
+        ),
+        FormatOption(
+          id: 'm4a',
+          label: 'M4A',
+          sub: 'بدون تحويل',
+          kind: FormatKind.audio,
+          audioFormat: 'm4a',
+          audioQuality: '0',
+        ),
+        FormatOption(
+          id: '1080',
+          label: '1080p',
+          sub: '59.0 م.ب',
+          kind: FormatKind.video,
+          sizeBytes: 61878609,
+          height: 1080,
+        ),
+        FormatOption(
+          id: '720',
+          label: '720p',
+          sub: '32.4 م.ب',
+          kind: FormatKind.video,
+          sizeBytes: 33973862,
+          height: 720,
+        ),
+        FormatOption(
+          id: '480',
+          label: '480p',
+          sub: '18.2 م.ب',
+          kind: FormatKind.video,
+          sizeBytes: 19084083,
+          height: 480,
+        ),
+        FormatOption(
+          id: '360',
+          label: '360p',
+          sub: '9.4 م.ب',
+          kind: FormatKind.video,
+          sizeBytes: 9856614,
+          height: 360,
+        ),
+        FormatOption(
+          id: '240',
+          label: '240p',
+          sub: '4.1 م.ب',
+          kind: FormatKind.video,
+          sizeBytes: 4299162,
+          height: 240,
+        ),
+        FormatOption(
+          id: '144',
+          label: '144p',
+          sub: '2.3 م.ب',
+          kind: FormatKind.video,
+          sizeBytes: 2411725,
+          height: 144,
+        ),
       ],
     );
   }

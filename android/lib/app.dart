@@ -2015,10 +2015,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     final session = ProbeSession(
       url: url,
       videoId: videoId,
-      // الترتيب: قراءة الجافا الأول (NewPipeExtractor) — مفيش بايثون ومفيش
-      // yt-dlp في المسار ده، وده اللي بيخلّي الشيت يفتح بسرعة. المحرك
-      // بيفضل وراه للروابط اللي مش يوتيوب أو لو القراءة فشلت.
-      engine: (target) async {
+      engine: _service.probe,
+      // قراءة يوتيوب بالجافا بتشتغل بالتوازي، وأول صفوف منها بتظهر على طول.
+      native: (target) async {
         final native = await _service.nativeProbe(target);
         if (native != null) {
           discovery.log(
@@ -2029,14 +2028,17 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
               'ms': '${DateTime.now().difference(probeStarted).inMilliseconds}',
             },
           );
-          return native;
         }
-        return _service.probe(target);
+        return native;
       },
       fast: _innerTube.player,
       isCurrent: stillCurrent,
       onUpdate: (media) {
         if (!stillCurrent()) return;
+        // أول صفوف توصل: البلوك المموّه بيتشال فورًا. قبل كده كان بيفضل لحد
+        // ما كل الفحص يخلص (المحرك أو الجافا)، فالشفافيات كانت بتستنى ١٢
+        // ثانية والصفوف جاهزة عندها من ٨.
+        if (media.formats.isNotEmpty) _hidePrepareOverlay();
         setState(() => _media = media);
         _mediaNotifier.value = media;
         // شيت مفتوح على هيكل متحرك: أول نتيجة (حتى لو من غير جودات) بتخليه

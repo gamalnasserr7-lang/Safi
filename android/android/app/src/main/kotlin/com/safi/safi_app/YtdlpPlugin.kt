@@ -107,11 +107,10 @@ class YtdlpPlugin(
     // الأرقام بقت في ProbeBudget (دوال صافية ومتستة). القديم كان فيه ثابت
     // `probeFirstBudgetMs = 9_000` مش مستخدم خالص، والمحاولة الأولى بتاخد
     // سقف الفحص كله — يعني الميزانية كانت مكتوبة ومش مطبّقة.
-    private val probeFallbackBudgetMs: Long = ProbeBudget.FALLBACK_MS
     private val probeTotalBudgetMs: Long = ProbeBudget.TOTAL_MS
     // المصادر غير يوتيوب: أول عملية بايثون باردة بتاخد وقت أطول من كده بكتير
     // على جهاز متوسط، ومفيش عميل تاني نجرب عليه، فالميزانية أوسع.
-    private val otherSourceBudgetMs = 40_000L
+    private val otherSourceBudgetMs = 25_000L
 
     // عملاء بيرجّعوا قايمة الترجمات في نفس استخراج الفيديو. العميل اللي بيكسب
     // الفحص بسرعة (android_vr مثلاً) مابيرجّعهاش، فبنسأل واحد من دول بعديه.
@@ -1698,7 +1697,13 @@ class YtdlpPlugin(
         }
     }
 
-    private fun dumpJson(target: String, client: String = "", attempts: Int = 2, id: String = ""): JSONObject {
+    private fun dumpJson(
+        target: String,
+        client: String = "",
+        attempts: Int = 2,
+        id: String = "",
+        verbose: Boolean = true,
+    ): JSONObject {
         var lastError: Throwable? = null
         for (attempt in 0 until attempts) {
             try {
@@ -1709,6 +1714,10 @@ class YtdlpPlugin(
                 // ٢٠. الاتصال اللي ساكت ٢٠ ثانية ميت أصلًا، وكل ثانية منه
                 // بتاكل من ميزانية العميل اللي بعده في نفس العملية.
                 request.addOption("--socket-timeout", "10")
+                // --verbose بيضيف سطور تشخيص على كل خطوة: مفيد جدًا ليوتيوب
+                // (بنقرا منه آخر سطر لما يفشل)، ومكلف على مسار مش يوتيوب
+                // اللي مابيحتاجش السطور دي أصلًا.
+                if (verbose) request.addOption("--verbose")
                 // عميل محدّد: نفس الفيديو من عميل تاني، عشان لو واحد رجّع
                 // قايمة جودات ناقصة نجرب اللي بعده.
                 if (client.isNotEmpty()) {
@@ -1897,21 +1906,26 @@ class YtdlpPlugin(
     /// الكاملة بس.
     private fun resolveOther(target: String, sessionId: String = currentProbeId()): Pair<JSONObject, String> {
         val startedAt = System.currentTimeMillis()
-        val first = attemptWithDeadline(target, "", otherSourceBudgetMs, sessionId)
+        // محاولة واحدة بس: الرابط اللي مش يوتيوب (فيسبوك مثلًا) استخراجه
+        // نفسه هو الوقت، ومحاولة تانية بتضاعف الانتظار بدل ما تحل حاجة.
+        // السقف واحد سخي (٢٥ ثانية) عشان الرابط البطيء الشغّال مايفشلش.
+        val only = attemptWithDeadline(
+            target,
+            "",
+            otherSourceBudgetMs,
+            sessionId,
+            verbose = false,
+        )
         val elapsed = System.currentTimeMillis() - startedAt
-        if (first != null) {
+        if (only != null) {
             probeTimings = "other=" + elapsed + "ms"
             lastProbeReport = "probe plan: " + probeTimings
-            val pair = first to ""
+            val pair = only to ""
             remember(target, pair)
             return pair
         }
-        // محاولة تانية قصيرة: أحيانًا أول عملية بتفشل في التهيئة بس.
-        val retry = attemptWithDeadline(target, "", probeFallbackBudgetMs, sessionId)
-        val total = System.currentTimeMillis() - startedAt
-        probeTimings = "other=" + elapsed + "ms(fail) retry=" + total + "ms"
+        probeTimings = "other=" + elapsed + "ms(fail)"
         lastProbeReport = "probe plan: " + probeTimings
-        if (retry != null) return retry to ""
         throw IllegalStateException("ماعرفتش أجيب بيانات الفيديو ده. جرّب تاني بعد شوية.")
     }
 
@@ -1925,6 +1939,7 @@ class YtdlpPlugin(
         client: String,
         budgetMs: Long,
         id: String = currentProbeId(),
+        verbose: Boolean = true,
     ): JSONObject? {
         val name = client.ifEmpty { "default" }
         // نوع فشل آخر محاولة: `resolveFast` بيقراه عشان يقرر هل محاولة تانية
@@ -1938,7 +1953,9 @@ class YtdlpPlugin(
         // جهازه لازم يبان فيه إحنا سألنا مين.
         lastProbeReport += "\nclients=" + name
         val future = enginePool.submit(
-            java.util.concurrent.Callable { dumpJson(target, client, attempts = 1, id = id) }
+            java.util.concurrent.Callable {
+                dumpJson(target, client, attempts = 1, id = id, verbose = verbose)
+            }
         )
         val attemptStarted = System.currentTimeMillis()
         return try {

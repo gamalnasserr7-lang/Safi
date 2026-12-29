@@ -89,7 +89,12 @@ class DownloadService : Service() {
                     putExtra(EXTRA_PERCENT, percent)
                     putExtra(EXTRA_ETA, etaSeconds)
                 }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                // خدمة أمامية للبدء بس: `startForegroundService` بيلزمنا
+                // ننادي `startForeground` خلال ثواني، وإشارة «قف» أو «حدّث»
+                // مالهاش إشعار يتعرض، فالنظام كان بيقتل التطبيق
+                // (ForegroundServiceDidNotStartInTimeException) عند الإلغاء.
+                val isStart = action == ACTION_START
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isStart) {
                     context.startForegroundService(intent)
                 } else {
                     context.startService(intent)

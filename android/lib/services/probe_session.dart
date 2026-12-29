@@ -18,6 +18,7 @@ class ProbeSession {
     required this.videoId,
     required this.engine,
     required this.fast,
+    this.native,
     required this.onUpdate,
     this.isCurrent,
   });
@@ -25,6 +26,10 @@ class ProbeSession {
   final String url;
   final String? videoId;
   final Future<MediaInfo> Function(String url) engine;
+
+  /// قراءة يوتيوب بالجافا (NewPipeExtractor). بتشتغل في نفس وقت الباقي، وأول
+  /// ما ترجّع صفوف بتتنشر على الشاشة فورًا — مش بتستنى المحرك ولا InnerTube.
+  final Future<MediaInfo?> Function(String url)? native;
   final Future<InnerTubePlayer?> Function(String videoId) fast;
   final void Function(MediaInfo media) onUpdate;
 
@@ -43,7 +48,15 @@ class ProbeSession {
   /// بيبدأ المحرك فورًا، وبيستنى نتيجته. InnerTube بيشتغل في نفس الوقت.
   Future<MediaInfo?> run() async {
     final engineFuture = engine(url);
-    final fastFuture = videoId == null ? Future<InnerTubePlayer?>.value(null) : fast(videoId!);
+    final fastFuture = videoId == null
+        ? Future<InnerTubePlayer?>.value(null)
+        : fast(videoId!);
+    final nativeFuture = native?.call(url);
+    if (nativeFuture != null) {
+      // الجافا بتقرأ الصفحة بنفسها: أول نتيجة بصفوف بتتنشر على طول، والباقي
+      // بيكمّل في الخلفية ويضيف اللي عنده.
+      unawaited(nativeFuture.then(_applyNative).catchError((Object _) {}));
+    }
     // مفيش انتظار: لما InnerTube يرد، بياناته بتتطبق لو النتيجة لسه حالية.
     unawaited(fastFuture.then(_applyFast).catchError((Object _) {}));
 
@@ -59,6 +72,54 @@ class ProbeSession {
     _current = merged;
     if (_alive()) onUpdate(merged);
     return merged;
+  }
+
+  /// صفوف الجافا: بتتنشر أول ما توصل لو الشاشة لسه من غير صفوف.
+  ///
+  /// القاعدة: الصفوف اللي على الشاشة ماتتمسحش. لو InnerTube سبق بصفوف،
+  /// الجافا بتضيف بس اللي ناقص (الترجمات والعنوان)، مش بتستبدل القايمة.
+  void _applyNative(MediaInfo? media) {
+    if (media == null || !_alive()) return;
+    final base = _current;
+    if (base == null || base.formats.isEmpty) {
+      _current = media;
+      onUpdate(media);
+      return;
+    }
+    // دمج مش استبدال: بنضيف اللي الجافا عندها ومش موجود عندنا، وبنسيب
+    // صفوف InnerTube زي ما هي. قبل كده القايمة كانت بتتستبدل، فـ٢٠ صف
+    // بقوا ١٠ لمجرد إن الجافا ردّت بعدنا.
+    final mergedFormats = <FormatOption>[...base.formats];
+    final seenLabels = <String>{for (final row in mergedFormats) row.label};
+    for (final row in media.formats) {
+      if (seenLabels.add(row.label)) mergedFormats.add(row);
+    }
+    if (mergedFormats.length == base.formats.length) return;
+    final merged = MediaInfo(
+      title: base.title.isNotEmpty ? base.title : media.title,
+      uploader: base.uploader.isNotEmpty ? base.uploader : media.uploader,
+      source: base.source.isNotEmpty ? base.source : media.source,
+      durationSeconds: base.durationSeconds > 0
+          ? base.durationSeconds
+          : media.durationSeconds,
+      thumbnailUrl: (base.thumbnailUrl ?? '').isNotEmpty
+          ? base.thumbnailUrl
+          : media.thumbnailUrl,
+      formats: mergedFormats,
+      isDemo: base.isDemo,
+      limited: media.limited,
+      subtitles: mergeSubtitleSources(base.subtitles, media.subtitles),
+      // الجافا مابتقراش الترجمات، فماينفعش تقول إنها «اتأكدت» إن مفيش ترجمة.
+      captionsChecked: base.captionsChecked,
+    );
+    _current = merged;
+    onUpdate(merged);
+  }
+
+  /// للاختبارات بس: بتطبّق نتيجة InnerTube كأنها وصلت.
+  void applyFastForTest(MediaInfo media) {
+    _current = media;
+    onUpdate(media);
   }
 
   void _applyFast(InnerTubePlayer? player) {
@@ -88,8 +149,12 @@ class ProbeSession {
       title: base.title.isNotEmpty ? base.title : player.title,
       uploader: base.uploader.isNotEmpty ? base.uploader : player.channel,
       source: base.source.isNotEmpty ? base.source : 'youtube',
-      durationSeconds: base.durationSeconds > 0 ? base.durationSeconds : player.durationSeconds,
-      thumbnailUrl: (base.thumbnailUrl ?? '').isNotEmpty ? base.thumbnailUrl : player.thumbnailUrl,
+      durationSeconds: base.durationSeconds > 0
+          ? base.durationSeconds
+          : player.durationSeconds,
+      thumbnailUrl: (base.thumbnailUrl ?? '').isNotEmpty
+          ? base.thumbnailUrl
+          : player.thumbnailUrl,
       formats: base.formats,
       isDemo: base.isDemo,
       limited: base.limited,
@@ -97,7 +162,8 @@ class ProbeSession {
         base.subtitles.isNotEmpty ? base.subtitles : _engineTracks,
         player.subtitles,
       ),
-      captionsChecked: base.captionsChecked || player.subtitles.isNotEmpty || _engineChecked,
+      captionsChecked:
+          base.captionsChecked || player.subtitles.isNotEmpty || _engineChecked,
     );
     _current = merged;
     onUpdate(merged);
@@ -106,10 +172,11 @@ class ProbeSession {
   MediaInfo _mergeWithFast(MediaInfo probed) {
     // لو InnerTube رد قبل المحرك، ترجماته محفوظة في _current.
     final fastTracks = _current?.subtitles ?? const <SubtitleTrack>[];
-    final sameResult = _current != null && _current!.formats.isEmpty;
     return MediaInfo(
       title: probed.title.isNotEmpty ? probed.title : (_current?.title ?? ''),
-      uploader: probed.uploader.isNotEmpty ? probed.uploader : (_current?.uploader ?? ''),
+      uploader: probed.uploader.isNotEmpty
+          ? probed.uploader
+          : (_current?.uploader ?? ''),
       source: probed.source.isNotEmpty ? probed.source : 'youtube',
       durationSeconds: probed.durationSeconds,
       thumbnailUrl: (probed.thumbnailUrl ?? '').isNotEmpty
@@ -117,21 +184,27 @@ class ProbeSession {
           : _current?.thumbnailUrl,
       // المحرك هو المصدر لما يرجّع جودات؛ لو رجع فاضي (زي ما بيحصل لما
       // يرفض) بنسيب صفوف InnerTube بدل ما نمسح القايمة قدام المستخدم.
-      formats: probed.formats.isEmpty ? (_current?.formats ?? const <FormatOption>[]) : probed.formats,
+      formats: probed.formats.isEmpty
+          ? (_current?.formats ?? const <FormatOption>[])
+          : probed.formats,
       isDemo: probed.isDemo,
       limited: probed.limited,
+      // ترجمات اللي سبق (InnerTube أو الجافا) مابتتمسحش لو المحرك رجع فاضي:
+      // ده اللي كان بيخلّي القايمة تختفي بعد ما تكون ظهرت.
       subtitles: mergeSubtitleSources(
         probed.subtitles.isNotEmpty ? probed.subtitles : _engineTracks,
-        sameResult ? fastTracks : const <SubtitleTrack>[],
+        fastTracks,
       ),
-      captionsChecked: probed.captionsChecked || _engineChecked || fastTracks.isNotEmpty,
+      captionsChecked:
+          probed.captionsChecked || _engineChecked || fastTracks.isNotEmpty,
     );
   }
 }
 
 /// بوابة نداء واحد لكل مفتاح: نفس الفيديو مرتين = فحص واحد.
 class ProbeGate {
-  final Map<String, Future<MediaInfo?>> _inflight = <String, Future<MediaInfo?>>{};
+  final Map<String, Future<MediaInfo?>> _inflight =
+      <String, Future<MediaInfo?>>{};
 
   int get size => _inflight.length;
 

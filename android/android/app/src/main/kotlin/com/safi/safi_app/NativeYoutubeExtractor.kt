@@ -229,8 +229,11 @@ object NativeYoutubeExtractor {
             "formats" to formats,
             "limited" to false,
             "client" to "newpipe",
+            // القارئ ده مابيقراش الترجمات خالص. `captionsChecked=true` هنا
+            // كانت بتقول للواجهة «اتأكدنا، مفيش ترجمة» وتمسح قايمة الترجمات
+            // اللي InnerTube جابها. الصح: false، واللي عنده ترجمات يقولها.
             "subtitles" to emptyList<Map<String, Any?>>(),
-            "captionsChecked" to true,
+            "captionsChecked" to false,
         )
     }
 }

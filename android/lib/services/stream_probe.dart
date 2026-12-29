@@ -57,6 +57,7 @@ class StreamProbeResult {
     required this.signed,
     required this.ranged,
     this.error = '',
+    this.head = '',
   });
 
   final int status;
@@ -71,6 +72,16 @@ class StreamProbeResult {
   final bool signed;
   final bool ranged;
   final String error;
+
+  /// أول ٦٤ بايت من الجسم: بيهم بنعرف مانيفست HLS من ميديا.
+  final String head;
+
+  /// مانيفست HLS؟ (ملف صغير، مش ميديا).
+  bool get isHlsManifest => head.trimLeft().startsWith('#EXTM3U');
+
+  /// مانيفست DASH؟
+  bool get isDashManifest =>
+      head.contains('<MPD') || head.trimLeft().startsWith('<?xml');
 
   /// حقول الأثر: أسماء قصيرة، من غير أي رابط.
   Map<String, String> fields() => <String, String>{
@@ -166,6 +177,7 @@ class StreamProbe {
         signed: facts.signed,
         ranged: facts.ranged,
         error: (raw['error'] ?? '').toString(),
+        head: (raw['head'] ?? '').toString(),
       );
     } catch (_) {
       return null;

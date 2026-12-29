@@ -1105,6 +1105,7 @@ class YtdlpPlugin(
             var bytes = 0L
             var read = 0L
             var error = ""
+            var headText = ""
             val started = System.currentTimeMillis()
             var connection: HttpURLConnection? = null
             try {
@@ -1128,13 +1129,18 @@ class YtdlpPlugin(
                     // بنقرا لحد المطلوب أو ٥ ثواني، أيهما أسبق: القياس
                     // لازم يقول السرعة الحقيقية، مش بس إن الرد جه.
                     val buffer = ByteArray(64 * 1024)
+                    val head = java.io.ByteArrayOutputStream()
                     val deadline = System.currentTimeMillis() + 5_000
                     while (read < want && System.currentTimeMillis() < deadline) {
                         val chunk = stream.read(buffer)
                         if (chunk <= 0) break
+                        if (head.size() < 64) {
+                            head.write(buffer, 0, minOf(chunk, 64 - head.size()))
+                        }
                         read += chunk
                     }
                     stream.close()
+                    headText = String(head.toByteArray(), Charsets.ISO_8859_1)
                 }
             } catch (t: Throwable) {
                 // الرسالة بتتقص وبتشيل أي رابط: الحالة بتتسجل، الرابط لأ.
@@ -1154,6 +1160,8 @@ class YtdlpPlugin(
                         "bytes" to bytes,
                         "read" to read,
                         "want" to want,
+                        // أول ٦٤ بايت: منها بنعرف مانيفست HLS/DASH من ميديا.
+                        "head" to headText,
                         "ms" to elapsed,
                         "ua" to ua,
                         "error" to error,
@@ -1181,6 +1189,9 @@ class YtdlpPlugin(
         val audioOnly = call.argument<Boolean>("audio") ?: false
         // صفحة الفيديو: المحرك هو اللي بينزّل منها، مش رابط الميديا.
         val pageUrl = call.argument<String>("pageUrl") ?: ""
+        // ارتفاع الصف المختار: بيبني سلسلة بدائل لو المحرك ماعندهوش
+        // نفس الـitag اللي اخترناه من رد InnerTube.
+        val height = call.argument<Int>("height") ?: 0
         // الرفض ده بيحصل قبل ما العامل يبدأ، فمن غير السطور دي الفشل كان
         // بيبان «واقف» من غير أي أثر في التقرير.
         if (videoUrl.isNullOrBlank()) {
@@ -1223,9 +1234,13 @@ class YtdlpPlugin(
                 // وإعادة المحاولة. النداء العريان كان بياخد 403 على الميديا
                 // نفسها بعد استخراج ناجح، وده اللي كسر التنزيل.
                 val selector = if (audioOnly) {
-                    itagOf(videoUrl)
+                    itagOf(videoUrl) + "/ba/b"
                 } else {
-                    itagOf(videoUrl) + "+" + itagOf(audioUrl)
+                    buildMergedSelector(
+                        video = itagOf(videoUrl),
+                        audio = itagOf(audioUrl),
+                        height = height,
+                    )
                 }
                 val produced = downloadThroughEngine(
                     jobId = jobId,
@@ -1349,6 +1364,19 @@ class YtdlpPlugin(
     ///
     /// الإلغاء بيقتل العملية نفسها بـdestroyProcessById، مش بيسيبها تكمل في
     /// الخلفية تاكل من جهاز المستخدم وبياناته.
+    /// اختيار صف الفيديو والصوت للمحرك: الـitag اللي اخترناه من رد
+    /// InnerTube هو **تفضيل** مش شرط. عميل المحرك (tv/visionos) كتير
+    /// مابيجيبش AV1 خالص، وساعتها «Requested format is not available»
+    /// كانت هتضيّع التنزيل تاني. عشان كده سلسلة بدائل بنفس الارتفاع.
+    private fun buildMergedSelector(video: String, audio: String, height: Int): String {
+        val pair = "$video+$audio"
+        if (height <= 0) return "$pair/bv*+ba/b"
+        return "$pair" +
+            "/bv*[height<=$height][ext=mp4]+ba[ext=m4a]" +
+            "/bv*[height<=$height]+ba" +
+            "/b"
+    }
+
     private fun downloadThroughEngine(
         jobId: String,
         pageUrl: String,

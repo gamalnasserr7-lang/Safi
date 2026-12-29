@@ -919,11 +919,20 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// ١٥ ثانية وبعدها يفشل. لو القياس نفسه فشل (قناة مش موجودة) بنسمح:
   /// الشك مش سبب لمنع التشغيل.
   Future<bool> _provePlayable(String url) async {
-    final result = await StreamProbe().run(url, bytes: 1024 * 1024);
+    // المانيفست ملف صغير (٥-٥٠ كيلوبايت): قراءته كاملة بتحسب سرعة
+    // وهمية منخفضة، فبنقبله بالحالة والجسم بس.
+    final manifest = url.contains('.m3u8') || url.contains('.mpd');
+    final result = await StreamProbe().run(
+      url,
+      bytes: manifest ? 64 : 256 * 1024,
+    );
     if (result == null) return true;
-    final ok = result.status >= 200 &&
-        result.status <= 299 &&
-        result.bytesPerSecond >= 200 * 1024;
+    final served = result.status >= 200 && result.status <= 299;
+    // ٨٠ كيلوبايت/ثانية: 360p محتاج ٥٥-٨٠، ويوتيوب أحيانًا بيسلّم
+    // أبطأ من كده على الموبايل. الرقم تقدير، والتقرير الجاي يصححه.
+    final ok = manifest
+        ? served && (result.isHlsManifest || result.isDashManifest)
+        : served && result.bytesPerSecond >= 80 * 1024;
     PlayTrace.instance.log(
       'PLAYER_PROOF',
       fields: <String, String>{
@@ -931,6 +940,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         'read': '${result.read}',
         'ms': '${result.ms}',
         'bps': '${result.bytesPerSecond}',
+        'kind': manifest ? 'manifest' : 'media',
         'ok': ok ? '1' : '0',
       },
     );
@@ -2401,6 +2411,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         quality: option.label,
         jobId: jobId,
         audio: item.isAudio,
+        height: option.height,
         pageUrl: item.url ??
             (item.videoId == null
                 ? null

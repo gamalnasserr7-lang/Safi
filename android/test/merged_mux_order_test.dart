@@ -34,8 +34,10 @@ void main() {
     final body = source.substring(start, start + 6000);
     expect(body.contains('downloadThroughEngine('), isTrue,
         reason: 'التنزيل مش على المحرك');
-    expect(body.contains('itagOf(videoUrl) + "+" + itagOf(audioUrl)'), isTrue,
+    expect(body.contains('buildMergedSelector('), isTrue,
         reason: 'مفيش اختيار صف فيديو+صوت للمحرك');
+    expect(body.contains('height = height'), isTrue,
+        reason: 'الارتفاع مش بيوصل لسلسلة البدائل');
     expect(body.contains('fetchStream('), isFalse,
         reason: 'التنزيل العريان لسه في المسار');
     expect(body.contains('muxParts('), isFalse,
@@ -51,6 +53,14 @@ void main() {
         reason: 'المحرك مش مأمور يدمج mp4');
     expect(engine.contains('destroyProcessById('), isTrue,
         reason: 'الإلغاء مش بيقتل العملية');
+
+    // الـitag تفضيل مش شرط: المحرك ممكن ماعندهوش AV1 خالص.
+    final selStart = source.indexOf('private fun buildMergedSelector(');
+    expect(selStart, greaterThan(0), reason: 'buildMergedSelector مش موجودة');
+    final sel = source.substring(selStart, selStart + 900);
+    expect(sel.contains('/bv*[height<=\$height][ext=mp4]+ba[ext=m4a]'), isTrue,
+        reason: 'مفيش بديل بنفس الارتفاع');
+    expect(sel.contains('/b"'), isTrue, reason: 'مفيش آخر بديل');
   });
 
   test('سطر التقرير بيقول مين دمج الملف', () {

@@ -2546,10 +2546,17 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       return;
     }
     // ترجمة جنب الملف: اللي اتحفظ مع التنزيل، وإلا ملف .vtt/.srt جنبه.
-    final sidecar = await sidecarFileFor(
-      videoPath: path,
-      savedPath: item.subtitlePath,
-    );
+    // مهلة قصيرة: الترجمة إضافة، ومش لازم تأخّر دوسة «فتح» ولا لحظة. لو
+    // الملفات بطيئة بنفتح الفيديو من غير ترجمة بدل ما نحس إن الزرار ميت.
+    String? sidecar;
+    try {
+      sidecar = await sidecarFileFor(
+        videoPath: path,
+        savedPath: item.subtitlePath,
+      ).timeout(const Duration(seconds: 2));
+    } catch (_) {
+      sidecar = null;
+    }
     if (!mounted) return;
     Navigator.of(context).push(
       MaterialPageRoute<void>(

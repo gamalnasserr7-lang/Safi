@@ -704,18 +704,9 @@ Future<String?> sidecarFileFor({
     final candidate = File('${dir.path}/$name');
     if (await candidate.exists()) return candidate.path;
   }
-  try {
-    final entries = await dir.list().toList();
-    for (final entry in entries) {
-      if (entry is! File) continue;
-      final name = entry.path.split('/').last;
-      if (!name.startsWith('$stem.')) continue;
-      if (!name.endsWith('.vtt') && !name.endsWith('.srt')) continue;
-      return entry.path;
-    }
-  } catch (_) {
-    // المجلد مش مقروء: مفيش ترجمة نلاقيها.
-  }
+  // مفيش لف على محتويات المجلد: `dir.list()` على مجلد صور/فيديو كبير بيقعد
+  // ثواني على الـUI isolate، والنتيجة إن دوسة «فتح» بتبان كأنها مابتعملش
+  // حاجة. الأسماء المحتملة معروفة، وبنجرّبها هي وبس.
   return null;
 }
 

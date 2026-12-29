@@ -687,6 +687,13 @@ Future<String?> sidecarFileFor({
   if (savedPath != null && savedPath.isNotEmpty) {
     if (!savedPath.contains('/')) return savedPath;
     if (await File(savedPath).exists()) return savedPath;
+    // مسار نسبي من MediaStore («Movies/Safi/x.fr.srt»): الملف جنب الفيديو
+    // بنفس اسمه. البحث بالاسم ده مش بلغة معروفة، فأي لغة تختارها بتتلاقى.
+    final relativeName = savedPath.split('/').last;
+    if (relativeName.isNotEmpty) {
+      final beside = File('${File(videoPath).parent.path}/$relativeName');
+      if (await beside.exists()) return beside.path;
+    }
   }
   final video = File(videoPath);
   final base = video.path.split('/').last;

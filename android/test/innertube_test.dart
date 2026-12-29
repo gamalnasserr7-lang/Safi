@@ -72,12 +72,13 @@ void _newTests() {
     expect(playerBody, contains('VISITOR-1'));
   });
 
-  test('الفحص بيبدأ بـANDROID وبعده ANDROID_VR', () async {
+  test('الفحص بيبدأ بـIOS وبعده ANDROID وبعده ANDROID_VR', () async {
     final clients = <String>[];
     final tube = InnerTube(transport: (call) async {
       // نداء visitor_id مش جزء من الترتيب: بنسجل نداءات الفحص بس.
-      if (call.path == 'player') clients.add(call.client);
-      if (call.path == 'player' && call.client == 'ANDROID') {
+      if (call.path.startsWith('player')) clients.add(call.client);
+      if (call.path.startsWith('player') &&
+          (call.client == 'IOS' || call.client == 'ANDROID')) {
         return '''{"playabilityStatus":{"status":"LOGIN_REQUIRED"}}''';
       }
       return _playerJson;
@@ -85,9 +86,26 @@ void _newTests() {
     final info = await tube.player('erjMgola4fQ');
     expect(info, isNotNull);
     expect(info!.client, 'ANDROID_VR');
-    // ترتيب عملاء الفحص زي ما هو. web_safari بيجي بعدهم كإضافة للصوت بس
-    // (الرد ده مالوش ملف واحد بصوت وصورة)، ومش جزء من ترتيب الفحص.
-    expect(clients, <String>['ANDROID', 'ANDROID_VR', 'WEB_SAFARI']);
+    // ترتيب عملاء الفحص: IOS الأول، وبعده ANDROID، وبعده ANDROID_VR.
+    // web_safari مش جزء من الترتيب: بييجي كإضافة للصوت بس لما الرد يبقى
+    // من غير ملف واحد بصوت وصورة، ورد ANDROID_VR هنا كده.
+    expect(clients, <String>['IOS', 'ANDROID', 'ANDROID_VR', 'WEB_SAFARI']);
+  });
+
+  test('الترتيب كامل: IOS, ANDROID, ANDROID_VR, وبعدهم IOS تاني', () async {
+    final clients = <String>[];
+    final tube = InnerTube(transport: (call) async {
+      if (!call.path.startsWith('player')) return '{"responseContext":{}}';
+      clients.add(call.client);
+      // أول تلاتة بيتقفلوا بالبوابة، والرابع (IOS تاني) بيرد ببيانات.
+      if (clients.length < 4) {
+        return '{"playabilityStatus":{"status":"LOGIN_REQUIRED"}}';
+      }
+      return _progressiveJson;
+    });
+    final info = await tube.player('vid-chain');
+    expect(info, isNotNull);
+    expect(clients, <String>['IOS', 'ANDROID', 'ANDROID_VR', 'IOS']);
   });
 
   test('التعليقات بتعلّم اللغة القابلة للترجمة', () {
@@ -144,7 +162,7 @@ void _hlsRouteTests() {
     final calls = <String>[];
     final tube = InnerTube(transport: (call) async {
       calls.add(call.client);
-      if (call.path != 'player') throw Exception('visitor');
+      if (!call.path.startsWith('player')) throw Exception('visitor');
       if (call.client == 'ANDROID') return _videoOnlyJson;
       if (call.client == 'WEB_SAFARI') return _hlsJson;
       throw Exception('unexpected ${call.client}');
@@ -160,12 +178,12 @@ void _hlsRouteTests() {
     // صفوف الجودات السريعة كانت بتتحسب وتضيع قبل كده.
     expect(info.fastFormats, isNotEmpty);
     expect(info.fastFormats.where((row) => row.id.startsWith('fast-v-')), isNotEmpty);
-    expect(playerClients(calls), <String>['ANDROID', 'WEB_SAFARI']);
+    expect(playerClients(calls), <String>['IOS', 'ANDROID', 'WEB_SAFARI']);
   });
 
   test('سفاري من غير مانيفست: نتيجة android بتفضل زي ما هي', () async {
     final tube = InnerTube(transport: (call) async {
-      if (call.path != 'player') throw Exception('visitor');
+      if (!call.path.startsWith('player')) throw Exception('visitor');
       if (call.client == 'ANDROID') return _videoOnlyJson;
       if (call.client == 'WEB_SAFARI') return _hlsAbsentJson;
       throw Exception('unexpected ${call.client}');
@@ -180,7 +198,7 @@ void _hlsRouteTests() {
 
   test('سفاري بيرمي خطأ: نتيجة android بتفضل زي ما هي', () async {
     final tube = InnerTube(transport: (call) async {
-      if (call.path != 'player') throw Exception('visitor');
+      if (!call.path.startsWith('player')) throw Exception('visitor');
       if (call.client == 'ANDROID') return _videoOnlyJson;
       if (call.client == 'WEB_SAFARI') throw Exception('boom');
       throw Exception('unexpected ${call.client}');
@@ -196,7 +214,7 @@ void _hlsRouteTests() {
     final tube = InnerTube(
       timeout: const Duration(milliseconds: 50),
       transport: (call) {
-        if (call.path != 'player') return Future<String>.error(Exception('visitor'));
+        if (!call.path.startsWith('player')) return Future<String>.error(Exception('visitor'));
         if (call.client == 'ANDROID') return Future<String>.value(_videoOnlyJson);
         return Completer<String>().future;
       },
@@ -212,7 +230,7 @@ void _hlsRouteTests() {
     // في تقرير الجهاز نفس الطلب عمل timeout عند ٥ ثواني، وبعدها رد في
     // ١.٦ ثانية. المهلة القديمة كانت بتحوّل ده لفشل كامل.
     final tube = InnerTube(transport: (call) async {
-      if (call.path != 'player') throw Exception('visitor');
+      if (!call.path.startsWith('player')) throw Exception('visitor');
       if (call.client == 'ANDROID') {
         await Future<void>.delayed(const Duration(milliseconds: 60));
         return _progressiveJson;
@@ -243,7 +261,7 @@ void _hlsRouteTests() {
     final calls = <String>[];
     final tube = InnerTube(transport: (call) async {
       calls.add(call.client);
-      if (call.path != 'player') throw Exception('visitor');
+      if (!call.path.startsWith('player')) throw Exception('visitor');
       if (call.client == 'ANDROID') return _progressiveJson;
       throw Exception('unexpected ${call.client}');
     });
@@ -252,7 +270,7 @@ void _hlsRouteTests() {
     expect(info!.streamKind, 'progressive');
     expect(info.streamClient, 'ANDROID');
     expect(info.streamUrl, contains('itag=18'));
-    expect(playerClients(calls), <String>['ANDROID']);
+    expect(playerClients(calls), <String>['IOS', 'ANDROID']);
   });
 }
 

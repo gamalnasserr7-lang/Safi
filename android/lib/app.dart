@@ -706,40 +706,6 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       return;
     }
     try {
-      // عندنا رابط فيديو ورابط صوت من نفس الرد؟ التجهيز بيبقى تنزيل مسارين
-      // ودمجهم بالموكسر — ثواني. المحرك بيتنادى بس لما مفيش روابط مباشرة،
-      // لأنه هو اللي كان بياخد ١٤٢ و٢٧٤ ثانية في التقارير.
-      final media = _media;
-      final target = media == null
-          ? null
-          : watchMergeTarget(option, media.formats);
-      if (target != null && media != null) {
-        final jobId = 'watch-${DateTime.now().microsecondsSinceEpoch}';
-        PlayTrace.instance.log(
-          'PREPARE_NATIVE',
-          fields: <String, String>{
-            'quality': option.label,
-            'row': option.id,
-            'audio': '1',
-          },
-        );
-        _watchJobs[jobId] = (completer, onProgress);
-        final path = await _service.downloadMerged(
-          videoUrl: target.video,
-          audioUrl: target.audio,
-          title: media.title,
-          quality: option.label,
-          jobId: jobId,
-          prepareOnly: true,
-        );
-        _watchJobs.remove(jobId);
-        if (!completer.isCompleted) completer.complete(path);
-        return;
-      }
-      PlayTrace.instance.log(
-        'PREPARE_ENGINE_FALLBACK',
-        fields: <String, String>{'quality': option.label, 'row': option.id},
-      );
       final jobId = await _service.startDownload(
         url: url,
         option: option,
@@ -1986,6 +1952,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     bool playNow = false,
     SearchResult? provisional,
   }) async {
+    // فحص جديد بدأ: الفحص المبكر المعلّق مالوش لازمة، وكان بيضيف عملية
+    // تانية على نفس الرابط بعد ما المستخدم دوس.
+    _prefetchTimer?.cancel();
+    _prefetchTimer = null;
     final problem = UrlValidator.problem(url);
     if (problem != null) {
       setState(() {
@@ -2383,6 +2353,12 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       });
       _persistHistory();
       _pumpQueue();
+      // الترجمة على مسار الدمج: المحرك مابيشتغلش هنا خالص، فمفيش
+      // --write-subs. بنجيب ملف الترجمة من رابط التركة اللي المستخدم
+      // اختارها ونحطه جنب الفيديو بنفس اسمه — نفس دالة مسار المحرك.
+      if (item.subtitle != null) {
+        unawaited(_finishSubtitle(item, const <String, dynamic>{}));
+      }
     } on PlatformException catch (error) {
       if (!mounted) return;
       // كود المنصة (BAD_ARGS وغيره) هو اللي بيقول ليه الدمج مات من أول خطوة.

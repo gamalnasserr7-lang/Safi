@@ -149,6 +149,13 @@ class YtdlpPlugin(
 
     /// شغل الترجمات: ثريدين بالكتير، ونفس الفيديو مايتكررش.
     private val captionPool = java.util.concurrent.Executors.newFixedThreadPool(2)
+
+    /// آخر ٥ سطور من مخرجات المحرك للمحاولة الجارية: من غيرها محاولة اتقتلت
+    /// بالمهلة بتسيبنا نخمّن.
+    private val engineTail = java.util.ArrayDeque<String>()
+
+    /// كود خروج آخر عملية محرك.
+    private var lastEngineExit: Int = -1
     private val captionJobs: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     /// أزمنة آخر فحص لكل عميل، بتظهر في صفحة الأدمن.
     @Volatile
@@ -1162,9 +1169,6 @@ class YtdlpPlugin(
         val quality = call.argument<String>("quality") ?: ""
         val jobId = call.argument<String>("jobId") ?: UUID.randomUUID().toString()
         val audioOnly = call.argument<Boolean>("audio") ?: false
-        // «تجهيز للمشاهدة»: نفس الدمج، بس الناتج بيفضل في الكاش ويتشغّل من
-        // التطبيق بدل ما يتنشر في المكتبة.
-        val prepareOnly = call.argument<Boolean>("prepareOnly") ?: false
         // الرفض ده بيحصل قبل ما العامل يبدأ، فمن غير السطور دي الفشل كان
         // بيبان «واقف» من غير أي أثر في التقرير.
         if (videoUrl.isNullOrBlank()) {
@@ -1220,25 +1224,6 @@ class YtdlpPlugin(
                         throw MergeFailedException("الدمج فشل: mux=" + (directMuxers[jobId] ?: "none"))
                     }
                     lastStage = "merged: mux (" + (directMuxers[jobId] ?: "?") + ")"
-                    if (prepareOnly) {
-                        lastStage = "merged: prepared"
-                        emit(
-                            mapOf(
-                                "jobId" to jobId,
-                                "status" to "done",
-                                "percent" to 100.0,
-                                "files" to listOf(merged.absolutePath),
-                            )
-                        )
-                        recordAttempt(
-                            client = "merged",
-                            ms = System.currentTimeMillis() - startedAt,
-                            outcome = "ok prepared",
-                            reason = lastSelector + " mux=" + (directMuxers[jobId] ?: "?"),
-                        )
-                        mainHandler.post { result.success(merged.absolutePath) }
-                        return@execute
-                    }
                     lastStage = "merged: publish"
                     val published = MediaStoreSaver.publish(context, merged, isAudio = false)
                     // `files` مطلوبة: الواجهة بتاخد منها مسار الملف المحفوظ.
@@ -1644,6 +1629,8 @@ class YtdlpPlugin(
     private fun baseRequest(target: String): YoutubeDLRequest {
         val request = YoutubeDLRequest(target)
         request.addOption("--no-playlist")
+        // IPv4 بس: شبكات الموبايل بترجع IPv6 بيرد ببطء أو بيفشل.
+        request.addOption("--force-ipv4")
         return request
     }
 
@@ -1735,7 +1722,10 @@ class YtdlpPlugin(
                 // عميل بطيء مايعلّقش الشيت: بنقطع الاتصال بعد ١٠ ثواني بدل
                 // ٢٠. الاتصال اللي ساكت ٢٠ ثانية ميت أصلًا، وكل ثانية منه
                 // بتاكل من ميزانية العميل اللي بعده في نفس العملية.
-                request.addOption("--socket-timeout", "10")
+                // فحص: مهل قصيرة ومحاولة واحدة. الفحص مش وعد.
+                request.addOption("--socket-timeout", "8")
+                request.addOption("--retries", "1")
+                request.addOption("--extractor-retries", "1")
                 // --verbose بيضيف سطور تشخيص على كل خطوة: مفيد جدًا ليوتيوب
                 // (بنقرا منه آخر سطر لما يفشل)، ومكلف على مسار مش يوتيوب
                 // اللي مابيحتاجش السطور دي أصلًا.
@@ -1746,12 +1736,21 @@ class YtdlpPlugin(
                     request.addOption("--extractor-args", "youtube:player_client=$client")
                 }
                 lastEngineLine = ""
+                synchronized(engineTail) { engineTail.clear() }
                 val run = YoutubeDL.getInstance().execute(
                     request,
                     id.ifEmpty { currentProbeId() },
                 ) { _, _, line ->
-                    if (line.isNotBlank()) lastEngineLine = line.trim().take(300)
+                    if (line.isNotBlank()) {
+                        val text = line.trim().take(300)
+                        lastEngineLine = text
+                        synchronized(engineTail) {
+                            engineTail.addLast(text)
+                            while (engineTail.size > 5) engineTail.removeFirst()
+                        }
+                    }
                 }
+                lastEngineExit = run.exitCode
                 val text = run.out.trim()
                 if (text.isEmpty()) {
                     throw IllegalStateException("مفيش رد من المحرك.")
@@ -1814,7 +1813,10 @@ class YtdlpPlugin(
         if (!isYouTubeHost(target)) return resolveOther(target, sessionId)
         // مجموعة العملاء للمحاولة دي: المفضّلة، أو اللي اتطلب صريح (إعادة
         // استخراج محدودة بعميل تاني بعد 403 وقت التشغيل).
-        val primaryChain = forcedClients.ifEmpty { clientChain }
+        // المحاولة الأولى بإعداد yt-dlp الافتراضي (قايمة عملاء yt-dlp نفسها).
+        // قايمتنا بقت الاحتياطي: الإعداد الافتراضي هو اللي yt-dlp بيصونه.
+        val primaryChain = forcedClients.ifEmpty { "" }
+        val primaryLabel = primaryChain.ifEmpty { "default" }
         val startedAt = System.currentTimeMillis()
         // محاولة واحدة بس، بقايمة عملاء جوه المحرك نفسه: yt-dlp بيجرّبهم
         // بالترتيب لوحده. قبل كده كنا بنشغّل عملية بايثون جديدة لكل عميل
@@ -1826,7 +1828,7 @@ class YtdlpPlugin(
         // على الافتراضي، وبنسيبها كاحتياطي لو الافتراضي فشل.
         val partial = first?.takeIf { !richEnough(it) }
         if (first != null && partial == null) {
-            probeTimings = "chain=" + clientChain + " " + elapsed + "ms"
+            probeTimings = "chain=" + primaryLabel + " " + elapsed + "ms"
             lastProbeReport = "probe plan: " + probeTimings
             val pair = first to primaryChain
             remember(target, pair)
@@ -1854,7 +1856,7 @@ class YtdlpPlugin(
             ProbeBudget.fallbackBudget(elapsed) > 0L
         }
         if (!wantRetry) {
-            probeTimings = "chain=" + clientChain + " " + elapsed + "ms(fail) retry=skipped"
+            probeTimings = "chain=" + primaryLabel + " " + elapsed + "ms(fail) retry=skipped"
             lastProbeReport = "probe plan: " + probeTimings
             throw EngineFailure(
                 firstKind.ifEmpty { ProbeFailure.ENGINE },
@@ -1864,7 +1866,7 @@ class YtdlpPlugin(
         // الشبكة اتقطعت والمحاولة الأولى عدّت: محاولة تانية على شبكة ميتة
         // مش هتنجح، وبتضيّع ١٢ ثانية من وقت المستخدم.
         if (!hasValidatedNetwork()) {
-            probeTimings = "chain=" + clientChain + " " + elapsed + "ms(fail) retry=skipped(no network)"
+            probeTimings = "chain=" + primaryLabel + " " + elapsed + "ms(fail) retry=skipped(no network)"
             lastProbeReport = "probe plan: " + probeTimings
             recordAttempt("retry", 0L, "skipped", "no validated network", ProbeFailure.NO_NETWORK)
             throw EngineFailure(
@@ -1876,7 +1878,7 @@ class YtdlpPlugin(
         // بالعميل. يوتيوب رافض الطلب أو طالب توكن أو بيعمل throttle؟
         // تغيير العميل مش هيصلّح ده، وكل محاولة طلب زيادة على يوتيوب.
         if (!ProbeFailure.retryCanHelp(firstKind)) {
-            probeTimings = "chain=" + clientChain + " " + elapsed + "ms(fail) retry=skipped(not client-specific)"
+            probeTimings = "chain=" + primaryLabel + " " + elapsed + "ms(fail) retry=skipped(not client-specific)"
             lastProbeReport = "probe plan: " + probeTimings
             recordAttempt("retry", 0L, "skipped", "not client-specific", firstKind)
             throw EngineFailure(
@@ -1888,10 +1890,10 @@ class YtdlpPlugin(
         // (ترتيب مختلف، ومن غير web كمان).
         val retryStart = System.currentTimeMillis()
         val retryBudget = ProbeBudget.fallbackBudget(elapsed)
-        val second = attemptWithDeadline(target, fallbackChain, retryBudget, sessionId)
+        val second = attemptWithDeadline(target, clientChain, retryBudget, sessionId)
         val retryElapsed = System.currentTimeMillis() - retryStart
-        probeTimings = "chain=" + clientChain + " " + elapsed + "ms(fail) retry=" +
-            fallbackChain + " " + retryElapsed + "ms"
+        probeTimings = "chain=" + primaryLabel + " " + elapsed + "ms(fail) retry=" +
+            clientChain + " " + retryElapsed + "ms"
         lastProbeReport = "probe plan: " + probeTimings
         if (second != null && richEnough(second)) {
             val pair = second to ""
@@ -2002,6 +2004,12 @@ class YtdlpPlugin(
                 ProbeFailure.TIMEOUT,
             )
             lastProbeReport += "\nclient " + name + " timeout after " + budgetMs + "ms"
+            lastProbeReport += attemptReport(
+                name,
+                System.currentTimeMillis() - attemptStarted,
+                "TIMEOUT",
+                "timeout after " + budgetMs + "ms",
+            )
             // المهلة كانت بتطمس سبب الرفض: بنحط آخر سطر من المحرك في
             // lastError، فالتقرير يقول «Sign in to confirm» أو «Read timed
             // out» بدل ما يقول timeout وبس.
@@ -2016,11 +2024,35 @@ class YtdlpPlugin(
             lastAttemptKind = kind
             recordAttempt(name, System.currentTimeMillis() - attemptStarted, "error", reason, kind)
             lastProbeReport += "\nclient " + name + " failed: " + reason.take(400)
+            lastProbeReport += attemptReport(
+                name,
+                System.currentTimeMillis() - attemptStarted,
+                error.cause?.javaClass?.simpleName ?: "ExecutionException",
+                reason,
+            )
             null
         } catch (interrupted: InterruptedException) {
             Thread.currentThread().interrupt()
             null
         }
+    }
+
+    /// سطر مكتمل لكل محاولة فاشلة: المجموعة، الوقت، كود الخروج، نوع الخطأ،
+    /// أول سطر خطأ، وآخر ٥ سطور من المحرك — منقّاة من أي سر.
+    private fun attemptReport(
+        chain: String,
+        wallMs: Long,
+        errorClass: String,
+        firstError: String,
+    ): String {
+        val tail = synchronized(engineTail) { engineTail.toList() }
+        val first = firstError.lineSequence().firstOrNull { it.isNotBlank() } ?: "-"
+        return "\n  attempt chain=" + chain +
+            " wallMs=" + wallMs +
+            " exitCode=" + lastEngineExit +
+            " errorClass=" + errorClass +
+            "\n  firstError=" + Redact.text(first).take(240) +
+            "\n  tail=" + if (tail.isEmpty()) "(none)" else tail.joinToString(" | ") { Redact.text(it) }
     }
 
     /// المدخل الصالح من الكاش، أو null لو مش موجود أو عدّى نص ساعة.
@@ -2369,9 +2401,9 @@ class YtdlpPlugin(
                 // الشيت بيلاقيها جاهزة وقت ما يفتح. عملاء الترجمات بتوع
                 // يوتيوب بس: فيسبوك/إنستجرام/تيك توك مالهمش ترجمات عندهم،
                 // فالسؤال بيهم مضيعة وقت ورد «مش عارف».
-                if (isYouTubeHost(target)) {
-                    fetchCaptionsInBackground(target, target)
-                }
+                // مفيش عملية بايثون تانية للترجمات قبل الاستخراج: بنسأل عميل
+                // الترجمات بس لو الاستخراج خلص وماعندوش قايمة.
+                var captionsAsked = false
                 // مش يوتيوب (فيسبوك وغيره): الترجمات بتيجي في نفس استخراج
                 // الفيديو (subtitles / automatic_captions)، فمفيش عملية
                 // إضافية ولا سؤال زيادة. بنقراها بعد ما الاستخراج يرجع —
@@ -2412,6 +2444,15 @@ class YtdlpPlugin(
                                 "captionsState" to state,
                             )
                         )
+                    }
+                }
+                if (!captionsAsked && isYouTubeHost(target)) {
+                    val root = resolved?.first
+                    val known = root != null &&
+                        (root.has("subtitles") || root.has("automatic_captions"))
+                    if (!known) {
+                        captionsAsked = true
+                        fetchCaptionsInBackground(target, target)
                     }
                 }
                 val payload: Map<String, Any?>
@@ -2860,6 +2901,11 @@ class YtdlpPlugin(
                     // من كده بيبدأ يضر (سيرفرات بتحدّ الاتصالات، واحتمال
                     // تقييد أعلى). ٤ هي اللي بنستقر عليها.
                     request.addOption("--concurrent-fragments", "4")
+                    // تنزيل: مهل سخية. تبديل برج شبكة في نص التنزيل مش سبب
+                    // لضيّاع الملف.
+                    request.addOption("--socket-timeout", "15")
+                    request.addOption("--retries", "3")
+                    request.addOption("--fragment-retries", "5")
                     // تكميل: نفس مجلد التنزيل المؤقت، وyt-dlp بيكمّل من آخر
                     // بايت اتكتب بدل ما يعيد من الأول.
                     if (resume) request.addOption("--continue")
@@ -3695,12 +3741,15 @@ class YtdlpPlugin(
             return
         }
         stoppedJobs[jobId] = "paused"
-        try {
-            YoutubeDL.getInstance().destroyProcessById(jobId)
-            result.success(null)
-        } catch (error: Throwable) {
-            stoppedJobs.remove(jobId)
-            result.error("PAUSE_FAILED", error.message, null)
+        // زي cancel: destroyProcessById بتشغّل أوامر شل وبتستنى عليها،
+        // فبتتنفّذ على ثريد تاني والرد بيرجع على طول.
+        result.success(null)
+        cancelPool.execute {
+            try {
+                YoutubeDL.getInstance().destroyProcessById(jobId)
+            } catch (error: Throwable) {
+                stoppedJobs.remove(jobId)
+            }
         }
     }
 

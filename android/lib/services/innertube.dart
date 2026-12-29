@@ -22,7 +22,12 @@ class InnerTubeCall {
   final String client;
   final Map<String, String> headers;
 
-  Uri get uri => Uri.parse('https://www.youtube.com/youtubei/v1/$path?prettyPrint=false');
+  /// المسار ممكن يبقى جواه استعلام (`player?key=...`)، فلازم `&` مش `?`
+  /// تانية: غير كده المفتاح بيتبلع جوّه `prettyPrint=false` والطلب بيترفض.
+  Uri get uri => Uri.parse(
+    'https://www.youtube.com/youtubei/v1/$path'
+    '${path.contains('?') ? '&' : '?'}prettyPrint=false',
+  );
 }
 
 /// نداء خام لـInnerTube: بيرجّع الرد كنص، أو بيرمي استثناء.
@@ -172,7 +177,11 @@ class InnerTube {
 
   /// إحنا مش بنبعت مفتاح API خالص (الـURI فيه prettyPrint بس). الرقم ده
   /// بيتسجل في الأثر عشان يبان في التقرير من غير ما نغيّر الطلب.
-  static const bool _apiKeyPresent = false;
+  static const bool _apiKeyPresent = true;
+
+  /// مفتاح العميل العام اللي yt-dlp وNewPipe بيبعتوه مع /player. من غيره
+  /// الطلب بيبان زي نداء من غير عميل معروف، وبوابة يوتيوب بترفضه أكتر.
+  static const String _apiKey = 'AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w';
 
   /// visitorData: يوتيوب بيربطه بالجلسة، وبيرفض /player من غيره أحيانًا.
   /// بناخده من أول رد بحث، ولو مفيش بحث قبله بنجيبه مرة واحدة من
@@ -186,6 +195,7 @@ class InnerTube {
 
   static const String _searchPath = 'search';
   static const String _playerPath = 'player';
+  static const String _playerRequestPath = 'player?key=$_apiKey';
   static const String _visitorPath = 'visitor_id';
 
   String? get visitorData => _visitorData;
@@ -202,6 +212,7 @@ class InnerTube {
   /// رقم العميل في هيدر X-YouTube-Client-Name.
   static const Map<String, String> _clientNumber = <String, String>{
     'WEB': '1',
+    'IOS': '5',
     'ANDROID': '3',
     'ANDROID_VR': '28',
     // Safari بيبعت نفس اسم العميل WEB، فالرقم واحد. الفرق في الـUA.
@@ -220,6 +231,18 @@ class InnerTube {
   static Map<String, Object?> clientContext(String name, {String? visitorData}) {
     final base = <String, Object?>{'hl': 'ar', 'gl': 'EG'};
     final client = switch (name) {
+      // IOS أقل عميل بيتقفل بالبوابة في القياسات (٢ من ٥ مقابل ٠ من ٥
+      // لأندرويد)، فبقى أول العميلات.
+      'IOS' => <String, Object?>{
+          'clientName': 'IOS',
+          'clientVersion': '20.10.4',
+          'deviceMake': 'Apple',
+          'deviceModel': 'iPhone16,2',
+          'osName': 'iPhone',
+          'osVersion': '18.3.2.22D82',
+          'userAgent': 'com.google.ios.youtube/20.10.4 '
+              '(iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
+        },
       'ANDROID' => <String, Object?>{
           'clientName': 'ANDROID',
           'clientVersion': '20.10.38',
@@ -257,7 +280,10 @@ class InnerTube {
         },
     };
     base.addAll(client);
-    if (visitorData != null && visitorData.isNotEmpty) base['visitorData'] = visitorData;
+    // ANDROID_VR بيرفض الـvisitorData في الجسم كمان، مش في الهيدر بس.
+    if (name != 'ANDROID_VR' && visitorData != null && visitorData.isNotEmpty) {
+      base['visitorData'] = visitorData;
+    }
     return base;
   }
 
@@ -311,9 +337,19 @@ class InnerTube {
   }
 
   /// visitorData مرة واحدة للجلسة.
-  Future<String?> ensureVisitorData() async {
+  /// وقت آخر قيمة visitorData جبناها. القيمة القديمة بتفقد قيمتها عند
+  /// البوابة، فبنحدّد لها عمر بدل ما تتكاش للأبد.
+  DateTime? _visitorAt;
+
+  /// عمر القيمة اللي بنعتبرها طازة.
+  static const Duration visitorTtl = Duration(minutes: 20);
+
+  /// [force] بيجيب قيمة جديدة فورًا: بيتنادى بعد رفض البوابة أو 403.
+  Future<String?> ensureVisitorData({bool force = false}) async {
     final known = _visitorData;
-    if (known != null && known.isNotEmpty) return known;
+    final at = _visitorAt;
+    final stale = at == null || DateTime.now().difference(at) > visitorTtl;
+    if (!force && known != null && known.isNotEmpty && !stale) return known;
     final running = _visitorPending;
     if (running != null) return running;
     final future = _fetchVisitorData();
@@ -338,6 +374,9 @@ class InnerTube {
         final visitor = (context['visitorData'] ?? '').toString();
         if (visitor.isNotEmpty) {
           _visitorData = visitor;
+          // العمر بيتحسب من هنا: من غير الطابع الزمني القيمة تفضل
+          // «قديمة» على طول، وكل فحص بيجيب هوية جديدة من غير داعي.
+          _visitorAt = DateTime.now();
           return visitor;
         }
       }
@@ -370,7 +409,10 @@ class InnerTube {
       final context = root?['responseContext'];
       if (context is Map) {
         final visitor = (context['visitorData'] ?? '').toString();
-        if (visitor.isNotEmpty) _visitorData = visitor;
+        if (visitor.isNotEmpty) {
+          _visitorData = visitor;
+          _visitorAt = DateTime.now();
+        }
       }
       if (parsed == null) return null;
       _remember(key, parsed);
@@ -383,8 +425,13 @@ class InnerTube {
   /// الفحص: ANDROID الأول، وبعده ANDROID_VR. أول رد فيه عنوان بيرجع.
   /// [fresh] بيتخطى الكاش: روابط التشغيل الموقّعة عمرها قصير، ولما تنتهي
   /// لازم نجيب رد /player جديد، مش نرجّع نفس الرابط الميت من الكاش.
+  /// عدد مرات إعادة المحاولة بعد رفض البوابة في آخر نداء.
+  int _gateAttempt = 0;
+
   Future<InnerTubePlayer?> player(String videoId, {bool fresh = false}) async {
     if (videoId.trim().isEmpty) return null;
+    // [fresh] معناه الرابط القديم انتهى أو اترفض: بنجيب هوية جديدة كمان.
+    if (fresh) await ensureVisitorData(force: true);
     final key = 'player:$videoId';
     final trace = DiscoveryTrace.instance;
     // فحص الجودة بيبدأ من الشاشة؛ لو مفيش أثر مفتوح (نداء مباشر) بنفتح واحد.
@@ -408,11 +455,21 @@ class InnerTube {
       return hit;
     }
     trace.log('subtitle', 'SUBTITLE_INNERTUBE_BEGIN', fields: <String, String>{'source': 'innertube'});
-    final visitor = await ensureVisitorData();
+    var visitor = await ensureVisitorData();
     // سقف زمني للمرحلة: كل عميل بياخد الباقي من المهلة، ومش بنبدأ عميل
     // جديد بعد ما الوقت يخلص.
     final deadline = DateTime.now().add(playerBudget);
-    for (final client in const <String>['ANDROID', 'ANDROID_VR']) {
+    // بوابة يوتيوب بترفض طلب عشوائي («Sign in to confirm you're not a bot»)
+    // وبترد الطلب اللي بعده عادي. اتقاس: ١٢ طلب متطابق، ٧ ردوا و٥ اترفضوا.
+    // فالعميل الواحد بياخد دورين: محاولة تانية بعد وقفة قصيرة بترجّع بيانات
+    // في نص الحالات اللي اترفضت.
+    _gateAttempt = 0;
+    for (final client in const <String>[
+      'IOS',
+      'ANDROID',
+      'ANDROID_VR',
+      'IOS',
+    ]) {
       final remaining = deadline.difference(DateTime.now());
       if (remaining <= Duration.zero) {
         trace.log('quality', 'QUALITY_INNERTUBE_END', fields: <String, String>{
@@ -450,7 +507,7 @@ class InnerTube {
       });
       try {
         final text = await _transport(InnerTubeCall(
-          path: _playerPath,
+          path: _playerRequestPath,
           client: client,
           body: body,
         )).timeout(clientTimeout);
@@ -460,6 +517,7 @@ class InnerTube {
           'QUALITY_PLAYABILITY',
           fields: <String, String>{
             'client': client,
+            'attempt': '${_gateAttempt + 1}',
             'exists': playability['exists'] ?? '0',
             'status': playability['status'] ?? '-',
             'reason': playability['reason'] ?? '-',
@@ -467,6 +525,23 @@ class InnerTube {
           },
           traceId: started,
         );
+        // البوابة بترد بجسم من غير بيانات، فبيتفشل في التحليل وبيتساب كأنه
+        // عميل ماردّش. بنمسكها هنا قبل التحليل: بنجيب هوية جديدة، والمحاولة
+        // اللي بعدها بتبقى بهوية تانية.
+        final gateStatus = playability['status'] ?? '';
+        if (gateStatus == 'LOGIN_REQUIRED' || gateStatus == 'UNPLAYABLE') {
+          _gateAttempt++;
+          visitor = await ensureVisitorData(force: true);
+          trace.log('quality', 'QUALITY_GATE_RETRY', fields: <String, String>{
+            'client': client,
+            'attempt': '$_gateAttempt',
+            'status': gateStatus,
+          }, traceId: started);
+          await Future<void>.delayed(
+            Duration(milliseconds: 350 * _gateAttempt),
+          );
+          continue;
+        }
         final parsed = parsePlayer(text);
         if (parsed == null) {
           // العميل رد بجسم مش مفهوم. قبل كده كنا بنكمل من غير أي سطر END،
@@ -542,7 +617,29 @@ class InnerTube {
           'fastRows': '${result.fastFormats.length}',
           'trace': started,
         });
-        _remember(key, result);
+        // رد مقفول بالبوابة ومفيهوش حاجة تتشغّل: مانرجعوش كأنه نجاح،
+        // بناخد محاولة تانية (أو العميل اللي بعده) ونسجّل الحالة.
+        final gated = (playability['status'] ?? '') == 'LOGIN_REQUIRED' ||
+            (playability['status'] ?? '') == 'UNPLAYABLE';
+        final usable =
+            result.fastFormats.isNotEmpty ||
+            (result.streamUrl != null && result.streamUrl!.isNotEmpty);
+        if (gated && !usable) {
+          _gateAttempt++;
+          trace.log('quality', 'QUALITY_GATE_RETRY', fields: <String, String>{
+            'client': client,
+            'attempt': '$_gateAttempt',
+            'status': playability['status'] ?? '-',
+          }, traceId: started);
+          // وقفة قصيرة وجديدة: نفس الطلب فورًا غالبًا بياخد نفس الرد.
+          await Future<void>.delayed(
+            Duration(milliseconds: 350 * _gateAttempt),
+          );
+          continue;
+        }
+        // مابنكاشش غير الردود اللي حالتها OK: رد مقفول اتكاش معناه إن كل
+        // المحاولات الجاية بتشوف نفس الرفض من غير ما تسأل.
+        if ((playability['status'] ?? '') == 'OK') _remember(key, result);
         return result;
       } catch (error) {
         // العميل ده ماردّش: بنجرب اللي بعده.

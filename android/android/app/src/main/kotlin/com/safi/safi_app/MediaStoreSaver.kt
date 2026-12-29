@@ -18,6 +18,10 @@ import java.io.File
 object MediaStoreSaver {
 
     private const val VIDEO_DIR = "Movies/Safi"
+    /// مكان الترجمة: مجموعة Downloads بتقبل «Download» و«Documents» بس
+    /// كأول مجلد. «Movies/Safi» عليها بترمي IllegalArgumentException،
+    /// والملف كان بيروح لمساحة التطبيق بدل ما يبان للمستخدم.
+    private const val SUBTITLE_DIR = "Download/Safi"
     private const val AUDIO_DIR = "Music/Safi"
 
     fun publish(context: Context, source: File, isAudio: Boolean): String {
@@ -95,7 +99,7 @@ object MediaStoreSaver {
                 val values = ContentValues().apply {
                     put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
                     put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                    put(MediaStore.MediaColumns.RELATIVE_PATH, VIDEO_DIR)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, SUBTITLE_DIR)
                     put(MediaStore.MediaColumns.IS_PENDING, 1)
                 }
                 val resolver = context.contentResolver
@@ -116,7 +120,15 @@ object MediaStoreSaver {
                     resolver.update(uri, done, null, null)
                     val actualName = displayNameOf(resolver, uri) ?: displayName
                     source.delete()
-                    return "$VIDEO_DIR/$actualName"
+                    // المسار المطلق مش النسبي، زي ما بنعمل مع الفيديو بالظبط:
+                    // المشغّل بيفتح ملف الترجمة من مسار، ومسار نسبي زي
+                    // «Movies/Safi/x.srt» مش ملف على الجهاز.
+                    val absolute = File(
+                        Environment.getExternalStorageDirectory(),
+                        "$SUBTITLE_DIR/$actualName",
+                    )
+                    if (absolute.exists()) return absolute.absolutePath
+                    return "$SUBTITLE_DIR/$actualName"
                 }
             } catch (t: Throwable) {
                 // بنكمّل على مساحة التطبيق بدل ما نضيّع الملف.

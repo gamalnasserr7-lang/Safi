@@ -103,7 +103,12 @@ List<DownloadOption> subtitleOptions(SubtitleTrack track) {
   return <DownloadOption>[
     const DownloadOption('--write-subs'),
     const DownloadOption('--write-auto-subs'),
-    DownloadOption('--sub-langs', wanted),
+    // اللغة الإقليمية كمان: yt-dlp بيكتب الترجمة باسم ar-orig أو ar_AR،
+    // و«ar» لوحدها مابتمسكهمش. النمط ar.*,ar بيمسك الاتنين.
+    DownloadOption(
+      '--sub-langs',
+      wanted.contains('.') || wanted.contains('*') ? wanted : '$wanted.*,$wanted',
+    ),
     const DownloadOption('--convert-subs', 'srt'),
     const DownloadOption('--sub-format', 'srt/best'),
   ];

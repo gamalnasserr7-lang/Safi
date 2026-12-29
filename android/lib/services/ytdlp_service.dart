@@ -321,7 +321,6 @@ class YtdlpService {
     required String quality,
     required String jobId,
     bool audio = false,
-    bool prepareOnly = false,
   }) async {
     if (_demo) return 'demo-${DateTime.now().millisecondsSinceEpoch}';
     try {
@@ -332,7 +331,6 @@ class YtdlpService {
         'quality': quality,
         'jobId': jobId,
         'audio': audio,
-        'prepareOnly': prepareOnly,
       });
       if (path == null || path.trim().isEmpty) {
         throw const YtdlpUnavailable(

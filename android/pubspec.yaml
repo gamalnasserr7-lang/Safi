@@ -1,7 +1,7 @@
 name: safi_app
 description: "صافي — واجهة تنزيل فيديو وصوت، بدون إعلانات ولا تتبع."
 publish_to: 'none'
-version: 1.0.0+72
+version: 1.0.0+120
 
 environment:
   sdk: ^3.9.0

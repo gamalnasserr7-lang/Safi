@@ -38,6 +38,9 @@ String humanEngineError(String? raw, {String? kind}) {
     case 'THROTTLED':
     case 'LOGIN_REQUIRED':
     case 'PO_TOKEN':
+    // JS_CHALLENGE: البوابة طلبت تشغيل جافاسكريبت (nsig / player js).
+    // نفس معنى الرفض من ناحية المستخدم، والتفصيل في تقرير التشخيص.
+    case 'JS_CHALLENGE':
       return rejectedMessage;
     // خطأ من سيرفر يوتيوب نفسه: مش مشكلة اتصال المستخدم.
     case 'HTTP_5XX':

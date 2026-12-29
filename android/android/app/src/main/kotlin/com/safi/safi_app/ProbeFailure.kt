@@ -26,6 +26,8 @@ internal object ProbeFailure {
     const val THROTTLED = "THROTTLED"
     const val NO_FORMATS = "NO_FORMATS"
     const val UNAVAILABLE = "UNAVAILABLE"
+    const val UNPLAYABLE_CLIENT = "UNPLAYABLE_CLIENT"
+    const val JS_CHALLENGE = "JS_CHALLENGE"
     const val PARSE = "PARSE"
     const val ENGINE = "ENGINE"
 
@@ -55,11 +57,22 @@ internal object ProbeFailure {
                 "login required",
                 "requires authentication",
                 "sign in to continue",
-                "sign in to confirm your age",
             ) -> LOGIN_REQUIRED
             // التحقق/الحجب (نص يوتيوب بيقول «Sign in to confirm you're not a bot»).
             has("sign in to confirm", "captcha", "confirm you're not a bot", "not a bot") ->
                 REJECTED
+            // تحدي JS / توقيع nsig: عميل معيّن محتاج JS وإحنا مش بنشغّله،
+            // وعميل تاني بيرجّع لينكات من غير التحدي. خاص بالعميل.
+            has(
+                "nsig",
+                "n-sig",
+                "n sig",
+                "js runtime",
+                "javascript runtime",
+                "signature extraction",
+                "player js",
+                "js challenge",
+            ) -> JS_CHALLENGE
             // 429 و5xx قبل 403: «HTTP Error 503» مش «forbidden».
             has("http error 429", "too many requests") -> HTTP_429
             has(
@@ -92,11 +105,16 @@ internal object ProbeFailure {
                 "unable to extract",
                 "no formats",
             ) -> NO_FORMATS
+            // «UNPLAYABLE» بسبب JS أو «الصفحة محتاجة إعادة تحميل»: العميل
+            // نفسه هو المشكلة. غير فيديو خاص أو متمسوح.
+            has("unplayable", "page needs to be reloaded", "needs to be reloaded") ->
+                UNPLAYABLE_CLIENT
             has(
                 "private video",
                 "video unavailable",
                 "members-only",
                 "age-restricted",
+                "sign in to confirm your age",
                 "not available in your country",
                 "has been removed",
             ) -> UNAVAILABLE
@@ -120,7 +138,8 @@ internal object ProbeFailure {
     /// الفئة اللي بتتكتب في سجل التشخيص: شبكة، رفض، توكن، تحليل، محتوى، محرك.
     fun categoryOf(kind: String): String = when (kind) {
         NO_NETWORK, DNS, TIMEOUT, THROTTLED -> CATEGORY_NETWORK
-        HTTP_403, HTTP_429, HTTP_5XX, REJECTED, LOGIN_REQUIRED -> CATEGORY_REJECTION
+        HTTP_403, HTTP_429, HTTP_5XX, REJECTED, LOGIN_REQUIRED, JS_CHALLENGE,
+        UNPLAYABLE_CLIENT -> CATEGORY_REJECTION
         PO_TOKEN -> CATEGORY_TOKEN
         PARSE -> CATEGORY_PARSING
         NO_FORMATS, UNAVAILABLE -> CATEGORY_CONTENT
@@ -135,7 +154,14 @@ internal object ProbeFailure {
     /// أي حالة تانية (مهلة، 403، 5xx، جودات ناقصة، تحليل، محرك) ممكن تكون
     /// خاصة بالعميل، فالمحاولة التانية ليها معنى.
     fun retryCanHelp(kind: String): Boolean = when (kind) {
-        NO_NETWORK, DNS, HTTP_429, THROTTLED, REJECTED, LOGIN_REQUIRED, PO_TOKEN -> false
+        // مالهاش علاقة بالعميل: الشبكة مقطوعة، الاسم مش بيتحل، أو rate limit
+        // على مستوى الشبكة.
+        NO_NETWORK, DNS, HTTP_429, THROTTLED -> false
+        // المحتوى نفسه مش موجود: خاص، متمسوح، للأعضاء، محظور جغرافيًا، أو
+        // محتاج تحقق سن. المحاولة التانية بتاكل ١٢ ثانية وترجع بنفس الرفض.
+        UNAVAILABLE -> false
+        // الباقي كله خاص بالعميل: البوابة، PO Token، تحدي JS/nsig،
+        // UNPLAYABLE، 403، 5xx، مهلة، جودات ناقصة، تحليل، محرك.
         else -> true
     }
 

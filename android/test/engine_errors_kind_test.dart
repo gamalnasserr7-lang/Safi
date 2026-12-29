@@ -28,7 +28,7 @@ void main() {
   });
 
   test('أنواع الرفض الجديدة كلها بجملة الرفض، مش «فيديو خاص»', () {
-    for (final kind in <String>['HTTP_403', 'HTTP_429', 'THROTTLED', 'LOGIN_REQUIRED', 'PO_TOKEN']) {
+    for (final kind in <String>['HTTP_403', 'HTTP_429', 'THROTTLED', 'LOGIN_REQUIRED', 'PO_TOKEN', 'JS_CHALLENGE']) {
       expect(humanEngineError('x', kind: kind), rejectedMessage, reason: kind);
     }
   });

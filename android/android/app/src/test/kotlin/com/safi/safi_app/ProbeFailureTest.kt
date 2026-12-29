@@ -99,15 +99,13 @@ class ProbeFailureTest {
 
     @Test
     fun `a second attempt only when the failure could be client specific`() {
-        // مفيش دليل: الشبكة والرفض والتوكن.
+        // مفيش دليل: الشبكة بس، أو محتوى نفسه مش موجود.
         for (kind in listOf(
             ProbeFailure.NO_NETWORK,
             ProbeFailure.DNS,
             ProbeFailure.HTTP_429,
             ProbeFailure.THROTTLED,
-            ProbeFailure.REJECTED,
-            ProbeFailure.LOGIN_REQUIRED,
-            ProbeFailure.PO_TOKEN,
+            ProbeFailure.UNAVAILABLE,
         )) {
             assertFalse(kind, ProbeFailure.retryCanHelp(kind))
         }
@@ -119,6 +117,11 @@ class ProbeFailureTest {
             ProbeFailure.NO_FORMATS,
             ProbeFailure.PARSE,
             ProbeFailure.ENGINE,
+            ProbeFailure.REJECTED,
+            ProbeFailure.LOGIN_REQUIRED,
+            ProbeFailure.PO_TOKEN,
+            ProbeFailure.JS_CHALLENGE,
+            ProbeFailure.UNPLAYABLE_CLIENT,
         )) {
             assertTrue(kind, ProbeFailure.retryCanHelp(kind))
         }

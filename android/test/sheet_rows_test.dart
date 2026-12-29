@@ -123,27 +123,34 @@ MediaInfo _watchOnly() => const MediaInfo(
           sizeBytes: 2000000,
           playUrl: 'https://rr1---sn-x.googlevideo.com/videoplayback?itag=137',
         ),
+        FormatOption(
+          id: 'fast-a-140',
+          label: 'صوت',
+          sub: 'MP4',
+          kind: FormatKind.audio,
+          sizeBytes: 900000,
+          hasAudio: true,
+          playUrl: 'https://rr1---sn-x.googlevideo.com/videoplayback?itag=140',
+        ),
       ],
     );
 
 void main() {
-  testWidgets('صف مشاهدة بس: مفيش «تنزيل» على الزرار، والزرار مطفي', (tester) async {
+  testWidgets('صف من رد InnerTube: زرار تنزيل حقيقي، ومفيش صف مشاهدة',
+      (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
     await _open(tester, _watchOnly());
 
-    // مفيش زرار خالص على صف مالوش تنزيل: لا «تنزيل» ولا أي بديل شكله
-    // زرار، ومفيش أي كلام بيشرح الحد ده.
-    expect(find.textContaining('تنزيل · '), findsNothing);
-    expect(find.text('تنزيل'), findsNothing);
+    // الشيت شيت تنزيل: الصف بيعرض تنزيل حقيقي (فيديو + صوت يندمجوا).
+    expect(find.textContaining('تنزيل · 2160p'), findsOneWidget);
+    expect(find.byIcon(Icons.file_download_outlined), findsOneWidget);
+    // ومفيش أي صف مشاهدة ولا كلام عن حدود التنزيل.
+    expect(find.textContaining('شاهد دلوقتي'), findsNothing);
     expect(find.text('للمشاهدة بس'), findsNothing);
     expect(find.textContaining('مافيش تنزيل'), findsNothing);
-    expect(find.byIcon(Icons.file_download_outlined), findsNothing);
-    // الصفوف نفسها موجودة: الشيت مش فاضي (الصف وصف المشاهدة بيقولوا نفس
-    // الجودة، فالتكرار متوقع).
-    expect(find.text('2160p'), findsNWidgets(2));
   });
 
   testWidgets('صف من المحرك: الزرار لسه «تنزيل» وبيعرض الجودة والحجم',
@@ -184,11 +191,9 @@ void main() {
 
     await _open(tester, _sixQualities());
     // الأربعة المعروفة اللي عندنا: 1080 و720 و480 و360.
-    // 360p بيظهر مرتين: صف، وصف المشاهدة اللي بيسمّي أسرع جودة.
-    for (final label in <String>['1080p', '720p', '480p']) {
+    for (final label in <String>['1080p', '720p', '480p', '360p']) {
       expect(find.text(label), findsOneWidget, reason: label);
     }
-    expect(find.text('360p'), findsNWidgets(2));
     expect(find.textContaining('جودات أقل'), findsNothing);
 
     // نختار 480p (اسم فريد في الشيت): الزرار بيقول عليه، والاختيار ثابت.
@@ -197,7 +202,7 @@ void main() {
     expect(find.textContaining('تنزيل · 480p'), findsOneWidget);
   });
 
-  testWidgets('لو اختار جودة بنفسه، صف المشاهدة بيمشي على اختياره', (tester) async {
+  testWidgets('لو اختار جودة بنفسه، الزرار بيمشي على اختياره', (tester) async {
     tester.view.physicalSize = const Size(390, 1600);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -205,23 +210,17 @@ void main() {
     await _open(tester, _sixQualities());
     await tester.tap(find.text('720p'));
     await tester.pumpAndSettle();
-    expect(find.text('شاهد دلوقتي'), findsOneWidget);
-    // صف المشاهدة بيمشي على الاختيار، ومفيش لازقة «بدون تنزيل» على الصف.
-    expect(find.text('720p'), findsNWidgets(2));
+    expect(find.textContaining('تنزيل · 720p'), findsOneWidget);
+    expect(find.textContaining('شاهد دلوقتي'), findsNothing);
   });
 
-  testWidgets('صف المشاهدة بيسمّي الجودة اللي هيشغّلها', (tester) async {
+  testWidgets('الشيت مفيهوش صف مشاهدة خالص', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
     await _open(tester, _sixQualities());
-    // العنوان كلام: مفيش رقم تاني جنب رقم الزرار.
-    expect(find.text('شاهد دلوقتي (أسرع جودة)'), findsOneWidget);
-    expect(find.textContaining('شاهد دلوقتي · '), findsNothing);
-    // والجودة اللي هتشتغل مكتوبة خفيفة في آخر الصف: أقل جودة معروضة
-    // (أسرع واحدة)، وبعد الفلترة بقت 360p بدل 144p. والصف نفسه بيقول
-    // 360p كمان، فالتكرار مقصود.
-    expect(find.text('360p'), findsNWidgets(2));
+    expect(find.textContaining('شاهد دلوقتي'), findsNothing);
+    expect(find.textContaining('بدون تنزيل'), findsNothing);
   });
 }

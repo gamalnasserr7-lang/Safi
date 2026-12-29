@@ -196,7 +196,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pump(const Duration(milliseconds: 400));
 
-    expect(find.textContaining('شاهد دلوقتي'), findsOneWidget);
+    // الشيت شيت تنزيل: زرار تنزيل حقيقي، ومفيش صف مشاهدة جوّاه.
+    expect(find.textContaining('تنزيل ·'), findsOneWidget);
+    expect(find.textContaining('شاهد دلوقتي'), findsNothing);
     expect(calls.where((call) => call.method == 'download'), isEmpty);
   });
 
@@ -226,9 +228,9 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
     await tester.pump(const Duration(milliseconds: 600));
-    expect(find.textContaining('شاهد دلوقتي'), findsOneWidget);
     // وبعد ما وصلت الجودات: الزرار بقى شغّال وباسم جودة حقيقية.
     expect(find.textContaining('تنزيل ·'), findsOneWidget);
+    expect(find.textContaining('شاهد دلوقتي'), findsNothing);
   });
 
 }

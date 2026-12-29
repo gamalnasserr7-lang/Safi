@@ -186,6 +186,8 @@ class DownloadItem {
     this.videoId,
     this.embedSubtitle = false,
     this.subtitleEmbedded = false,
+    this.playUrl,
+    this.audioUrl,
   });
 
   String id;
@@ -200,6 +202,13 @@ class DownloadItem {
 
   /// بيانات كافية لإعادة المحاولة بعد ما التطبيق يتقفل ويتفتح.
   final String? url;
+
+  /// رابط الصف الجاي من رد InnerTube (مفيش formatId): التنزيل بيمشي على
+  /// مسار الفيديو + الصوت + الدمج، والرابطين دول هما اللي بيتنزّلوا.
+  final String? playUrl;
+
+  /// رابط مسار الصوت اللي بيتدمج مع [playUrl].
+  final String? audioUrl;
 
   /// معرّف يوتيوب (١١ حرف): بيفضل مع العنصر عشان الترجمة تقدر تجيب رابط
   /// جديد لو الرابط المحفوظ انتهى (403/410) وهو في الطابور.
@@ -313,6 +322,8 @@ class DownloadItem {
         'subtitleTranslatable': subtitle?.translatable,
         'subtitleEmbedded': subtitleEmbedded,
         'videoId': videoId,
+        'playUrl': playUrl,
+        'audioUrl': audioUrl,
         'embedSubtitle': embedSubtitle,
         'subtitlePath': subtitlePath,
         'subtitleTracks': subtitleTracks
@@ -396,6 +407,8 @@ class DownloadItem {
       videoId: json['videoId'] is String ? json['videoId'] as String : null,
       embedSubtitle: json['embedSubtitle'] == true,
       subtitleEmbedded: json['subtitleEmbedded'] == true,
+      playUrl: json['playUrl'] is String ? json['playUrl'] as String : null,
+      audioUrl: json['audioUrl'] is String ? json['audioUrl'] as String : null,
       subtitlePath: json['subtitlePath'] is String ? json['subtitlePath'] as String : null,
       subtitleTracks: _tracksFromJson(json),
       stagingKey: json['stagingKey'] is String ? json['stagingKey'] as String : null,

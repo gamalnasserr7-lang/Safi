@@ -208,6 +208,37 @@ void _hlsRouteTests() {
     expect(info.streamUrl, isNotNull);
   });
 
+  test('شبكة بطيئة: عميل رد بعد ٣ ثواني بيتقبل (المهلة ١٠ ثواني)', () async {
+    // في تقرير الجهاز نفس الطلب عمل timeout عند ٥ ثواني، وبعدها رد في
+    // ١.٦ ثانية. المهلة القديمة كانت بتحوّل ده لفشل كامل.
+    final tube = InnerTube(transport: (call) async {
+      if (call.path != 'player') throw Exception('visitor');
+      if (call.client == 'ANDROID') {
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        return _progressiveJson;
+      }
+      throw Exception('unexpected ${call.client}');
+    }, timeout: const Duration(milliseconds: 150));
+    final info = await tube.player('vid123');
+    expect(info, isNotNull);
+    expect(info!.streamKind, 'progressive');
+  });
+
+  test('سقف المرحلة: مابيستناش عميلين كاملين ورا بعض', () async {
+    // عميلين بمهلة ٨٠ms وسقف ١٠٠ms: التاني بياخد الباقي بس، والمرحلة
+    // كلها بتقف عند السقف.
+    final tube = InnerTube(
+      transport: (call) => Completer<String>().future,
+      timeout: const Duration(milliseconds: 80),
+      playerBudget: const Duration(milliseconds: 100),
+    );
+    final started = DateTime.now();
+    final info = await tube.player('vid123');
+    final elapsed = DateTime.now().difference(started);
+    expect(info, isNull);
+    expect(elapsed.inMilliseconds, lessThan(400));
+  });
+
   test('فيه ملف واحد بصوت وصورة: سفاري مش بيتسأل خالص', () async {
     final calls = <String>[];
     final tube = InnerTube(transport: (call) async {

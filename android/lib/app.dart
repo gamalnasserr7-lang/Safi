@@ -24,6 +24,7 @@ import 'services/browser_sites.dart';
 import 'services/download_options.dart';
 import 'services/error_mapper.dart';
 import 'services/innertube.dart';
+import 'services/direct_download.dart';
 import 'services/queue_manager.dart';
 import 'services/share_service.dart';
 import 'services/storage_service.dart';
@@ -1985,12 +1986,68 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       // الترجمة جوّه الفيديو محتاجة معرّف الفيديو لو حصلت إعادة محاولة.
       videoId: youtubeVideoId(_lastUrl),
       embedSubtitle: embedSubtitle && subtitle != null,
+      // صف من رد InnerTube: رابط الفيديو ورابط الصوت بيتحفظوا مع العنصر،
+      // فالتنزيل بيمشي على مسار الدمج حتى بعد إعادة تشغيل التطبيق.
+      playUrl: option.playUrl,
+      audioUrl: audioRowFor(media.formats)?.playUrl,
     );
     // العنصر بيتضاف في آخر القائمة، فترتيب القائمة هو ترتيب الطابور.
     setState(() => _downloads.add(item));
     _persistHistory();
     // الطابور بيقرر: لو فيه مكان بيبدأ فورًا، وإلا بيفضل «في الانتظار».
     _pumpQueue();
+  }
+
+  /// تنزيل صف من رد InnerTube: فيديو + صوت + دمج + نشر في المكتبة.
+  ///
+  /// التقدّم بيوصل على نفس قناة المحرك بنفس رقم العملية، فالصف في شاشة
+  /// التنزيلات بيتحرّك زي أي تنزيل تاني من غير أي كود إضافي في الواجهة.
+  Future<void> _runMerged(DownloadItem item, FormatOption option, String playUrl) async {
+    final jobId = 'merged-${DateTime.now().microsecondsSinceEpoch}';
+    setState(() {
+      item.id = jobId;
+      item.phase = DownloadPhase.running;
+      item.percent = 0;
+      item.message = null;
+    });
+    _persistHistory();
+    try {
+      final path = await _service.downloadMerged(
+        videoUrl: playUrl,
+        audioUrl: item.audioUrl,
+        title: item.title,
+        quality: option.label,
+        jobId: jobId,
+        audio: item.isAudio,
+      );
+      if (!mounted) return;
+      setState(() {
+        item.phase = DownloadPhase.done;
+        item.percent = 100;
+        item.savedPath = path;
+        item.speedBytesPerSecond = null;
+        item.etaSeconds = null;
+      });
+      _persistHistory();
+      _pumpQueue();
+    } on YtdlpUnavailable catch (error) {
+      if (!mounted) return;
+      setState(() {
+        item.phase = DownloadPhase.failed;
+        item.message = error.message;
+        item.percent = 0;
+      });
+      _persistHistory();
+      _pumpQueue();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        item.phase = DownloadPhase.failed;
+        item.message = 'مش قادر أنزّل الجودة دي دلوقتي. جرّب تاني.';
+      });
+      _persistHistory();
+      _pumpQueue();
+    }
   }
 
   /// الحجم المتوقع للطلب: فيديو + صوت، لأن الدمج بيكتب الاتنين الأول.
@@ -2028,6 +2085,16 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       if (item.subtitle != null && !item.extras.any((option) => option.key == '--write-subs'))
         ...subtitleOptions(item.subtitle!),
     ];
+    // صف جاي من رد InnerTube (مفيش formatId): مسار مختلف تمامًا — تنزيل
+    // الفيديو والصوت ودمجهم بـffmpeg، بدل ما المحرك يستخرج كل حاجة من جديد.
+    final playUrl = item.playUrl;
+    if ((item.formatId == null || item.formatId!.isEmpty) &&
+        playUrl != null &&
+        playUrl.isNotEmpty &&
+        !item.isDemo) {
+      await _runMerged(item, option, playUrl);
+      return;
+    }
     try {
       final jobId = await _service.startDownload(
         url: item.url ?? _lastUrl,

@@ -78,20 +78,11 @@ void main() {
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
 
-    // مفيش صف «شاهد دلوقتي» القديم، وفيه صف تجهيز بيقول إنه أسرع جودة.
-    expect(find.textContaining('شاهد دلوقتي'), findsOneWidget);
-    expect(find.text('شاهد دلوقتي (أسرع جودة)'), findsOneWidget);
-    expect(find.text('1280p'), findsWidgets);
-
-    await tester.tap(find.textContaining('شاهد دلوقتي'));
-    await tester.pump();
-    await tester.pump();
-    await tester.pumpAndSettle();
-
-    // أقل جودة فيديو من غير صوت هي اللي اتطلبت.
-    expect(started.length, 1);
-    expect(started.first.height, 720);
-    expect(find.textContaining('مش عارف أجهّز'), findsOneWidget);
+    // الشيت بقى شيت تنزيل: مفيش صف مشاهدة ولا تجهيز جوّاه، والزرار
+    // بيتكلم عن تنزيل بس.
+    expect(find.textContaining('شاهد دلوقتي'), findsNothing);
+    expect(started, isEmpty);
+    expect(find.textContaining('تنزيل'), findsWidgets);
   });
 
   testWidgets('من غير تجهيز متاح: مفيش صف وهمي', (tester) async {

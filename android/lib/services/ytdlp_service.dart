@@ -118,6 +118,28 @@ String? _failureKind(PlatformException error) {
   return null;
 }
 
+/// جملة واحدة مفهومة لفشل تنزيل صف من رد InnerTube.
+///
+/// الأكواد دي جاية من `downloadMerged` في الـplugin: 403/410 على أي مسار،
+/// دمج فشل، مفيش مساحة، إلغاء. الجمل هنا عربية بسيطة، والكود التقني بيقعد
+/// في سطر الأثر بس.
+String mergedDownloadMessage(String? code) {
+  switch (code) {
+    case 'TOKEN_BLOCKED':
+      return 'الرابط ده انتهى. افتح الفيديو تاني وجرّب.';
+    case 'MERGE_FAILED':
+      return 'التنزيل خلص بس الملف ماجمعش. جرّب تاني.';
+    case 'NO_SPACE':
+      return 'مفيش مساحة كفاية على الجهاز.';
+    case 'CANCELLED':
+      return 'التنزيل اتوقف.';
+    case 'BAD_ARGS':
+      return 'الجودة دي مش جاهزة للتنزيل.';
+    default:
+      return 'مش قادر أنزّل الجودة دي دلوقتي. جرّب تاني.';
+  }
+}
+
 /// الجسر الوحيد بين الواجهة والمحرك (youtubedl-android على جانب Kotlin).
 ///
 /// كل الدوال تمر عبر قناة واحدة باسم safi/ytdlp، والتقدّم عبر قناة أحداث.
@@ -247,6 +269,47 @@ class YtdlpService {
       return 'demo-${DateTime.now().millisecondsSinceEpoch}';
     } on PlatformException catch (error) {
       throw YtdlpUnavailable(error.message ?? 'تعذّر بدء التنزيل.');
+    }
+  }
+
+  /// تنزيل صف جاي من رد InnerTube: مسار الفيديو ومسار الصوت، دمج بـffmpeg،
+  /// ونشر في المكتبة (Movies/Safi أو Music/Safi).
+  ///
+  /// بيرجّع المسار المنشور. الفشل بيرمي [YtdlpUnavailable] بجملة عربية من
+  /// [mergedDownloadMessage]، والكود التقني بيفضل في `kind` للأثر.
+  Future<String> downloadMerged({
+    required String videoUrl,
+    String? audioUrl,
+    required String title,
+    required String quality,
+    required String jobId,
+    bool audio = false,
+  }) async {
+    if (_demo) return 'demo-${DateTime.now().millisecondsSinceEpoch}';
+    try {
+      final path = await _channel.invokeMethod<String>('downloadMerged', {
+        'videoUrl': videoUrl,
+        'audioUrl': audioUrl,
+        'title': title,
+        'quality': quality,
+        'jobId': jobId,
+        'audio': audio,
+      });
+      if (path == null || path.trim().isEmpty) {
+        throw const YtdlpUnavailable(
+          'التنزيل خلص بس الملف ماتحفظش. جرّب تاني.',
+          kind: 'MERGE_FAILED',
+        );
+      }
+      return path;
+    } on MissingPluginException {
+      _demo = true;
+      return 'demo-${DateTime.now().millisecondsSinceEpoch}';
+    } on PlatformException catch (error) {
+      throw YtdlpUnavailable(
+        mergedDownloadMessage(error.code),
+        kind: error.code,
+      );
     }
   }
 

@@ -135,14 +135,26 @@ class InnerTubePlayer {
 class InnerTube {
   InnerTube({
     InnerTubeTransport? transport,
-    this.timeout = const Duration(seconds: 5),
+    this.timeout = const Duration(seconds: 10),
+    this.playerBudget = const Duration(seconds: 20),
     this.ttl = const Duration(minutes: 10),
   }) : _transportOverride = transport;
 
   final InnerTubeTransport? _transportOverride;
 
   InnerTubeTransport get _transport => _transportOverride ?? _httpTransport;
+  /// مهلة النداء الواحد.
+  ///
+  /// كانت ٥ ثواني، وده كان بيحوّل شبكة بطيئة لفشل كامل: في تقرير الجهاز
+  /// نفس طلب ANDROID خلّص TimeoutException عند 5002ms، وبعد دقيقة نفس
+  /// العميل رد status=OK في 1623ms. ١٠ ثواني بتغطي الفرق من غير ما النداء
+  /// يفضل معلّق.
   final Duration timeout;
+
+  /// سقف المرحلة كلها (كل العملاء مع بعض). من غيره، عميلين بمهلة ١٠ ثواني
+  /// يعني ٢٠ ثانية انتظار قبل «مفيش عميل رد» — أطول من المحرك نفسه.
+  final Duration playerBudget;
+
   final Duration ttl;
 
   final Map<String, (DateTime, Object)> _cache = <String, (DateTime, Object)>{};
@@ -391,7 +403,20 @@ class InnerTube {
     }
     trace.log('subtitle', 'SUBTITLE_INNERTUBE_BEGIN', fields: <String, String>{'source': 'innertube'});
     final visitor = await ensureVisitorData();
+    // سقف زمني للمرحلة: كل عميل بياخد الباقي من المهلة، ومش بنبدأ عميل
+    // جديد بعد ما الوقت يخلص.
+    final deadline = DateTime.now().add(playerBudget);
     for (final client in const <String>['ANDROID', 'ANDROID_VR']) {
+      final remaining = deadline.difference(DateTime.now());
+      if (remaining <= Duration.zero) {
+        trace.log('quality', 'QUALITY_INNERTUBE_END', fields: <String, String>{
+          'client': client,
+          'ok': '0',
+          'error': 'budget',
+        }, traceId: started);
+        continue;
+      }
+      final clientTimeout = remaining < timeout ? remaining : timeout;
       // اللي بنبعته: اسم العميل، نسخته، رقم الهيدر، وهل الهيدرات المهمة
       // متحطة. مفيش قيم سرية هنا (مفتاح الـAPI بنقول موجود ولا لأ بس).
       final clientCtx = clientContext(client, visitorData: visitor);
@@ -422,7 +447,7 @@ class InnerTube {
           path: _playerPath,
           client: client,
           body: body,
-        )).timeout(timeout);
+        )).timeout(clientTimeout);
         final playability = describePlayability(text);
         trace.log(
           'quality',

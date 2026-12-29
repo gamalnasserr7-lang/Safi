@@ -296,6 +296,8 @@ class YtdlpPlugin(
             "probe" -> probe(call, result)
             // تشخيص رابط ميديا فشل المشغّل فيه (طلب واحد صغير، مش مسار تشغيل).
             "probeStream" -> probeStream(call, result)
+            // تنزيل صف من رد InnerTube: مسارين + دمج بـffmpeg + نشر.
+            "downloadMerged" -> downloadMerged(call, result)
             "download" -> download(call, result)
             "cancel" -> cancel(call.argument<String>("jobId"), result)
             // إلغاء الفحص الشغّال من زرار «إلغاء» في بلوك الانتظار: بيقتل
@@ -1126,6 +1128,191 @@ class YtdlpPlugin(
                     )
                 )
             }
+        }
+    }
+
+    /// تنزيل صف من رد InnerTube: الفيديو والصوت على نفس الاتصال، دمج
+    /// بـffmpeg (نسخ بدون إعادة ترميز)، ونشر في MediaStore.
+    ///
+    /// ليه: رد /player بيدّي الصورة والصوت منفصلين. صف الجودة في الشيت معناه
+    /// «ملف فيه صوت وصورة»، فلازم المسارين يتنزّلوا ويتدمجوا. ffmpeg محزوم
+    /// جوّه التطبيق واتأكد شغّال على الجهاز.
+    ///
+    /// أكواد الفشل للواجهة: TOKEN_BLOCKED (403/410 على أي مسار)،
+    /// MERGE_FAILED، NO_SPACE، IO_ERROR، CANCELLED.
+    private fun downloadMerged(call: MethodCall, result: MethodChannel.Result) {
+        val videoUrl = call.argument<String>("videoUrl")
+        val audioUrl = call.argument<String>("audioUrl")
+        val title = call.argument<String>("title") ?: ""
+        val quality = call.argument<String>("quality") ?: ""
+        val jobId = call.argument<String>("jobId") ?: UUID.randomUUID().toString()
+        val audioOnly = call.argument<Boolean>("audio") ?: false
+        if (videoUrl.isNullOrBlank()) {
+            result.error("BAD_ARGS", "مفيش رابط فيديو.", null)
+            return
+        }
+        if (!audioOnly && audioUrl.isNullOrBlank()) {
+            result.error("BAD_ARGS", "مفيش مسار صوت يندمج مع الفيديو.", null)
+            return
+        }
+        worker.execute {
+            val dir = File(File(context.cacheDir, "merged"), jobId)
+            try {
+                dir.mkdirs()
+                val videoFile = File(dir, "video.bin")
+                // التقدّم: الفيديو لحد ٧٠٪، الصوت لحد ٩٠٪، والدمج ١٠٠٪.
+                if (!audioOnly) {
+                    fetchStream(videoUrl, videoFile, jobId, 0.0, 70.0)
+                    val audioFile = File(dir, "audio.bin")
+                    fetchStream(audioUrl!!, audioFile, jobId, 70.0, 90.0)
+                    emit(mapOf("jobId" to jobId, "status" to "merging", "percent" to 90.0))
+                    val merged = File(dir, mergedName(title, quality))
+                    mergeWithFfmpeg(videoFile, audioFile, merged)
+                    val published = MediaStoreSaver.publish(context, merged, isAudio = false)
+                    // `files` مطلوبة: الواجهة بتاخد منها مسار الملف المحفوظ.
+                    emit(
+                        mapOf(
+                            "jobId" to jobId,
+                            "status" to "done",
+                            "percent" to 100.0,
+                            "files" to listOf(published),
+                        )
+                    )
+                    mainHandler.post { result.success(published) }
+                    return@execute
+                }
+                // تاب الصوت: مسار واحد بس، ومكانه Music/Safi.
+                fetchStream(videoUrl, videoFile, jobId, 0.0, 95.0)
+                val audioOut = File(dir, mergedName(title, quality).removeSuffix(".mp4") + ".m4a")
+                if (!videoFile.renameTo(audioOut)) {
+                    videoFile.copyTo(audioOut, overwrite = true)
+                }
+                val published = MediaStoreSaver.publish(context, audioOut, isAudio = true)
+                emit(
+                    mapOf(
+                        "jobId" to jobId,
+                        "status" to "done",
+                        "percent" to 100.0,
+                        "files" to listOf(published),
+                    )
+                )
+                mainHandler.post { result.success(published) }
+            } catch (t: Throwable) {
+                val code = when {
+                    stoppedJobs[jobId] != null -> "CANCELLED"
+                    t is TokenBlockedException -> "TOKEN_BLOCKED"
+                    t is MergeFailedException -> "MERGE_FAILED"
+                    isNoSpace(t) -> "NO_SPACE"
+                    else -> "IO_ERROR"
+                }
+                mainHandler.post { result.error(code, describe(t), null) }
+            } finally {
+                try {
+                    dir.deleteRecursively()
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    private class TokenBlockedException(message: String) : Exception(message)
+
+    private class MergeFailedException(message: String) : Exception(message)
+
+    private fun isNoSpace(t: Throwable): Boolean {
+        val text = (t.message ?: "") + " " + (t.cause?.message ?: "")
+        return text.contains("ENOSPC", ignoreCase = true) || text.contains("No space", ignoreCase = true)
+    }
+
+    /// اسم الملف الناتج: العنوان والجودة، من غير حروف يرفضها التخزين.
+    private fun mergedName(title: String, quality: String): String {
+        val clean = title.replace(Regex("[\\\\/:*?\"<>|\n\r\t]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .ifEmpty { "فيديو" }
+        val base = if (clean.length <= 80) clean else clean.substring(0, 80).trim()
+        val label = quality.trim()
+        return if (label.isEmpty()) "$base.mp4" else "$base $label.mp4"
+    }
+
+    /// تنزيل مسار واحد على ملف، بتقدّم محوّل للمدى [from, to].
+    private fun fetchStream(url: String, target: File, jobId: String, from: Double, to: Double) {
+        var connection: HttpURLConnection? = null
+        try {
+            connection = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 15_000
+                readTimeout = 20_000
+                instanceFollowRedirects = true
+                requestMethod = "GET"
+            }
+            val status = connection.responseCode
+            if (status == 403 || status == 410) {
+                throw TokenBlockedException("HTTP $status")
+            }
+            if (status !in 200..299) {
+                throw IllegalStateException("HTTP $status")
+            }
+            val total = connection.getHeaderField("Content-Length")?.toLongOrNull() ?: 0L
+            var written = 0L
+            connection.inputStream.use { input ->
+                target.outputStream().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    var lastPercent = -1
+                    while (true) {
+                        if (stoppedJobs[jobId] != null) throw IllegalStateException("cancelled")
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        output.write(buffer, 0, read)
+                        written += read
+                        if (total > 0) {
+                            val share = written.toDouble() / total.toDouble()
+                            val percent = (from + (to - from) * share).coerceIn(0.0, 100.0)
+                            val rounded = percent.toInt()
+                            if (rounded != lastPercent) {
+                                lastPercent = rounded
+                                emit(
+                                    mapOf(
+                                        "jobId" to jobId,
+                                        "status" to "downloading",
+                                        "percent" to percent,
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (written <= 0L) throw IllegalStateException("ملف فاضي")
+        } finally {
+            try {
+                connection?.disconnect()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    /// دمج المسارين: نسخ بدون إعادة ترميز، والـmoov قدام.
+    private fun mergeWithFfmpeg(video: File, audio: File, output: File) {
+        val ffmpeg = ffmpegBinary() ?: throw MergeFailedException("ffmpeg مش جاهز")
+        val process = ProcessBuilder(
+            ffmpeg.absolutePath,
+            "-y",
+            "-i", video.absolutePath,
+            "-i", audio.absolutePath,
+            "-map", "0:v:0",
+            "-map", "1:a:0",
+            "-c", "copy",
+            "-movflags", "+faststart",
+            output.absolutePath,
+        ).redirectErrorStream(true).start()
+        val log = try {
+            process.inputStream.bufferedReader().use { it.readText() }
+        } catch (_: Throwable) {
+            ""
+        }
+        val code = process.waitFor()
+        if (code != 0 || !output.exists() || output.length() < 1024L) {
+            throw MergeFailedException("ffmpeg exit=$code " + Redact.text(log).take(160))
         }
     }
 

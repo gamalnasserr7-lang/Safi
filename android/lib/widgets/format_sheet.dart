@@ -1,17 +1,15 @@
 import 'dart:async';
-import '../services/quality_rows.dart';
+import '../services/direct_download.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../format_utils.dart';
 import '../models/models.dart';
-import '../screens/player_screen.dart';
 import '../services/download_options.dart';
 import '../services/subtitles.dart';
 import '../services/transcript_api.dart';
 import '../services/title_clean.dart';
-import '../services/watch_prepare.dart';
 import '../services/ytdlp_service.dart';
 import '../theme/app_theme.dart';
 import 'busy_cancel.dart';
@@ -64,12 +62,6 @@ Future<void> showFormatSheet({
   bool seeded = false;
   StateSetter? refresh;
 
-  /// صف جاي من رد InnerTube: عنده رابط تشغيل بس، ومفيش formatId للمحرك.
-  bool isFastRow(FormatOption? option) =>
-      option != null &&
-      (option.formatId == null || option.formatId!.isEmpty) &&
-      (option.playUrl ?? '').isNotEmpty;
-
   // خيارات إضافية بتتبني في دوال نقية في download_options.dart.
   bool trimOpen = false;
   // الترجمة: مفتاح في الشيت، مقفول افتراضيًا. القايمة بتتبني من اللي الفيديو
@@ -117,13 +109,6 @@ Future<void> showFormatSheet({
   // فيبان كأن الصفوف بتقول حاجة والزرار بيقول حاجة تانية.
   bool videoAll = false;
   const int videoShown = 4;
-  // المستخدم اختار جودة بنفسه (دوس على صف)؟ ساعتها صف المشاهدة بيمشي على
-  // اختياره، بدل ما يختار هو أسرع جودة لوحده.
-  bool picked = false;
-  // حالة التجهيز للمشاهدة: بيتجهّز دلوقتي، نسبته، وخطأه لو فشل.
-  bool preparing = false;
-  double? preparePercent;
-  String? prepareError;
   final fromController = TextEditingController();
   final toController = TextEditingController();
 
@@ -363,7 +348,9 @@ Future<void> showFormatSheet({
           audio = live.formats.where((f) => f.kind == FormatKind.audio).toList();
           // تاب الفيديو: أربع جودات معروفة بالكتير، جودة واحدة لكل ارتفاع.
           // قبل كده كان بياخد كل صف رجع (عشرين صف، نفس الجودة WEBM وMP4).
-          video = topVideoRows(live.formats);
+          // الجودات اللي هتتعرض: أربع معروفة، وبس اللي ينفع يتنزّل فعلًا
+          // (فيديو + صوت يندمجوا). اللي مش هيتسلّم مايظهرش.
+          video = deliverableVideoRows(live.formats);
           hasBoth = video.isNotEmpty && audio.isNotEmpty;
           if (!seeded) {
             seeded = true;
@@ -384,15 +371,6 @@ Future<void> showFormatSheet({
             selected = video.isNotEmpty ? video.first : (audio.isNotEmpty ? audio.first : null);
           }
           final limitedNow = live.limited;
-          // الستريم اللي جواه صوت هو الوحيد اللي يتشغّل لوحده. لو مفيش،
-          // الصف مايظهرش خالص بدل ما يظهر زرار مايعملش حاجة.
-          final playable = video.where((f) => f.hasAudio && (f.playUrl ?? '').isNotEmpty).firstOrNull;
-          // نفس المصدر اللي هيشتغل فعلًا لما يدوس الصف: بنسمّي جودته في
-          // الصف نفسه بدل «جودة أقل» المبهمة.
-          final watchSource = watchSourceFor(video);
-          final watchTarget = picked && selected != null && selected!.kind == FormatKind.video
-              ? selected
-              : watchSource;
           final trimError = trimProblem(
             fromController.text,
             toController.text,
@@ -506,9 +484,6 @@ Future<void> showFormatSheet({
                           audio: tab == FormatKind.audio,
                           onChanged: (isAudio) => setSheetState(() {
                             tab = isAudio ? FormatKind.audio : FormatKind.video;
-                            // تغيير التاب مش اختيار جودة، فصف المشاهدة بيرجع
-                            // لأسرع جودة بدل ما يورث اختيار قديم.
-                            picked = false;
                             final list = isAudio ? audio : video;
                             // اختيار افتراضي لأول خيار في التاب اللي اتفتح،
                             // عشان زرار التأكيد مايبقاش فاضي.
@@ -517,167 +492,6 @@ Future<void> showFormatSheet({
                               selected = list.first;
                             }
                           }),
-                        ),
-                      ),
-                    if (playable == null && onPrepareWatch != null && watchTarget != null)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            InkWell(
-                              borderRadius: BorderRadius.circular(14),
-                              onTap: preparing
-                                  ? null
-                                  : () async {
-                                      // نفس قاعدة كارت الفيديو: أصغر جودة من
-                                      // غير صوت = أسرع تجهيز.
-                                      final source = watchTarget;
-                                      // صف InnerTube: الرابط جاهز، مفيش حاجة
-                                      // نجهّزها — بنشغّله على طول.
-                                      if (isFastRow(source) && onPlayDirect != null) {
-                                        final url = source.playUrl!;
-                                        Navigator.of(context).pop();
-                                        await onPlayDirect(url, source.label);
-                                        return;
-                                      }
-                                      setSheetState(() {
-                                        preparing = true;
-                                        preparePercent = null;
-                                        prepareError = null;
-                                      });
-                                      try {
-                                        final path = await onPrepareWatch(source, (percent) {
-                                          if (!context.mounted) return;
-                                          setSheetState(() => preparePercent = percent);
-                                        });
-                                        if (!context.mounted) return;
-                                        final nav = Navigator.of(context);
-                                        nav.pop();
-                                        nav.push(
-                                          MaterialPageRoute<void>(
-                                            builder: (_) => PlayerScreen(
-                                              title: live.title,
-                                              url: path,
-                                              quality: source.label,
-                                              subtitles: live.subtitles,
-                                              isLocal: true,
-                                              visitorData: visitorData,
-                                            ),
-                                          ),
-                                        );
-                                      } on WatchPrepareError catch (error) {
-                                        if (!context.mounted) return;
-                                        setSheetState(() {
-                                          preparing = false;
-                                          preparePercent = null;
-                                          prepareError = error.message;
-                                        });
-                                      } catch (_) {
-                                        if (!context.mounted) return;
-                                        setSheetState(() {
-                                          preparing = false;
-                                          preparePercent = null;
-                                          prepareError = watchPrepareFailure;
-                                        });
-                                      }
-                                    },
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-                                decoration: BoxDecoration(
-                                  color: SafiColors.gold.withValues(alpha: 0.09),
-                                  borderRadius: BorderRadius.circular(14),
-                                ),
-                                child: Row(
-                                  children: [
-                                    const Icon(Icons.play_circle_outline, size: 19, color: SafiColors.gold),
-                                    const SizedBox(width: 9),
-                                    Expanded(
-                                      child: Text(
-                                        preparing
-                                            ? watchPrepareLabel(preparePercent)
-                                            : watchRowTitle(picked: picked),
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w700,
-                                          color: SafiColors.gold,
-                                        ),
-                                      ),
-                                    ),
-                                    Text(
-                                      watchRowMeta(watchTarget.label, preparing: preparing),
-                                      style: SafiText.meta.copyWith(fontSize: 11),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            if (preparing) ...[
-                              const SizedBox(height: 6),
-                              LinearProgressIndicator(
-                                minHeight: 3,
-                                value: preparePercent == null ? null : (preparePercent! / 100).clamp(0, 1),
-                                backgroundColor: SafiColors.surfaceAlt,
-                                valueColor: const AlwaysStoppedAnimation<Color>(SafiColors.gold),
-                              ),
-                            ],
-                            if (prepareError != null) ...[
-                              const SizedBox(height: 6),
-                              Text(
-                                prepareError!,
-                                style: SafiText.meta.copyWith(color: SafiColors.red),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    if (playable != null)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(14),
-                          onTap: () {
-                            final nav = Navigator.of(context);
-                            nav.pop();
-                            nav.push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => PlayerScreen(
-                                  title: live.title,
-                                  url: playable.playUrl!,
-                                  quality: playable.label,
-                                  subtitles: live.subtitles,
-                                  visitorData: visitorData,
-                                ),
-                              ),
-                            );
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-                            decoration: BoxDecoration(
-                              color: SafiColors.gold.withValues(alpha: 0.09),
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            child: Row(
-                              children: [
-                                const Icon(Icons.play_circle_outline, size: 19, color: SafiColors.gold),
-                                const SizedBox(width: 9),
-                                Expanded(
-                                  child: Text(
-                                    'شاهد دلوقتي',
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w700,
-                                      color: SafiColors.gold,
-                                    ),
-                                  ),
-                                ),
-                                Text(
-                                  watchRowMeta(playable.label),
-                                  style: SafiText.meta.copyWith(fontSize: 11),
-                                ),
-                              ],
-                            ),
-                          ),
                         ),
                       ),
                     Flexible(
@@ -699,7 +513,6 @@ Future<void> showFormatSheet({
                                 selected: option.id == selected?.id,
                                 onTap: () => setSheetState(() {
                                   selected = option;
-                                  picked = option.kind == FormatKind.video;
                                 }),
                               ),
                             if (shown.length > videoShown)
@@ -885,12 +698,10 @@ Future<void> showFormatSheet({
                       ),
                     ),
                     ],
-                    // صف من رد InnerTube (مفيش formatId): مفيش زرار خالص.
-                    // زرار مطفي بيفضل شكله زرار وبيشد الدوسة، وبعدها يقول
-                    // للمستخدم إن التطبيق بايظ — وأي كلام بيشرح الحد ده
-                    // بيزوّد المشكلة. الشيت هنا شيت تنزيل: يا زرار حقيقي،
-                    // يا مفيش زرار.
-                    if (!pending && !(selected != null && isFastRow(selected)))
+                    // الشيت شيت تنزيل: كل صف ظاهر ليه زرار تنزيل حقيقي.
+                    // صفوف رد InnerTube بتتنزّل مسارين وتتدمج، واللي مش هيتسلّم
+                    // مايتعرضش أصلًا (deliverableVideoRows).
+                    if (!pending)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
                       child: _ConfirmButton(

@@ -1162,6 +1162,9 @@ class YtdlpPlugin(
         val quality = call.argument<String>("quality") ?: ""
         val jobId = call.argument<String>("jobId") ?: UUID.randomUUID().toString()
         val audioOnly = call.argument<Boolean>("audio") ?: false
+        // «تجهيز للمشاهدة»: نفس الدمج، بس الناتج بيفضل في الكاش ويتشغّل من
+        // التطبيق بدل ما يتنشر في المكتبة.
+        val prepareOnly = call.argument<Boolean>("prepareOnly") ?: false
         // الرفض ده بيحصل قبل ما العامل يبدأ، فمن غير السطور دي الفشل كان
         // بيبان «واقف» من غير أي أثر في التقرير.
         if (videoUrl.isNullOrBlank()) {
@@ -1217,6 +1220,25 @@ class YtdlpPlugin(
                         throw MergeFailedException("الدمج فشل: mux=" + (directMuxers[jobId] ?: "none"))
                     }
                     lastStage = "merged: mux (" + (directMuxers[jobId] ?: "?") + ")"
+                    if (prepareOnly) {
+                        lastStage = "merged: prepared"
+                        emit(
+                            mapOf(
+                                "jobId" to jobId,
+                                "status" to "done",
+                                "percent" to 100.0,
+                                "files" to listOf(merged.absolutePath),
+                            )
+                        )
+                        recordAttempt(
+                            client = "merged",
+                            ms = System.currentTimeMillis() - startedAt,
+                            outcome = "ok prepared",
+                            reason = lastSelector + " mux=" + (directMuxers[jobId] ?: "?"),
+                        )
+                        mainHandler.post { result.success(merged.absolutePath) }
+                        return@execute
+                    }
                     lastStage = "merged: publish"
                     val published = MediaStoreSaver.publish(context, merged, isAudio = false)
                     // `files` مطلوبة: الواجهة بتاخد منها مسار الملف المحفوظ.

@@ -3,6 +3,7 @@
 library;
 
 import '../models/models.dart';
+import 'direct_download.dart';
 
 /// خطأ التجهيز، بجملة واحدة تتعرض للمستخدم.
 class WatchPrepareError implements Exception {
@@ -22,7 +23,8 @@ String watchPrepareLabel(double? percent) {
 }
 
 /// جملة الفشل: بتقول إن التجهيز ماحصلش، وبترجّع المستخدم للتنزيل.
-const String watchPrepareFailure = 'مش عارف أجهّز نسخة تتشاف. نزّله من القايمة تحت وشوفه من المكتبة.';
+const String watchPrepareFailure =
+    'مش عارف أجهّز نسخة تتشاف. نزّله من القايمة تحت وشوفه من المكتبة.';
 
 /// الجودة اللي بنشغّل بيها على طول لما المستخدم يدوس على علامة التشغيل.
 ///
@@ -30,7 +32,9 @@ const String watchPrepareFailure = 'مش عارف أجهّز نسخة تتشاف
 /// بسرعة؛ ولو مفيش غير ستريم فيه صوت بنستخدمه زي ما هو. لو مفيش أي فيديو
 /// خالص بنرجّع null والواجهة تقول كده بدل ما تعلّق.
 FormatOption? watchSourceFor(List<FormatOption> formats) {
-  final video = formats.where((option) => option.kind == FormatKind.video).toList();
+  final video = formats
+      .where((option) => option.kind == FormatKind.video)
+      .toList();
   if (video.isEmpty) return null;
   final videoOnly = video.where((option) => !option.hasAudio).toList()
     ..sort((a, b) => (a.height ?? 0).compareTo(b.height ?? 0));
@@ -150,8 +154,27 @@ class WatchJobGate {
     _inflight[key] = future;
     // التنضيف على نسخة مستقلة: لو المهمة فشلت، الفشل بيوصل للمستدعي الحقيقي
     // مرة واحدة، والنسخة دي بتبلعها بدل ما تطلع كاستثناء غير ملتقط.
-    future.whenComplete(() {
-      if (identical(_inflight[key], future)) _inflight.remove(key);
-    }).then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    future
+        .whenComplete(() {
+          if (identical(_inflight[key], future)) _inflight.remove(key);
+        })
+        .then<void>((_) {}, onError: (Object _, StackTrace _) {});
   }
+}
+
+/// الصف اللي يتجهّز للمشاهدة من غير المحرك: فيديو وصوت بروابط تشغيل.
+///
+/// لو الاتنين موجودين، التجهيز بيبقى تنزيل مسارين ودمجهم بالموكسر (ثواني).
+/// غير كده بنرجع null والمحرك هو اللي بيجهّز، وده اللي كان بياخد ١٤٢ ثانية.
+({String video, String audio})? watchMergeTarget(
+  FormatOption option,
+  List<FormatOption> formats,
+) {
+  final videoUrl = option.playUrl;
+  if (videoUrl == null || videoUrl.trim().isEmpty) return null;
+  // صف جواه صوت خلاص: مفيش داعي لدمج، بيتشغّل زي ما هو.
+  if (option.hasAudio) return null;
+  final audio = audioRowFor(formats)?.playUrl;
+  if (audio == null || audio.trim().isEmpty) return null;
+  return (video: videoUrl, audio: audio);
 }

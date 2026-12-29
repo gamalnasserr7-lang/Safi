@@ -86,8 +86,8 @@ class DownloadRow extends StatelessWidget {
           color: failed
               ? const Color(0x66E0736B)
               : active
-                  ? SafiColors.gold.withValues(alpha: 0.34)
-                  : SafiColors.edge,
+              ? SafiColors.gold.withValues(alpha: 0.34)
+              : SafiColors.edge,
         ),
       ),
       padding: const EdgeInsets.fromLTRB(14, 13, 14, 12),
@@ -103,12 +103,19 @@ class DownloadRow extends StatelessWidget {
                 child: GestureDetector(
                   onTap: onDetails,
                   behavior: HitTestBehavior.opaque,
-                  child: _headline(failed: failed, active: active, accent: accent),
+                  child: _headline(
+                    failed: failed,
+                    active: active,
+                    accent: accent,
+                  ),
                 ),
               ),
               if (active) ...[
                 const SizedBox(width: 8),
-                Text('${item.percent.toStringAsFixed(0)}%', style: SafiText.percent),
+                Text(
+                  '${item.percent.toStringAsFixed(0)}%',
+                  style: SafiText.percent,
+                ),
               ],
             ],
           ),
@@ -123,7 +130,9 @@ class DownloadRow extends StatelessWidget {
           // يعرف ليه وقف بدل ما يشوف «فشل» وبس.
           // الجملة بتظهر بس لو فيه حالة حقيقية تتقال. لو مفيش، الصف بيفضل
           // محايد والسبب الخام في صفحة الأدمن.
-          if (failed && ErrorMapper.friendlyTitle(item.message) != null) ...[
+          if (failed &&
+              (item.friendlyMessage ||
+                  ErrorMapper.friendlyTitle(item.message) != null)) ...[
             const SizedBox(height: 10),
             _errorBox(context),
           ],
@@ -134,15 +143,23 @@ class DownloadRow extends StatelessWidget {
     );
   }
 
-  Widget _headline({required bool failed, required bool active, required Color accent}) {
+  Widget _headline({
+    required bool failed,
+    required bool active,
+    required Color accent,
+  }) {
     final (label, color) = switch (item.phase) {
       DownloadPhase.queued => ('في الانتظار', SafiColors.muted),
       DownloadPhase.running => ('بينزل', SafiColors.gold),
       DownloadPhase.paused => ('متوقف', SafiColors.gold),
       DownloadPhase.done => ('تم', SafiColors.green),
-      DownloadPhase.failed => ErrorMapper.friendlyTitle(item.message) == null
-          ? ('متوقف', SafiColors.muted)
-          : ('فشل', SafiColors.red),
+      // فشل بجملة جاهزة (تنزيل مباشر): بنقول «فشل» وبنعرض الجملة، بدل ما
+      // الصف يفضل «متوقف» من غير سبب.
+      DownloadPhase.failed =>
+        (item.friendlyMessage ||
+                ErrorMapper.friendlyTitle(item.message) != null)
+            ? ('فشل', SafiColors.red)
+            : ('متوقف', SafiColors.muted),
       DownloadPhase.cancelled => ('ملغي', SafiColors.muted),
     };
 
@@ -166,7 +183,11 @@ class DownloadRow extends StatelessWidget {
               ),
               child: Text(
                 label,
-                style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: color),
+                style: TextStyle(
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w700,
+                  color: color,
+                ),
               ),
             ),
             // الترجمة اللي نزلت مع الملف: شيب صغير جنب حالة التنزيل، مش
@@ -182,11 +203,19 @@ class DownloadRow extends StatelessWidget {
                 child: const Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.subtitles_outlined, size: 10, color: SafiColors.gold),
+                    Icon(
+                      Icons.subtitles_outlined,
+                      size: 10,
+                      color: SafiColors.gold,
+                    ),
                     SizedBox(width: 3),
                     Text(
                       'الترجمة معاها',
-                      style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: SafiColors.gold),
+                      style: TextStyle(
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w700,
+                        color: SafiColors.gold,
+                      ),
                     ),
                   ],
                 ),
@@ -198,7 +227,9 @@ class DownloadRow extends StatelessWidget {
                 _statusLine(),
                 maxLines: _statusLines,
                 overflow: TextOverflow.ellipsis,
-                style: SafiText.meta.copyWith(color: failed ? const Color(0xFFE8A0A0) : SafiColors.muted),
+                style: SafiText.meta.copyWith(
+                  color: failed ? const Color(0xFFE8A0A0) : SafiColors.muted,
+                ),
               ),
             ),
           ],
@@ -248,12 +279,24 @@ class DownloadRow extends StatelessWidget {
       ),
       child: Row(
         children: [
-          const Icon(Icons.info_outline_rounded, size: 16, color: SafiColors.red),
+          const Icon(
+            Icons.info_outline_rounded,
+            size: 16,
+            color: SafiColors.red,
+          ),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              ErrorMapper.friendlyTitle(item.message) ?? '',
-              style: const TextStyle(fontSize: 11.5, height: 1.5, color: Color(0xFFFCA5A5)),
+              // جملة الدمج جاهزة للمستخدم زي ما هي؛ وفشل المحرك بيفضل
+              // محايد والسبب الخام في صفحة الأدمن.
+              item.friendlyMessage
+                  ? (item.message ?? '')
+                  : (ErrorMapper.friendlyTitle(item.message) ?? ''),
+              style: const TextStyle(
+                fontSize: 11.5,
+                height: 1.5,
+                color: Color(0xFFFCA5A5),
+              ),
             ),
           ),
         ],
@@ -274,7 +317,12 @@ class DownloadRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          _Small(icon: Icons.stop_rounded, label: 'إلغاء التنزيل', color: SafiColors.muted, onTap: onCancel),
+          _Small(
+            icon: Icons.stop_rounded,
+            label: 'إلغاء التنزيل',
+            color: SafiColors.muted,
+            onTap: onCancel,
+          ),
         ],
       );
     }
@@ -290,7 +338,12 @@ class DownloadRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          _Small(icon: Icons.delete_outline, label: 'حذف من القائمة', color: SafiColors.muted, onTap: onRemove),
+          _Small(
+            icon: Icons.delete_outline,
+            label: 'حذف من القائمة',
+            color: SafiColors.muted,
+            onTap: onRemove,
+          ),
         ],
       );
     }
@@ -306,15 +359,28 @@ class DownloadRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          _Small(icon: Icons.arrow_downward_rounded, label: 'أخّر', color: SafiColors.muted, onTap: onMoveDown),
+          _Small(
+            icon: Icons.arrow_downward_rounded,
+            label: 'أخّر',
+            color: SafiColors.muted,
+            onTap: onMoveDown,
+          ),
           const SizedBox(width: 8),
-          _Small(icon: Icons.delete_outline, label: 'حذف', color: SafiColors.muted, onTap: onRemove),
+          _Small(
+            icon: Icons.delete_outline,
+            label: 'حذف',
+            color: SafiColors.muted,
+            onTap: onRemove,
+          ),
         ],
       );
     }
     if (failed) {
-      // المحاولة بتحصل لوحدها في الخلفية؛ الإعادة اليدوية زرار صغير جنب
-      // الحذف، مش الطريق الأساسي.
+      // الإعادة اليدوية زرار صغير جنب الحذف، مش الطريق الأساسي. ومابيتزرّش
+      // أصلًا لو مفيش رابط محفوظ نعيد بيه: زرار مش بيعمل حاجة أسوأ من
+      // مفيش زرار.
+      final retryable =
+          (item.url?.isNotEmpty == true) || (item.playUrl?.isNotEmpty == true);
       return Row(
         children: [
           Expanded(
@@ -325,8 +391,15 @@ class DownloadRow extends StatelessWidget {
               onTap: onRemove,
             ),
           ),
-          const SizedBox(width: 8),
-          _Small(icon: Icons.refresh_rounded, label: 'إعادة المحاولة', color: SafiColors.gold, onTap: onRetry),
+          if (onRetry != null && retryable) ...[
+            const SizedBox(width: 8),
+            _Small(
+              icon: Icons.refresh_rounded,
+              label: 'إعادة المحاولة',
+              color: SafiColors.gold,
+              onTap: onRetry,
+            ),
+          ],
         ],
       );
     }
@@ -349,10 +422,20 @@ class DownloadRow extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
-                _Small(icon: Icons.ios_share_rounded, label: 'مشاركة', color: SafiColors.muted, onTap: onShare),
+                _Small(
+                  icon: Icons.ios_share_rounded,
+                  label: 'مشاركة',
+                  color: SafiColors.muted,
+                  onTap: onShare,
+                ),
                 const SizedBox(width: 8),
               ],
-              _Small(icon: Icons.folder_open_rounded, label: 'المجلد', color: SafiColors.muted, onTap: onOpenFolder),
+              _Small(
+                icon: Icons.folder_open_rounded,
+                label: 'المجلد',
+                color: SafiColors.muted,
+                onTap: onOpenFolder,
+              ),
             ],
           ),
           // مشغّل تاني على الجهاز: اختيار صريح، مش المسار الأساسي.
@@ -368,7 +451,9 @@ class DownloadRow extends StatelessWidget {
           ],
           // ترجمة لملف نزل خلاص: بتظهر بس لما تكون فيه لغات معروفة ولسه
           // مفيش ترجمة محفوظة، عشان مفيش زرار بيعمل حاجة فاضية.
-          if (onSubtitle != null && item.subtitlePath == null && item.subtitleTracks.isNotEmpty) ...[
+          if (onSubtitle != null &&
+              item.subtitlePath == null &&
+              item.subtitleTracks.isNotEmpty) ...[
             const SizedBox(height: 8),
             _Small(
               icon: Icons.subtitles_outlined,
@@ -403,7 +488,8 @@ class DownloadRow extends StatelessWidget {
     if (item.phase == DownloadPhase.done && item.lowerQuality) {
       return 2;
     }
-    if (item.phase == DownloadPhase.running && (item.updatingEngine || item.merging)) {
+    if (item.phase == DownloadPhase.running &&
+        (item.updatingEngine || item.merging)) {
       return 2;
     }
     return 1;
@@ -444,7 +530,8 @@ class DownloadRow extends StatelessWidget {
         // المكان الحقيقي: مجلد صافي اللي بيبان في الجاليري، أو مساحة
         // التطبيق لو النشر ماحصلش.
         final path = item.savedPath ?? '';
-        final inSafiFolder = path.contains('/Movies/Safi/') ||
+        final inSafiFolder =
+            path.contains('/Movies/Safi/') ||
             path.contains('/Music/Safi/') ||
             path.startsWith('Movies/') ||
             path.startsWith('Music/');
@@ -483,7 +570,10 @@ class _StateBadge extends StatelessWidget {
     return Container(
       width: 34,
       height: 34,
-      decoration: BoxDecoration(color: accent.withValues(alpha: 0.16), shape: BoxShape.circle),
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: 0.16),
+        shape: BoxShape.circle,
+      ),
       child: Icon(icon, size: 18, color: accent),
     );
   }
@@ -505,25 +595,37 @@ class _Primary extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(SafiRadius.small),
-      child: Container(
-        height: 38,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.14),
-          borderRadius: BorderRadius.circular(SafiRadius.small),
-          border: Border.all(color: color.withValues(alpha: 0.42)),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, size: 17, color: color),
-            const SizedBox(width: 6),
-            Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: color)),
-          ],
+    // من غير نداء مفيش زرار شغّال: الإجراء بيبان باهت بدل ما يبان حيّ
+    // ومايعملش حاجة. نفس القاعدة في الإجراء التاني.
+    return Opacity(
+      opacity: onTap == null ? _disabledOpacity : 1,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(SafiRadius.small),
+        child: Container(
+          height: 38,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(SafiRadius.small),
+            border: Border.all(color: color.withValues(alpha: 0.42)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 17, color: color),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: color,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -548,34 +650,46 @@ class _Small extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(SafiRadius.small),
-      child: Container(
-        height: 38,
-        width: wide ? double.infinity : null,
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(SafiRadius.small),
-          border: Border.all(color: color.withValues(alpha: 0.22)),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 15, color: color),
-            const SizedBox(width: 5),
-            Flexible(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: color),
+    // من غير نداء مفيش زرار شغّال: الإجراء بيبان باهت بدل ما يبان حيّ
+    // ومايعملش حاجة. نفس القاعدة في الإجراء التاني.
+    return Opacity(
+      opacity: onTap == null ? _disabledOpacity : 1,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(SafiRadius.small),
+        child: Container(
+          height: 38,
+          width: wide ? double.infinity : null,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(SafiRadius.small),
+            border: Border.all(color: color.withValues(alpha: 0.22)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 15, color: color),
+              const SizedBox(width: 5),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: color,
+                  ),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
 }
+
+/// شفافية الإجراء اللي مالوش نداء: باين إنه مش شغّال، ولسه في مكانه.
+const double _disabledOpacity = 0.38;

@@ -9,11 +9,11 @@ enum FriendlyState { noNetwork, noSpace, videoUnavailable, neutral }
 
 extension FriendlyStateLabel on FriendlyState {
   String? get label => switch (this) {
-        FriendlyState.noNetwork => 'مفيش نت',
-        FriendlyState.noSpace => 'مفيش مساحة',
-        FriendlyState.videoUnavailable => 'الفيديو مش متاح',
-        FriendlyState.neutral => null,
-      };
+    FriendlyState.noNetwork => 'مفيش نت',
+    FriendlyState.noSpace => 'مفيش مساحة',
+    FriendlyState.videoUnavailable => 'الفيديو مش متاح',
+    FriendlyState.neutral => null,
+  };
 }
 
 /// بيحوّل رسالة المحرك الإنجليزية لرسالة عربية قصيرة مع خطوة عملية.
@@ -82,7 +82,8 @@ class ErrorMapper {
     final lower = (raw ?? '').toLowerCase();
     if (networkNeedles.any(lower.contains)) return FriendlyState.noNetwork;
     if (spaceNeedles.any(lower.contains)) return FriendlyState.noSpace;
-    if (unavailableNeedles.any(lower.contains)) return FriendlyState.videoUnavailable;
+    if (unavailableNeedles.any(lower.contains))
+      return FriendlyState.videoUnavailable;
     // مفيش حالة حقيقية نعرفها: الكارت بيفضل محايد من غير أي كلام ضعيف،
     // والسبب الخام بيروح لصفحة الأدمن.
     return FriendlyState.neutral;
@@ -90,4 +91,13 @@ class ErrorMapper {
 
   /// الجملة اللي بتتعرض، أو null لو الحالة محايدة (مفيش كلام على الكارت).
   static String? friendlyTitle(String? raw) => friendlyState(raw).label;
+
+  /// جملة الفشل اللي على الكارت: السبب الحقيقي لو عرفناه، وإلا جملة عامة
+  /// صادقة. الكارت مابيسكتش على فشل أبدًا — السكوت هو اللي خلّى صفوف
+  /// «فشل» تبان واقفة من غير سبب.
+  static const String genericFailure =
+      'مش قادر أنزّل الفيديو ده دلوقتي. جرّب تاني بعد شوية.';
+
+  static String cardSentence(String? raw) =>
+      friendlyTitle(raw) ?? genericFailure;
 }

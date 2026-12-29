@@ -45,6 +45,10 @@ import java.util.concurrent.Executors
  *   destroyProcessById(processId): Boolean
  * وVideoInfo.duration / VideoFormat.height من نوع Int، والحجم اسمه fileSize.
  */
+/// الـUser-Agent اللي media3 بيبعته افتراضيًا (ExoPlayerLibraryInfo).
+/// النسخة من اللي video_player_android بيثبّتها: exoplayerVersion = 1.9.2.
+private const val EXO_PLAYER_USER_AGENT = "ExoPlayerLib/1.9.2"
+
 class YtdlpPlugin(
     private val context: Context,
     messenger: BinaryMessenger,
@@ -1074,6 +1078,10 @@ class YtdlpPlugin(
     /// بيفرّق بين توكن مرفوض ومضيف ميت وصيغة مش مدعومة.
     private fun probeStream(call: MethodCall, result: MethodChannel.Result) {
         val rawUrl = call.argument<String>("url")
+        // مين اللي بيبعت الطلب: ua=ours (زي ما إحنا)، exoplayer (زي ما المشغّل
+        // بيبعت)، none (من غير UA). الفرق بينهم هو اللي بيفسّر ليه السؤال
+        // بيرجّع 206 والمشغّل بيفشل.
+        val ua = call.argument<String>("ua") ?: "ours"
         val url = try {
             UrlValidator.check(rawUrl)
         } catch (error: IllegalArgumentException) {
@@ -1096,6 +1104,11 @@ class YtdlpPlugin(
                     requestMethod = "GET"
                     // بايتين بس: كفاية للحالة والنوع، ومش تنزيل.
                     setRequestProperty("Range", "bytes=0-1")
+                    when (ua) {
+                        "exoplayer" -> setRequestProperty("User-Agent", EXO_PLAYER_USER_AGENT)
+                        "none" -> setRequestProperty("User-Agent", "")
+                        else -> Unit
+                    }
                 }
                 status = connection.responseCode
                 type = connection.contentType ?: ""
@@ -1124,6 +1137,7 @@ class YtdlpPlugin(
                         "bytes" to bytes,
                         "read" to read,
                         "ms" to elapsed,
+                        "ua" to ua,
                         "error" to error,
                     )
                 )
@@ -1147,27 +1161,62 @@ class YtdlpPlugin(
         val quality = call.argument<String>("quality") ?: ""
         val jobId = call.argument<String>("jobId") ?: UUID.randomUUID().toString()
         val audioOnly = call.argument<Boolean>("audio") ?: false
+        // الرفض ده بيحصل قبل ما العامل يبدأ، فمن غير السطور دي الفشل كان
+        // بيبان «واقف» من غير أي أثر في التقرير.
         if (videoUrl.isNullOrBlank()) {
+            lastStage = "merged: failed (BAD_ARGS)"
+            lastErrorText = "videoUrl empty"
+            recordAttempt(
+                client = "merged",
+                ms = 0,
+                outcome = "fail BAD_ARGS",
+                reason = "video url empty",
+            )
             result.error("BAD_ARGS", "مفيش رابط فيديو.", null)
             return
         }
         if (!audioOnly && audioUrl.isNullOrBlank()) {
+            lastStage = "merged: failed (NO_AUDIO_ROW)"
+            lastSelector = "merged video=" + itagOf(videoUrl) + " audio=-"
+            lastErrorText = "audioUrl empty"
+            recordAttempt(
+                client = "merged",
+                ms = 0,
+                outcome = "fail NO_AUDIO_ROW",
+                reason = "audio row missing at tap",
+            )
             result.error("BAD_ARGS", "مفيش مسار صوت يندمج مع الفيديو.", null)
             return
         }
         worker.execute {
             val dir = File(File(context.cacheDir, "merged"), jobId)
+            val startedAt = System.currentTimeMillis()
+            // نفس حقول التقرير اللي مسار المحرك بيكتبها: من غيرها فشل التنزيل
+            // المباشر كان بيبان «متوقف» من غير سبب في التقرير.
+            lastStage = "merged: start"
+            lastSelector = "merged video=" + itagOf(videoUrl) + " audio=" + itagOf(audioUrl)
+            lastErrorText = ""
             try {
                 dir.mkdirs()
+                lastStage = "merged: video"
                 val videoFile = File(dir, "video.bin")
                 // التقدّم: الفيديو لحد ٧٠٪، الصوت لحد ٩٠٪، والدمج ١٠٠٪.
                 if (!audioOnly) {
                     fetchStream(videoUrl, videoFile, jobId, 0.0, 70.0)
                     val audioFile = File(dir, "audio.bin")
+                    lastStage = "merged: audio"
                     fetchStream(audioUrl!!, audioFile, jobId, 70.0, 90.0)
                     emit(mapOf("jobId" to jobId, "status" to "merging", "percent" to 90.0))
+                    lastStage = "merged: mux"
                     val merged = File(dir, mergedName(title, quality))
-                    mergeWithFfmpeg(videoFile, audioFile, merged)
+                    val muxed = muxParts(jobId, videoFile, audioFile, merged) { note ->
+                        lastProbeReport += "\nmerged: " + note
+                    }
+                    if (muxed == null) {
+                        throw MergeFailedException("الدمج فشل: mux=" + (directMuxers[jobId] ?: "none"))
+                    }
+                    lastStage = "merged: mux (" + (directMuxers[jobId] ?: "?") + ")"
+                    lastStage = "merged: publish"
                     val published = MediaStoreSaver.publish(context, merged, isAudio = false)
                     // `files` مطلوبة: الواجهة بتاخد منها مسار الملف المحفوظ.
                     emit(
@@ -1178,6 +1227,13 @@ class YtdlpPlugin(
                             "files" to listOf(published),
                         )
                     )
+                    lastStage = "merged: done"
+                    recordAttempt(
+                        client = "merged",
+                        ms = System.currentTimeMillis() - startedAt,
+                        outcome = "ok " + quality,
+                        reason = lastSelector + " mux=" + (directMuxers[jobId] ?: "?"),
+                    )
                     mainHandler.post { result.success(published) }
                     return@execute
                 }
@@ -1187,6 +1243,7 @@ class YtdlpPlugin(
                 if (!videoFile.renameTo(audioOut)) {
                     videoFile.copyTo(audioOut, overwrite = true)
                 }
+                lastStage = "merged: publish"
                 val published = MediaStoreSaver.publish(context, audioOut, isAudio = true)
                 emit(
                     mapOf(
@@ -1195,6 +1252,13 @@ class YtdlpPlugin(
                         "percent" to 100.0,
                         "files" to listOf(published),
                     )
+                )
+                lastStage = "merged: done"
+                recordAttempt(
+                    client = "merged",
+                    ms = System.currentTimeMillis() - startedAt,
+                    outcome = "ok audio",
+                    reason = lastSelector,
                 )
                 mainHandler.post { result.success(published) }
             } catch (t: Throwable) {
@@ -1205,6 +1269,17 @@ class YtdlpPlugin(
                     isNoSpace(t) -> "NO_SPACE"
                     else -> "IO_ERROR"
                 }
+                // الفشل بيتسجل في نفس سجل المحاولات اللي التقرير بيقراه.
+                lastStage = "merged: failed (" + code + ")"
+                lastErrorText = describe(t)
+                recordAttempt(
+                    client = "merged",
+                    ms = System.currentTimeMillis() - startedAt,
+                    outcome = "fail " + code,
+                    reason = describe(t) + " :: " + lastSelector +
+                        " mux=" + (directMuxers[jobId] ?: "none"),
+                    kind = code,
+                )
                 mainHandler.post { result.error(code, describe(t), null) }
             } finally {
                 try {
@@ -1212,6 +1287,17 @@ class YtdlpPlugin(
                 } catch (_: Throwable) {
                 }
             }
+        }
+    }
+
+    /// الـitag من رابط googlevideo، للتقرير بس (مفيش رابط كامل في السجل).
+    private fun itagOf(url: String?): String {
+        if (url.isNullOrBlank()) return "-"
+        return try {
+            val query = Uri.parse(url).getQueryParameter("itag")
+            if (query.isNullOrEmpty()) "-" else query
+        } catch (t: Throwable) {
+            "-"
         }
     }
 
@@ -1292,6 +1378,51 @@ class YtdlpPlugin(
     }
 
     /// دمج المسارين: نسخ بدون إعادة ترميز، والـmoov قدام.
+    /// أي أداة دمجت آخر ملف مباشر: `MediaMuxer` أو `ffmpeg` أو `none`.
+    private val directMuxers = java.util.Collections.synchronizedMap(HashMap<String, String>())
+
+    /// دمج الصورة مع الصوت بنسخ مباشر من غير إعادة ترميز.
+    ///
+    /// الترتيب مقصود: `MediaMuxer` الأول، لأنه بينسخ التراكين جوّه أندرويد في
+    /// ثواني ومش محتاج ملف ffmpeg تنفيذي. الأرشيف اللي المكتبة بتفكّه على
+    /// أندرويد ١٠+ مافيهوش `usr/bin/ffmpeg` أصلًا، واللي بنعمله إحنا نسخة من
+    /// `libffmpeg.so` في مسار اسمه ffmpeg — مكتبة مشتركة مش برنامج.
+    /// ffmpeg بيفضل ورا الموكسر كاحتياطي (أجهزة قديمة، وملفات مش mp4).
+    private fun muxParts(
+        jobId: String,
+        video: File,
+        audio: File,
+        out: File,
+        note: (String) -> Unit,
+    ): File? {
+        if (out.exists()) out.delete()
+        if (FastMediaMuxer.muxMp4(
+                video,
+                audio,
+                out,
+                isStopped = { stoppedJobs[jobId] != null },
+                onError = { reason -> note("muxer: " + reason) },
+            )
+        ) {
+            directMuxers[jobId] = "MediaMuxer"
+            return out
+        }
+        // المستخدم وقف أو ألغى: ffmpeg على ملف نصه ناقص مش هيدّي حاجة.
+        if (stoppedJobs[jobId] != null) {
+            directMuxers[jobId] = "none"
+            return null
+        }
+        directMuxers[jobId] = "ffmpeg"
+        note("muxer refused, trying ffmpeg")
+        return try {
+            mergeWithFfmpeg(video, audio, out)
+            out
+        } catch (t: Throwable) {
+            note("ffmpeg failed: " + describe(t))
+            null
+        }
+    }
+
     private fun mergeWithFfmpeg(video: File, audio: File, output: File) {
         val ffmpeg = ffmpegBinary() ?: throw MergeFailedException("ffmpeg مش جاهز")
         val process = ProcessBuilder(

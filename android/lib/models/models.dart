@@ -196,6 +196,7 @@ class DownloadItem {
     this.subtitleEmbedded = false,
     this.playUrl,
     this.audioUrl,
+    this.friendlyMessage = false,
   });
 
   String id;
@@ -217,6 +218,10 @@ class DownloadItem {
 
   /// رابط مسار الصوت اللي بيتدمج مع [playUrl].
   final String? audioUrl;
+
+  /// [message] جملة للمستخدم جاهزة (زي جمل فشل الدمج) مش نص خطأ خام.
+  /// الكارت بيعرضها زي ما هي بدل ما يخبّيها ورا «متوقف».
+  bool friendlyMessage;
 
   /// معرّف يوتيوب (١١ حرف): بيفضل مع العنصر عشان الترجمة تقدر تجيب رابط
   /// جديد لو الرابط المحفوظ انتهى (403/410) وهو في الطابور.

@@ -11,6 +11,7 @@ class SearchField extends StatefulWidget {
     required this.onChanged,
     required this.busy,
     this.focusNode,
+    this.textNotifier,
   });
 
   final ValueChanged<String> onSubmitted;
@@ -19,6 +20,10 @@ class SearchField extends StatefulWidget {
 
   /// المؤشر: تبويب «يوتيوب» بيحطّه هنا، لأن البحث هو سطح يوتيوب في صافي.
   final FocusNode? focusNode;
+
+  /// نص جاي من برّه (مشاركة أو «استخدم اللي في الحافظة»): الحقل بيعرضه،
+  /// عشان الرابط اللي التطبيق شغّال عليه يبان مش يفضل الحقل فاضي.
+  final ValueNotifier<String>? textNotifier;
 
   @override
   State<SearchField> createState() => _SearchFieldState();
@@ -31,6 +36,20 @@ class _SearchFieldState extends State<SearchField> {
   void initState() {
     super.initState();
     widget.focusNode?.addListener(_onFocus);
+    widget.textNotifier?.addListener(_onExternalText);
+    final seed = widget.textNotifier?.value ?? '';
+    if (seed.isNotEmpty) _controller.text = seed;
+  }
+
+  /// نص من برّه: بيتحط في الحقل والمؤشر بيروح لآخره، ومابيتحركش لو هو نفسه
+  /// (عشان الكتابة بإيد المستخدم ماتتقطعش).
+  void _onExternalText() {
+    final value = widget.textNotifier?.value ?? '';
+    if (!mounted || value.isEmpty || value == _controller.text) return;
+    _controller.value = TextEditingValue(
+      text: value,
+      selection: TextSelection.collapsed(offset: value.length),
+    );
   }
 
   @override
@@ -39,6 +58,10 @@ class _SearchFieldState extends State<SearchField> {
     if (oldWidget.focusNode != widget.focusNode) {
       oldWidget.focusNode?.removeListener(_onFocus);
       widget.focusNode?.addListener(_onFocus);
+    }
+    if (oldWidget.textNotifier != widget.textNotifier) {
+      oldWidget.textNotifier?.removeListener(_onExternalText);
+      widget.textNotifier?.addListener(_onExternalText);
     }
   }
 
@@ -58,6 +81,7 @@ class _SearchFieldState extends State<SearchField> {
   @override
   void dispose() {
     widget.focusNode?.removeListener(_onFocus);
+    widget.textNotifier?.removeListener(_onExternalText);
     _controller.dispose();
     super.dispose();
   }
@@ -87,7 +111,11 @@ class _SearchFieldState extends State<SearchField> {
         borderRadius: BorderRadius.circular(SafiRadius.chip),
         border: Border.all(color: SafiColors.gold.withValues(alpha: 0.34)),
         boxShadow: [
-          BoxShadow(color: SafiColors.gold.withValues(alpha: 0.10), blurRadius: 26, offset: const Offset(0, 8)),
+          BoxShadow(
+            color: SafiColors.gold.withValues(alpha: 0.10),
+            blurRadius: 26,
+            offset: const Offset(0, 8),
+          ),
         ],
       ),
       child: Row(
@@ -98,13 +126,23 @@ class _SearchFieldState extends State<SearchField> {
             child: Container(
               width: 40,
               height: 40,
-              decoration: const BoxDecoration(color: SafiColors.gold, shape: BoxShape.circle),
+              decoration: const BoxDecoration(
+                color: SafiColors.gold,
+                shape: BoxShape.circle,
+              ),
               child: widget.busy
                   ? const Padding(
                       padding: EdgeInsets.all(12),
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF14100A)),
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Color(0xFF14100A),
+                      ),
                     )
-                  : const Icon(Icons.arrow_back_rounded, size: 20, color: Color(0xFF14100A)),
+                  : const Icon(
+                      Icons.arrow_back_rounded,
+                      size: 20,
+                      color: Color(0xFF14100A),
+                    ),
             ),
           ),
           const SizedBox(width: 10),
@@ -132,7 +170,11 @@ class _SearchFieldState extends State<SearchField> {
           ),
           IconButton(
             onPressed: _paste,
-            icon: const Icon(Icons.content_paste_rounded, size: 18, color: SafiColors.muted),
+            icon: const Icon(
+              Icons.content_paste_rounded,
+              size: 18,
+              color: SafiColors.muted,
+            ),
             tooltip: 'لصق',
           ),
         ],

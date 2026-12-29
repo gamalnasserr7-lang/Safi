@@ -17,6 +17,8 @@ DownloadItem _failed() => DownloadItem(
       label: '1080p · MP4',
       phase: DownloadPhase.failed,
       message: _rawPermissionError,
+      // الرابط محفوظ: من غيره «إعادة المحاولة» مش بتتزرّ.
+      url: 'https://youtu.be/nq6kaMYdJhQ',
     );
 
 Widget _host(Widget child) => MaterialApp(home: Scaffold(body: child));
@@ -109,8 +111,25 @@ void main() {
     expect(find.text('الفيديو مش متاح'), findsOneWidget);
   });
 
+  testWidgets('صف فاشل بلا رابط محفوظ: مفيش زرار إعادة محاولة', (tester) async {
+    // زرار بيدوس ومابيعملش حاجة أسوأ من مفيش زرار.
+    await tester.pumpWidget(_host(DownloadRow(
+      item: DownloadItem(
+        id: 'n',
+        title: 'فيديو',
+        label: '1080p',
+        phase: DownloadPhase.failed,
+        message: 'ERROR: whatever',
+      ),
+      onRetry: () {},
+    )));
+
+    expect(find.text('إعادة المحاولة'), findsNothing);
+    expect(find.text('حذف من القائمة'), findsOneWidget);
+  });
+
   testWidgets('التنزيل الفاشل فيه زرارين: حذف أساسي وإعادة محاولة صغيرة', (tester) async {
-    await tester.pumpWidget(_host(DownloadRow(item: _failed())));
+    await tester.pumpWidget(_host(DownloadRow(item: _failed(), onRetry: () {})));
 
     expect(find.text('إعادة المحاولة'), findsOneWidget);
     expect(find.text('حذف من القائمة'), findsOneWidget);

@@ -49,9 +49,14 @@ import 'widgets/playlist_sheet.dart';
 class SafiApp extends StatelessWidget {
   const SafiApp({super.key});
 
+  /// مفتاح الجذر: اللصق/المشاركة بيقفلوا أي شاشة مفتوحة من هنا.
+  static final GlobalKey<NavigatorState> navigatorKey =
+      GlobalKey<NavigatorState>();
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: navigatorKey,
       title: 'Safi',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
@@ -62,8 +67,10 @@ class SafiApp extends StatelessWidget {
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
       ],
-      builder: (context, child) =>
-          Directionality(textDirection: TextDirection.rtl, child: child ?? const SizedBox.shrink()),
+      builder: (context, child) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: child ?? const SizedBox.shrink(),
+      ),
       home: const RootShell(),
     );
   }
@@ -78,13 +85,17 @@ class RootShell extends StatefulWidget {
 
 class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   final YtdlpService _service = YtdlpService();
+
   /// خدمة الترجمة: أول طريقة للترجمة، والمحرك وراها.
   final TranscriptApi _transcriptApi = TranscriptApi();
+
   /// InnerTube: بحث وهوية وقايمة ترجمات من غير بايثون. لو فشل، المحرك هو
   /// اللي بيكمّل زي ما كان.
   final InnerTube _innerTube = InnerTube();
+
   /// توكن الصفحة التانية في البحث (لو البحث جه من InnerTube).
   String? _searchContinuation;
+
   /// رقم البحث الحالي: أي رد لبحث أقدم بيتجاهل.
   int _searchGeneration = 0;
   final StorageService _storage = StorageService();
@@ -93,6 +104,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// فتح التطبيق من إشعار التحديث: المسار بيوصل من أندرويد، والترجمة هنا.
   final UpdateRouteChannel _updateRoute = UpdateRouteChannel();
   final UpdateNotifier _updateNotifier = UpdateNotifier();
+
   /// بنطلب صلاحية الإشعارات مرة واحدة في الجلسة، وأول ما يظهر تحديث فعلي.
   bool _askedForNotifications = false;
   StreamSubscription<Map<String, dynamic>>? _progressSub;
@@ -105,14 +117,19 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   int _tab = 0;
   bool _probing = false;
   MediaInfo? _media;
-  final ValueNotifier<MediaInfo?> _mediaNotifier = ValueNotifier<MediaInfo?>(null);
+  final ValueNotifier<MediaInfo?> _mediaNotifier = ValueNotifier<MediaInfo?>(
+    null,
+  );
   String? _error;
   String _folder = 'Download/Safi';
   SaveFolders _folders = SaveFolders.fallback;
   final List<DownloadItem> _downloads = <DownloadItem>[];
 
   /// الطابور: بيحدد مين يبدأ ومين يستنى، وبيرتّب اللي في الانتظار.
-  late final QueueManager _queue = QueueManager(onStart: _startQueued, limit: _concurrency);
+  late final QueueManager _queue = QueueManager(
+    onStart: _startQueued,
+    limit: _concurrency,
+  );
   int _concurrency = 1;
 
   bool _wifiOnly = true;
@@ -126,8 +143,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
 
   /// آخر رابط مرفوض في الحافظة، عشان رسالة الرفض ماتتكررش.
   String? _lastRefusedClipboard;
+
   /// رابط من الحافظة معروض في بانر فوق، بدل ما يطلع تحت في سناك بار.
   String? _clipboardOffer;
+
   /// شاشة التمويه بتظهر في كل فتح للتطبيق وفي كل رجوع من الخلفية،
   /// ما عدا أول تشغيل: أول تشغيل بيبدأ بصفحة الترحيب على طول.
   bool _veilVisible = true;
@@ -173,6 +192,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// آخر مرة اتفحص فيها التحديث، عشان الفحص على الرجوع للتطبيق مايبقاش
   /// طلب في كل مرة.
   DateTime? _lastUpdateCheck;
+
   /// نسبة تنزيل التحديث (٠ لـ١) لما يكون شغّال، وnull في أي وقت تاني.
   double? _updateProgress;
   Timer? _updatePoll;
@@ -182,7 +202,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// ظاهر للمستخدم لحد ما يرجع للتطبيق أو التحديث يخلص.
   /// فيه تثبيت مستني المستخدم (إذن أو شاشة أندرويد)؟
   bool get _installerPending =>
-      _installStage == UpdateInstallStage.ready || _installStage == UpdateInstallStage.permission;
+      _installStage == UpdateInstallStage.ready ||
+      _installStage == UpdateInstallStage.permission;
 
   /// مرحلة تثبيت التحديث: تنزيل، إذن ناقص، جاهز، أو وقف.
   UpdateInstallStage _installStage = UpdateInstallStage.idle;
@@ -224,7 +245,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// ماتبدأش فاضية كل مرة التطبيق يتقفل.
   Future<void> _restore() async {
     _storage.loadRecentChannels().then((channels) {
-      if (mounted && channels.isNotEmpty) setState(() => _recentChannels = channels);
+      if (mounted && channels.isNotEmpty)
+        setState(() => _recentChannels = channels);
     });
     var hadSettings = true;
     try {
@@ -326,8 +348,11 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       // التطبيق ممكن يفضل مفتوح ساعات وفيه بناء جديد اتنشر: بنعيد الفحص
       // عند الرجوع، مرة كل ١٠ دقايق بالكتير.
       final last = _lastUpdateCheck;
-      final stale = last == null || DateTime.now().difference(last).inMinutes >= 10;
-      if (stale && _updateStatus != UpdateCheckStatus.checking && !_installingUpdate) {
+      final stale =
+          last == null || DateTime.now().difference(last).inMinutes >= 10;
+      if (stale &&
+          _updateStatus != UpdateCheckStatus.checking &&
+          !_installingUpdate) {
         _checkForUpdate();
       }
     }
@@ -398,7 +423,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       if (byRank != 0) return byRank;
       return _downloads.indexOf(a).compareTo(_downloads.indexOf(b));
     });
-    finished.sort((a, b) => _downloads.indexOf(b).compareTo(_downloads.indexOf(a)));
+    finished.sort(
+      (a, b) => _downloads.indexOf(b).compareTo(_downloads.indexOf(a)),
+    );
     return <DownloadItem>[...live, ...finished];
   }
 
@@ -429,16 +456,16 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// خيار الجودة لعنصر محفوظ: بنعيد بناءه من الحقول اللي في السجل، عشان
   /// الطابور وإعادة المحاولة يشتغلوا بعد إعادة التشغيل.
   FormatOption _optionFor(DownloadItem item) => FormatOption(
-        id: item.formatId ?? item.height?.toString() ?? '',
-        label: item.label,
-        sub: '',
-        kind: item.kind ?? FormatKind.video,
-        sizeBytes: item.expectedBytes,
-        height: item.height,
-        formatId: item.formatId,
-        audioFormat: item.audioFormat,
-        audioQuality: item.audioQuality,
-      );
+    id: item.formatId ?? item.height?.toString() ?? '',
+    label: item.label,
+    sub: '',
+    kind: item.kind ?? FormatKind.video,
+    sizeBytes: item.expectedBytes,
+    height: item.height,
+    formatId: item.formatId,
+    audioFormat: item.audioFormat,
+    audioQuality: item.audioQuality,
+  );
 
   /// نتيجة الترجمة بعد ما الفيديو يخلص.
   ///
@@ -446,9 +473,13 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// رابط الترجمة اللي جه مع الرد (InnerTube أو المحرك) → خدمة الترجمة
   /// الخارجية. وكل فشل بيتقال للمستخدم بجملة واحدة مفهومة، والتفاصيل
   /// التقنية بتتسجل في تقرير الأدمن.
-  Future<void> _finishSubtitle(DownloadItem item, Map<String, dynamic> event) async {
+  Future<void> _finishSubtitle(
+    DownloadItem item,
+    Map<String, dynamic> event,
+  ) async {
     final track = item.subtitle;
-    if (track == null || item.subtitlePath != null || item.subtitleEmbedded) return;
+    if (track == null || item.subtitlePath != null || item.subtitleEmbedded)
+      return;
 
     // ٠) اتحطت جوّه الفيديو في نفس التنزيل: خلصنا.
     if (event['subtitleEmbedded'] == true) {
@@ -484,19 +515,34 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
 
     // ٣) خدمة الترجمة الخارجية آخر احتياطي.
     final fallbackTrace = DiscoveryTrace.instance;
-    fallbackTrace.begin('subtitle',
-        videoHash: PlayTrace.hashVideo(item.url ?? _lastUrl), source: 'third_party');
-    fallbackTrace.log('subtitle', 'SUBTITLE_FALLBACK_BEGIN', fields: <String, String>{
-      'source': 'transcript_api',
-      'lang': track.code,
-    });
-    final fetched = await _transcriptApi.vtt(item.url ?? _lastUrl, lang: track.code);
-    fallbackTrace.log('subtitle', 'SUBTITLE_FALLBACK_END', fields: <String, String>{
-      'status': fetched.status.name,
-      'bytes': '${fetched.vtt?.length ?? 0}',
-    });
+    fallbackTrace.begin(
+      'subtitle',
+      videoHash: PlayTrace.hashVideo(item.url ?? _lastUrl),
+      source: 'third_party',
+    );
+    fallbackTrace.log(
+      'subtitle',
+      'SUBTITLE_FALLBACK_BEGIN',
+      fields: <String, String>{'source': 'transcript_api', 'lang': track.code},
+    );
+    final fetched = await _transcriptApi.vtt(
+      item.url ?? _lastUrl,
+      lang: track.code,
+    );
+    fallbackTrace.log(
+      'subtitle',
+      'SUBTITLE_FALLBACK_END',
+      fields: <String, String>{
+        'status': fetched.status.name,
+        'bytes': '${fetched.vtt?.length ?? 0}',
+      },
+    );
     if (fetched.status == TranscriptStatus.ok && fetched.vtt != null) {
-      final saved = await _writeSubtitleCues(item, parseCues(fetched.vtt!), track);
+      final saved = await _writeSubtitleCues(
+        item,
+        parseCues(fetched.vtt!),
+        track,
+      );
       if (saved || !mounted) return;
       _snack('الترجمة اتنزلت بس ماقدرتش أحطها جنب الفيديو.');
       return;
@@ -504,11 +550,17 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
 
     // ٤) ولا ده ولا ده: جملة مفهومة للمستخدم.
     if (!mounted) return;
-    _snack('الترجمة ماجاتش مع الفيديو. الفيديو اتحفظ عادي، وتقدر تجيبها من زرار «ترجمة» في القايمة.');
+    _snack(
+      'الترجمة ماجاتش مع الفيديو. الفيديو اتحفظ عادي، وتقدر تجيبها من زرار «ترجمة» في القايمة.',
+    );
   }
 
   /// بيكتب الترجمة جنب الفيديو بصيغة srt. بيرجّع true لو اتحفظ.
-  Future<bool> _writeSubtitleCues(DownloadItem item, List<Cue> cues, SubtitleTrack track) async {
+  Future<bool> _writeSubtitleCues(
+    DownloadItem item,
+    List<Cue> cues,
+    SubtitleTrack track,
+  ) async {
     if (cues.isEmpty) return false;
     // اسم فريد لكل عملية: تنزيلين لنفس العنوان في نفس الوقت كانوا بيكتبوا
     // على نفس الملف المؤقت.
@@ -518,7 +570,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     final wantedCode = (track.translateTo ?? '').trim().isNotEmpty
         ? track.translateTo!.trim()
         : track.code;
-    final temp = File('${Directory.systemTemp.path}/$unique-${subtitleFileName(item.title, wantedCode)}');
+    final temp = File(
+      '${Directory.systemTemp.path}/$unique-${subtitleFileName(item.title, wantedCode)}',
+    );
     try {
       await temp.writeAsString(cuesToSrt(cues), flush: true);
       final saved = await _service.publishSubtitle(
@@ -582,7 +636,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       if (visitor != null && visitor.isNotEmpty) {
         request.headers.set('X-Goog-Visitor-Id', visitor);
       }
-      final response = await request.close().timeout(const Duration(seconds: 8));
+      final response = await request.close().timeout(
+        const Duration(seconds: 8),
+      );
       if (response.statusCode != 200) return null;
       final raw = await response.transform(utf8.decoder).join();
       if (raw.trim().isEmpty) return null;
@@ -599,7 +655,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   ///
   /// بيرجّع true لو الملف اتحفظ. الرابط المحفوظ بيستخدم مرة واحدة بس: لو
   /// رفض، بنجيب رابط جديد من الفحص (مرة واحدة) ونحاول تاني.
-  Future<bool> _saveSubtitleSidecar(DownloadItem item, {bool quiet = false}) async {
+  Future<bool> _saveSubtitleSidecar(
+    DownloadItem item, {
+    bool quiet = false,
+  }) async {
     final track = item.subtitle;
     if (track == null) return false;
     if (item.subtitlePath != null || item.subtitleEmbedded) return true;
@@ -621,7 +680,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       refreshed = true;
     }
     if (!quiet && mounted) {
-      _snack('الترجمة ماجاتش مع الفيديو. الفيديو اتحفظ عادي، وتقدر تجيب الترجمة من زرار «ترجمة» في القايمة.');
+      _snack(
+        'الترجمة ماجاتش مع الفيديو. الفيديو اتحفظ عادي، وتقدر تجيب الترجمة من زرار «ترجمة» في القايمة.',
+      );
     }
     return false;
   }
@@ -636,7 +697,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     final url = _lastUrl.trim();
     if (url.isEmpty) {
       if (!completer.isCompleted) {
-        completer.completeError(const WatchPrepareError('افتح الفيديو تاني، الرابط مش متاح.'));
+        completer.completeError(
+          const WatchPrepareError('افتح الفيديو تاني، الرابط مش متاح.'),
+        );
       }
       return;
     }
@@ -652,7 +715,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     } catch (error) {
       if (!completer.isCompleted) {
         completer.completeError(
-          WatchPrepareError(error is YtdlpUnavailable ? error.message : watchPrepareFailure),
+          WatchPrepareError(
+            error is YtdlpUnavailable ? error.message : watchPrepareFailure,
+          ),
         );
       }
     }
@@ -668,9 +733,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// ثواني (وساعتها الشيت بيكمّل بهيكل متحرك).
   bool _prepareOverlayOpen = false;
   Timer? _prepareOverlayTimer;
+
   /// الشيت اتفتح خلاص للرابط ده؟
   bool _sheetOpened = false;
-
 
   /// كارت التحديث اتقفل في الفتحة دي؟ (بيترجع false مع كل تشغيل جديد).
   bool _updatePromptShown = false;
@@ -736,7 +801,11 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
 
   void _maybeShowUpdatePrompt() {
     if (!mounted || _veilVisible || _welcomePending) return;
-    if (!shouldShowUpdatePrompt(status: _updateStatus, alreadyShown: _updatePromptShown)) return;
+    if (!shouldShowUpdatePrompt(
+      status: _updateStatus,
+      alreadyShown: _updatePromptShown,
+    ))
+      return;
     _updatePromptShown = true;
     showDialog<void>(
       context: context,
@@ -764,7 +833,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     // من الشبكة، ومفيش أي تنزيل قبل التشغيل.
     final trace = PlayTrace.instance;
     trace.begin(videoHash: PlayTrace.hashVideo(_lastUrl), source: media.source);
-    trace.log('RESOLVE_BEGIN', fields: <String, String>{'from': 'probe_payload'});
+    trace.log(
+      'RESOLVE_BEGIN',
+      fields: <String, String>{'from': 'probe_payload'},
+    );
     // قرار واحد: ستريم أو تجهيز. طالما فيه ستريم، مسار التنزيل مابيتفتحش.
     final resolveStarted = DateTime.now();
     final route = playbackRouteFor(media.formats);
@@ -797,27 +869,41 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         );
       },
       onPrepare: (source) async {
-        trace.log('FALLBACK_BEGIN', fields: <String, String>{'reason': 'no_stream_url'});
+        trace.log(
+          'FALLBACK_BEGIN',
+          fields: <String, String>{'reason': 'no_stream_url'},
+        );
         await _prepareAndPlay(media, source, trace);
       },
       onNothing: () {
-        _snack('الرابط ده مالوش فيديو يتشغّل. جرّب «اختر الجودة» لو عايز تنزّله.');
+        _snack(
+          'الرابط ده مالوش فيديو يتشغّل. جرّب «اختر الجودة» لو عايز تنزّله.',
+        );
       },
     );
   }
 
   /// الاحتياطي: تجهيز نسخة (تنزيل + دمج) وتشغيلها. ده مسار التنزيل الأصلي
   /// زي ما هو، وبيتفتح بس لما مفيش ستريم.
-  Future<void> _prepareAndPlay(MediaInfo media, FormatOption source, PlayTrace trace) async {
+  Future<void> _prepareAndPlay(
+    MediaInfo media,
+    FormatOption source,
+    PlayTrace trace,
+  ) async {
     _preparingWatch = true;
     final percent = ValueNotifier<double?>(null);
-    unawaited(showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => _PreparingDialog(percent: percent),
-    ));
+    unawaited(
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => _PreparingDialog(percent: percent),
+      ),
+    );
     try {
-      final path = await prepareForWatch(source, (value) => percent.value = value);
+      final path = await prepareForWatch(
+        source,
+        (value) => percent.value = value,
+      );
       trace.log('FALLBACK_END', fields: <String, String>{'success': '1'});
       if (!mounted) return;
       final navigator = Navigator.of(context);
@@ -836,7 +922,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         ),
       );
     } on WatchPrepareError catch (error) {
-      trace.log('FALLBACK_END', fields: <String, String>{'success': '0', 'error': 'prepare_failed'});
+      trace.log(
+        'FALLBACK_END',
+        fields: <String, String>{'success': '0', 'error': 'prepare_failed'},
+      );
       if (!mounted) return;
       Navigator.of(context).pop();
       _snack(error.message);
@@ -852,11 +941,15 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
 
   /// مشاهدة قبل التنزيل: بنجهّز نسخة مدموجة في الكاش ونرجّع مسارها،
   /// وبعدها المشغّل بيشغّلها من الجهاز. مفيش أي حاجة بتطلع من التطبيق.
-  Future<String> prepareForWatch(FormatOption option, void Function(double percent) onProgress) {
+  Future<String> prepareForWatch(
+    FormatOption option,
+    void Function(double percent) onProgress,
+  ) {
     // مهمة واحدة لكل (فيديو + جودة): الشيت والكارد والمشغّل بيشاركوا نفس
     // المهمة. قبل كده كل واحد كان بيعمل مهمة لوحده، فسجل جهازه ورّى تلات
     // تجهيزات لنفس الفيديو على تلات ثريدات، وكل واحد بيفتح مشغّل.
-    final key = '${_lastUrl.trim()}|${option.formatId ?? option.id}|${option.label}';
+    final key =
+        '${_lastUrl.trim()}|${option.formatId ?? option.id}|${option.label}';
     final running = _watchGate.inFlight(key);
     if (running != null) return running;
     // سقف: محاولتين لكل فيديو في الجلسة. التالتة بترجع فشل نهائي بدل ما
@@ -918,14 +1011,26 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
               InkWell(
                 onTap: () => Navigator.of(sheetContext).pop(track),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 13,
+                  ),
                   child: Row(
                     children: [
-                      const Icon(Icons.subtitles_outlined, size: 17, color: SafiColors.gold),
+                      const Icon(
+                        Icons.subtitles_outlined,
+                        size: 17,
+                        color: SafiColors.gold,
+                      ),
                       const SizedBox(width: 9),
                       Expanded(
-                        child: Text(track.label,
-                            style: const TextStyle(fontSize: 13, color: SafiColors.text)),
+                        child: Text(
+                          track.label,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: SafiColors.text,
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -956,7 +1061,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         _watchJobs.remove(watchJobId);
         if (path == null) {
           if (!completer.isCompleted) {
-            completer.completeError(const WatchPrepareError(watchPrepareFailure));
+            completer.completeError(
+              const WatchPrepareError(watchPrepareFailure),
+            );
           }
         } else if (!completer.isCompleted) {
           completer.complete(path);
@@ -985,7 +1092,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       if (media == null || url != _lastUrl) {
         // الإجابة سبقت الكارت (الترجمات بقت بتبدأ مع الفحص): بنحتفظ بيها
         // وبنحطها على الفيديو أول ما يظهر.
-        if (url == _lastUrl) _pendingCaptions = (tracks, event['checked'] == true);
+        if (url == _lastUrl)
+          _pendingCaptions = (tracks, event['checked'] == true);
         return;
       }
       // رد فاضي مع `checked` معناه إجابة نهائية: «مفيش ترجمة». رد فاضي من
@@ -1030,7 +1138,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
 
     // المستخدم أوقف أو ألغى (من التطبيق أو من زرار الإشعار): الحالة بتفضل
     // زي ما هي، بس المكان اللي فضل فاضي في الطابور بيتفتح للي بعده.
-    if (item.phase == DownloadPhase.cancelled || item.phase == DownloadPhase.paused) {
+    if (item.phase == DownloadPhase.cancelled ||
+        item.phase == DownloadPhase.paused) {
       if (status == 'done') {
         // الملف خلص فعلًا قبل الوقفة: الحقيقة إنه خلص، ولو سيبناها «متوقف»
         // كان «كمّل» هيعمل نسخة تانية من نفس الملف.
@@ -1083,11 +1192,12 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         item.updatingEngine = false;
         item.merging = false;
         item.waitingNetwork = false;
-        item.message = event['message'] as String?;
+        final raw = event['message'] as String?;
+        item.message = raw;
         // فشل مالهوش حالة حقيقية نقولها (زي 403 من يوتيوب، أو صلاحية ناقصة):
         // بنعيد المحاولة في الخلفية مرتين قبل ما الصف يفضل محايد. مفيش أي
         // جملة ضعيفة على الكارت في أي لحظة.
-        final state = ErrorMapper.friendlyState(item.message);
+        final state = ErrorMapper.friendlyState(raw);
         if (state == FriendlyState.neutral && item.autoRetries < 2) {
           item.autoRetries++;
           item.retrying = true;
@@ -1097,7 +1207,24 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         } else {
           item.phase = DownloadPhase.failed;
           item.retrying = false;
+          // الكارت مابيسكتش على فشل: سبب حقيقي لو عرفناه، وإلا جملة عامة.
+          item.message = ErrorMapper.cardSentence(raw);
+          item.friendlyMessage = true;
         }
+        // سطر المحاولة في التقرير: من غير السطر ده الفشل كان بيبان «واقف»
+        // من غير أي أثر، والقرار اللي بعده بيبقى تخمين.
+        PlayTrace.instance.log(
+          'DOWNLOAD_FAIL',
+          fields: <String, String>{
+            'stage': (event['stage'] as String?) ?? '-',
+            'kind': state.name,
+            'code': (event['code'] as String?) ?? '-',
+            'auto_retry': autoRetry ? '1' : '0',
+            'tries': '${item.autoRetries}',
+            'merged': (item.playUrl?.isNotEmpty == true) ? '1' : '0',
+            'audio_row': (item.audioUrl?.isNotEmpty == true) ? '1' : '0',
+          },
+        );
         // التفاصيل الخام بتتحفظ لصفحة الأدمن، مش بتتعرض على الكارت.
         _storage.addDiag(
           DiagRecord(
@@ -1203,7 +1330,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     SubtitleTrack? subtitle,
   }) async {
     final effectiveExtras = extras;
-    final label = option.kind == FormatKind.audio ? '${option.label} · صوت' : '${option.label} · MP4';
+    final label = option.kind == FormatKind.audio
+        ? '${option.label} · صوت'
+        : '${option.label} · MP4';
     final created = <DownloadItem>[];
     setState(() {
       for (final item in items) {
@@ -1303,7 +1432,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
 
   /// الدفعة الجاية من تاب يوتيوب: جودة واحدة لكل الفيديوهات المختارة،
   /// بنفحص أول واحد عشان الشيت يعرض الجودات الحقيقية.
-  Future<List<DownloadItem>> _startYoutubeBatch(List<PlaylistItem> items) async {
+  Future<List<DownloadItem>> _startYoutubeBatch(
+    List<PlaylistItem> items,
+  ) async {
     if (items.isEmpty) return const <DownloadItem>[];
     setState(() {
       _probing = true;
@@ -1325,7 +1456,13 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         folders: _folders,
         mediaNotifier: _mediaNotifier,
         onStart: (option, extras, subtitle, {embedSubtitle = false}) async {
-          final rows = await _enqueuePlaylist(items, option, extras, switchTab: false, subtitle: subtitle);
+          final rows = await _enqueuePlaylist(
+            items,
+            option,
+            extras,
+            switchTab: false,
+            subtitle: subtitle,
+          );
           created = rows;
           _youtubeBatch
             ..clear()
@@ -1337,9 +1474,11 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       if (!mounted) return const <DownloadItem>[];
       // التحقق/الحجب ليه جملته المعتمدة، ومابيتقالش غير بعد ما خيارات
       // التطبيق تخلص (المحاولة الأولى + الاحتياطية).
-      _snack(botChallengeMessage(error.message) != null
-          ? rejectedMessage
-          : humanEngineError(error.message, kind: error.kind));
+      _snack(
+        botChallengeMessage(error.message) != null
+            ? rejectedMessage
+            : humanEngineError(error.message, kind: error.kind),
+      );
       return const <DownloadItem>[];
     } finally {
       if (mounted && _probing) setState(() => _probing = false);
@@ -1348,6 +1487,19 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
 
   /// نص جاي من «مشاركة»: بنطلّع أول رابط منه، وبعد الفحص بنفتح شيت الجودة
   /// على طول عشان المستخدم مايعملش خطوة زيادة.
+  /// أي لصق أو مشاركة بتبدأ جلسة جديدة: أي شاشة مفتوحة (يوتيوب، قايمة،
+  /// نتيجة بحث) بتتقفل الأول، وبعدها الرابط بياخد المكان.
+  ///
+  /// قبل كده اللصق كان بيبدأ الفحص والشاشة القديمة لسه فوق، فالمستخدم يشوف
+  /// «اللصق مش شغّال» وهو محتاج يقفل التطبيق ويفتحه.
+  void _returnHome() {
+    if (!mounted) return;
+    // من مفتاح الجذر: سياق الـState فوق MaterialApp، فـNavigator.of(context)
+    // مش بيلاقي الـNavigator (هو جوّاه) ويرمي.
+    final nav = SafiApp.navigatorKey.currentState;
+    if (nav != null && nav.canPop()) nav.popUntil((route) => route.isFirst);
+  }
+
   void _handleShared(String text) {
     final url = firstUrlIn(text);
     if (url == null) {
@@ -1360,7 +1512,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       _snack(sharedProblem);
       return;
     }
+    _returnHome();
     _setUrl(url);
+    _showInBox(url);
     _probe(url, openSheet: true);
   }
 
@@ -1369,7 +1523,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     final text = input.trim();
     if (text.isEmpty) return;
     if (UrlValidator.isAllowed(text)) {
+      // رابط: جلسة جديدة من الأول، حتى لو فيه شاشة مفتوحة فوق.
+      _returnHome();
       _setUrl(text);
+      _showInBox(text);
       await _probe(text);
       return;
     }
@@ -1429,9 +1586,11 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       if (!mounted) return;
       // لو المحرك قال «تأكيد إنك مش بوت» بنعرض نفس السطر الموحّد (بالعربي
       // أو الإنجليزي)، بدل ما كل مسار يقول صيغة مختلفة.
-      setState(() => _error = botChallengeMessage(error.message) != null
-          ? rejectedMessage
-          : humanEngineError(error.message, kind: error.kind));
+      setState(
+        () => _error = botChallengeMessage(error.message) != null
+            ? rejectedMessage
+            : humanEngineError(error.message, kind: error.kind),
+      );
     } finally {
       if (mounted) setState(() => _searching = false);
     }
@@ -1439,7 +1598,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
 
   /// نفس البحث بنافذة أكبر، وبنضيف الجديد بس. مفيش مسار بحث تاني.
   Future<void> _loadMoreResults() async {
-    if (_searchMore || _searchDone || _searchQuery.isEmpty || _searching) return;
+    if (_searchMore || _searchDone || _searchQuery.isEmpty || _searching)
+      return;
     final wanted = nextSearchLimit(_searchResults.length);
     setState(() => _searchMore = true);
     final generation = _searchGeneration;
@@ -1464,12 +1624,19 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       final results = await _service.search(_searchQuery, limit: wanted);
       if (!mounted) return;
       final seen = _searchResults.map((result) => result.id).toSet();
-      final fresh = results.where((result) => !seen.contains(result.id)).toList();
+      final fresh = results
+          .where((result) => !seen.contains(result.id))
+          .toList();
       setState(() {
         _searchResults = <SearchResult>[..._searchResults, ...fresh];
         _shortPages = results.length < wanted ? _shortPages + 1 : 0;
-        _searchDone = fresh.isEmpty ||
-            searchExhausted(returned: results.length, wanted: wanted, shortStreak: _shortPages);
+        _searchDone =
+            fresh.isEmpty ||
+            searchExhausted(
+              returned: results.length,
+              wanted: wanted,
+              shortStreak: _shortPages,
+            );
       });
     } on YtdlpUnavailable catch (error) {
       if (!mounted) return;
@@ -1535,7 +1702,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     // ورا بعض. ثانية ونص بين كل إعادة كفاية ومنع التكديس.
     final now = DateTime.now();
     final last = _lastRetryAt;
-    if (last != null && now.difference(last) < const Duration(milliseconds: 1500)) return;
+    if (last != null &&
+        now.difference(last) < const Duration(milliseconds: 1500))
+      return;
     _lastRetryAt = now;
     setState(() => _error = null);
     unawaited(_probe(url, openSheet: true));
@@ -1545,9 +1714,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   DateTime? _lastRetryAt;
 
   /// رابط تشغيل مبكّر من InnerTube، مع ترجماته. null معناها «استنى المحرك».
-  Future<({String url, String label, List<SubtitleTrack> subtitles, String codec})?> _earlyStreamFor(
-    String videoId,
-  ) async {
+  Future<
+    ({String url, String label, List<SubtitleTrack> subtitles, String codec})?
+  >
+  _earlyStreamFor(String videoId) async {
     try {
       final player = await _innerTube.player(videoId);
       final url = player?.streamUrl;
@@ -1577,7 +1747,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// بيسأل /player تاني بكاش متخطّي، لأن الرابط الموقّع عمره قصير. بيرجّع
   /// null لو مفيش رابط صالح — ساعتها إعادة الاتصال بتفشل بصراحة بدل ما
   /// تعيد المحاولة على رابط ميت.
-  Future<String?> _refreshStreamUrl(String pageUrl, {String? preferClients}) async {
+  Future<String?> _refreshStreamUrl(
+    String pageUrl, {
+    String? preferClients,
+  }) async {
     // إعادة استخراج محدودة بعميل معيّن: بتحصل بعد 403 وقت التشغيل على رابط
     // جاي من web. محاولة واحدة، من غير سلسلة بدائل.
     if (preferClients != null && preferClients.isNotEmpty) {
@@ -1631,15 +1804,20 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     if (videoId != null) {
       final early = await _earlyStreamFor(videoId);
       if (early != null && mounted && url == _lastUrl.trim()) {
-        PlayTrace.instance.log('RESOLVE_END', fields: <String, String>{
-          'success': '1',
-          'format': 'early',
-          'protocol': 'https',
-          'ms': '0',
-        });
+        PlayTrace.instance.log(
+          'RESOLVE_END',
+          fields: <String, String>{
+            'success': '1',
+            'format': 'early',
+            'protocol': 'https',
+            'ms': '0',
+          },
+        );
         // المحرك بيكمّل: نتيجته بتحدّث الكارت وقايمة الجودات، وأخطاؤه مش
         // هتقلب المشغّل الشغّال.
-        unawaited(probeFuture.then<void>((_) {}, onError: (Object _, StackTrace __) {}));
+        unawaited(
+          probeFuture.then<void>((_) {}, onError: (Object _, StackTrace __) {}),
+        );
         return PlayTarget(
           early.url,
           subtitles: early.subtitles,
@@ -1668,7 +1846,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     final playUrl = stream?.playUrl;
     // رابط مش صالح (سكيم غريب/من غير مضيف) مايتسلّمناش للمشغّل: بنروح
     // لمسار التجهيز بدل ما نفشل عند المشغّل.
-    if (playUrl != null && playUrl.isNotEmpty && UrlValidator.isPlayableStream(playUrl)) {
+    if (playUrl != null &&
+        playUrl.isNotEmpty &&
+        UrlValidator.isPlayableStream(playUrl)) {
       PlayTrace.instance.log(
         'STREAM_URL_ORIGIN',
         fields: <String, String>{
@@ -1685,7 +1865,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     }
     final source = route.prepare;
     if (source == null) return null;
-    trace.log('FALLBACK_BEGIN', fields: <String, String>{'reason': 'no_stream_url'});
+    trace.log(
+      'FALLBACK_BEGIN',
+      fields: <String, String>{'reason': 'no_stream_url'},
+    );
     try {
       final path = await prepareForWatch(source, (_) {});
       trace.log('FALLBACK_END', fields: <String, String>{'success': '1'});
@@ -1730,12 +1913,20 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       DiscoveryTrace.instance.log(
         'quality',
         'QUALITY_REQUEST_BEGIN',
-        fields: <String, String>{'cache': 'inflight', 'video': PlayTrace.hashVideo(url)},
+        fields: <String, String>{
+          'cache': 'inflight',
+          'video': PlayTrace.hashVideo(url),
+        },
       );
     }
     return _probeGate.run(
       key,
-      () => _probeOnce(url, openSheet: openSheet, playNow: playNow, provisional: provisional),
+      () => _probeOnce(
+        url,
+        openSheet: openSheet,
+        playNow: playNow,
+        provisional: provisional,
+      ),
     );
   }
 
@@ -1768,14 +1959,23 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     // أثرين منفصلين: الجودات والترجمات. كل واحد ليه معرّف، فتعطّل واحدة
     // مايلخبطش أرقام التانية.
     final discovery = DiscoveryTrace.instance;
-    discovery.begin('quality', videoHash: PlayTrace.hashVideo(url), source: 'probe');
-    discovery.begin('subtitle', videoHash: PlayTrace.hashVideo(url), source: 'probe');
+    discovery.begin(
+      'quality',
+      videoHash: PlayTrace.hashVideo(url),
+      source: 'probe',
+    );
+    discovery.begin(
+      'subtitle',
+      videoHash: PlayTrace.hashVideo(url),
+      source: 'probe',
+    );
     // الفحص بقى مسارين شغّالين مع بعض: المحرك بيدّي الجودات، وInnerTube
     // بيدّي العنوان والصورة والترجمات. مفيش واحد مستني التاني، فالجودات
     // بتظهر أول ما المحرك يرد.
     final probeStarted = DateTime.now();
     final generation = ++_probeGeneration;
-    bool stillCurrent() => mounted && generation == _probeGeneration && url == _lastUrl.trim();
+    bool stillCurrent() =>
+        mounted && generation == _probeGeneration && url == _lastUrl.trim();
 
     // إحنا عارفين العنوان والمدة من نتيجة البحث: بنفتح الشيت على طول بالهيكل
     // المتحرك، والمحرك بيكمّل في الخلفية والقايمة بتتملي وهي مفتوحة.
@@ -1816,11 +2016,15 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
           _sheetOpened = true;
           // الشيت فتح: السطر ده بيثبت إنه فتح فعلًا وبكام صف وبعد قد إيه،
           // مش بس إن البيانات وصلت.
-          discovery.log('quality', 'QUALITY_SHEET_OPENED', fields: <String, String>{
-            'source': media.formats.isEmpty ? 'metadata' : 'fast_rows',
-            'formats': '${media.formats.length}',
-            'ms': '${DateTime.now().difference(probeStarted).inMilliseconds}',
-          });
+          discovery.log(
+            'quality',
+            'QUALITY_SHEET_OPENED',
+            fields: <String, String>{
+              'source': media.formats.isEmpty ? 'metadata' : 'fast_rows',
+              'formats': '${media.formats.length}',
+              'ms': '${DateTime.now().difference(probeStarted).inMilliseconds}',
+            },
+          );
           unawaited(_openQualitySheet());
         }
       },
@@ -1829,15 +2033,23 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     try {
       final probed = await session.run();
       if (probed == null) return null;
-      discovery.log('quality', 'QUALITY_FORMATS_READY', fields: <String, String>{
-        'formats': '${probed.formats.length}',
-        'limited': probed.limited ? '1' : '0',
-        'source': probed.source,
-      });
-      discovery.log('subtitle', 'SUBTITLE_ENGINE_END', fields: <String, String>{
-        'tracks': '${probed.subtitles.length}',
-        'checked': probed.captionsChecked ? '1' : '0',
-      });
+      discovery.log(
+        'quality',
+        'QUALITY_FORMATS_READY',
+        fields: <String, String>{
+          'formats': '${probed.formats.length}',
+          'limited': probed.limited ? '1' : '0',
+          'source': probed.source,
+        },
+      );
+      discovery.log(
+        'subtitle',
+        'SUBTITLE_ENGINE_END',
+        fields: <String, String>{
+          'tracks': '${probed.subtitles.length}',
+          'checked': probed.captionsChecked ? '1' : '0',
+        },
+      );
       if (!mounted) return null;
       _hidePrepareOverlay();
       // المستخدم جرّب رابط تاني وهو مستني؟ النتيجة القديمة ماتغطيش على
@@ -1864,35 +2076,52 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
               // ترجمات InnerTube اتدمجت جوه الجلسة قبل كده، فـprobed.subtitles
               // فيها الاتنين. اللي وصل قبل الفيديو (pending) بيتضاف كمان.
               subtitles: mergeSubtitleSources(probed.subtitles, pending.$1),
-              captionsChecked: probed.captionsChecked || pending.$2 || pending.$1.isNotEmpty,
+              captionsChecked:
+                  probed.captionsChecked || pending.$2 || pending.$1.isNotEmpty,
             );
       setState(() {
         _media = media;
         _searchResults = <SearchResult>[];
       });
       _mediaNotifier.value = media;
-      discovery.log('subtitle', 'SUBTITLE_OPTIONS_READY', fields: <String, String>{
-        'tracks': '${media.subtitles.length}',
-        'languages': '${media.subtitles.map((t) => t.code).toSet().length}',
-        'engine': '${probed.subtitles.length}',
-      });
-      discovery.log('quality', 'QUALITY_REQUEST_END', fields: <String, String>{
-        'formats': '${media.formats.length}',
-      });
-      discovery.log('subtitle', 'SUBTITLE_REQUEST_END', fields: <String, String>{
-        'tracks': '${media.subtitles.length}',
-      });
+      discovery.log(
+        'subtitle',
+        'SUBTITLE_OPTIONS_READY',
+        fields: <String, String>{
+          'tracks': '${media.subtitles.length}',
+          'languages': '${media.subtitles.map((t) => t.code).toSet().length}',
+          'engine': '${probed.subtitles.length}',
+        },
+      );
+      discovery.log(
+        'quality',
+        'QUALITY_REQUEST_END',
+        fields: <String, String>{'formats': '${media.formats.length}'},
+      );
+      discovery.log(
+        'subtitle',
+        'SUBTITLE_REQUEST_END',
+        fields: <String, String>{'tracks': '${media.subtitles.length}'},
+      );
       // الرسم: بعد ما الشيت يبني الإطار اللي فيه السطور.
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        DiscoveryTrace.instance.log('quality', 'QUALITY_UI_RENDERED', fields: <String, String>{
-          'formats': '${media.formats.length}',
-          'method': 'post_frame_after_notifier',
-        });
-        DiscoveryTrace.instance.log('subtitle', 'SUBTITLE_UI_RENDERED', fields: <String, String>{
-          'tracks': '${media.subtitles.length}',
-          'method': 'post_frame_after_notifier',
-        });
+        DiscoveryTrace.instance.log(
+          'quality',
+          'QUALITY_UI_RENDERED',
+          fields: <String, String>{
+            'formats': '${media.formats.length}',
+            'method': 'post_frame_after_notifier',
+          },
+        );
+        DiscoveryTrace.instance.log(
+          'subtitle',
+          'SUBTITLE_UI_RENDERED',
+          fields: <String, String>{
+            'tracks': '${media.subtitles.length}',
+            'method': 'post_frame_after_notifier',
+          },
+        );
       });
       if (openSheet && !_sheetOpened) {
         _sheetOpened = true;
@@ -1900,23 +2129,33 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       }
       return media;
     } on YtdlpUnavailable catch (error) {
-      discovery.log('quality', 'QUALITY_REQUEST_ERROR', fields: <String, String>{
-        'error': 'engine_unavailable',
-        'stage': 'probe',
-        'kind': error.kind ?? '-',
-        // كلام yt-dlp نفسه: هو اللي بيقول السبب (حجب/تسجيل دخول/بلد).
-        'engine': (error.engineLine ?? '-').replaceAll(RegExp(r'\s+'), ' '),
-      });
+      discovery.log(
+        'quality',
+        'QUALITY_REQUEST_ERROR',
+        fields: <String, String>{
+          'error': 'engine_unavailable',
+          'stage': 'probe',
+          'kind': error.kind ?? '-',
+          // كلام yt-dlp نفسه: هو اللي بيقول السبب (حجب/تسجيل دخول/بلد).
+          'engine': (error.engineLine ?? '-').replaceAll(RegExp(r'\s+'), ' '),
+        },
+      );
       // الترجمات مسار مستقل: فشل المحرك مايفشّلش الترجمات. اللي وصل من
       // InnerTube بيفضل، وبنقول في الأثر إن المحرك هو اللي وقع مش الترجمات.
-      final captionsArrived = (_pendingCaptions?.$1.isNotEmpty ?? false) ||
-          usableSubtitleTracks(_media?.subtitles ?? const <SubtitleTrack>[]).isNotEmpty;
+      final captionsArrived =
+          (_pendingCaptions?.$1.isNotEmpty ?? false) ||
+          usableSubtitleTracks(
+            _media?.subtitles ?? const <SubtitleTrack>[],
+          ).isNotEmpty;
       discovery.log(
         'subtitle',
-        captionsArrived ? 'SUBTITLE_ENGINE_UNAVAILABLE_KEPT_TRACKS' : 'SUBTITLE_ENGINE_UNAVAILABLE',
+        captionsArrived
+            ? 'SUBTITLE_ENGINE_UNAVAILABLE_KEPT_TRACKS'
+            : 'SUBTITLE_ENGINE_UNAVAILABLE',
         fields: <String, String>{
           'stage': 'probe',
-          'tracks': '${usableSubtitleTracks(_media?.subtitles ?? const <SubtitleTrack>[]).length}',
+          'tracks':
+              '${usableSubtitleTracks(_media?.subtitles ?? const <SubtitleTrack>[]).length}',
         },
       );
       if (!mounted) return null;
@@ -1925,10 +2164,14 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       // ويقول للمستخدم «مفيش حاجة»: الصفوف دي بتتشاهد، والتنزيل عليها مقفول.
       final fastRows = _media?.formats.isNotEmpty ?? false;
       if (fastRows) {
-        discovery.log('quality', 'QUALITY_FAST_ROWS_KEPT', fields: <String, String>{
-          'formats': '${_media?.formats.length ?? 0}',
-          'kind': error.kind ?? '-',
-        });
+        discovery.log(
+          'quality',
+          'QUALITY_FAST_ROWS_KEPT',
+          fields: <String, String>{
+            'formats': '${_media?.formats.length ?? 0}',
+            'kind': error.kind ?? '-',
+          },
+        );
         return _media;
       }
       if (_sheetOpened) {
@@ -1939,7 +2182,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       }
       // فحص قديم فشل بعد ما المستخدم جرّب رابط تاني: ماينفعش يحطّ خطأ على
       // الرابط الجديد.
-      if (url == _lastUrl.trim()) setState(() => _error = humanEngineError(error.message, kind: error.kind));
+      if (url == _lastUrl.trim())
+        setState(
+          () => _error = humanEngineError(error.message, kind: error.kind),
+        );
       return null;
     } finally {
       if (mounted) setState(() => _probing = false);
@@ -1952,7 +2198,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     SubtitleTrack? subtitle, {
     bool embedSubtitle = false,
   }) async {
-    final media = _media;
+    // لقطة الشيت لو مفتوح، وإلا الحالة الحيّة (مسار زي «الموسيقى» مثلًا).
+    final media = _sheetMedia ?? _media;
     if (media == null) return;
 
     // الترجمة بقت إعداد محفوظ، فمفيش أي فحص قبل التنزيل: الطلب بيتبني من
@@ -1969,10 +2216,35 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       }
     }
 
+    // صف دمج بلا مسار صوت: المحرك بيرفضه فورًا (BAD_ARGS) قبل ما يبدأ،
+    // والعنصر كان بيقف ساكت. بنقوله هنا بدل ما نضيف صف ميت.
+    final wantsMerge =
+        (option.formatId == null || option.formatId!.isEmpty) &&
+        (option.playUrl?.isNotEmpty == true) &&
+        option.kind != FormatKind.audio;
+    final audioUrl = audioUrlForDownload(
+      row: option,
+      sheetFormats: media.formats,
+    );
+    if (wantsMerge && audioUrl == null) {
+      PlayTrace.instance.log(
+        'DOWNLOAD_BLOCKED',
+        fields: <String, String>{
+          'stage': 'audio_row_missing',
+          'rows': '${media.formats.length}',
+          'quality': option.label,
+        },
+      );
+      _snack('الجودة دي مش جاهزة دلوقتي. جرّب جودة تانية.');
+      return;
+    }
+
     final item = DownloadItem(
       id: 'pending-${DateTime.now().microsecondsSinceEpoch}',
       title: media.title,
-      label: option.kind == FormatKind.audio ? '${option.label} · صوت' : '${option.label} · MP4',
+      label: option.kind == FormatKind.audio
+          ? '${option.label} · صوت'
+          : '${option.label} · MP4',
       phase: DownloadPhase.queued,
       isDemo: media.isDemo,
       formatId: option.formatId,
@@ -1991,7 +2263,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       // صف من رد InnerTube: رابط الفيديو ورابط الصوت بيتحفظوا مع العنصر،
       // فالتنزيل بيمشي على مسار الدمج حتى بعد إعادة تشغيل التطبيق.
       playUrl: option.playUrl,
-      audioUrl: audioRowFor(media.formats)?.playUrl,
+      audioUrl: audioUrl,
+      // الرابط الأصلي بيتحفظ مع العنصر: زرار «إعادة المحاولة» بيحتاجه،
+      // ومن غيره كان بيقول «الرابط مش محفوظ» ويبقى زرار ميت.
+      url: _lastUrl,
     );
     // العنصر بيتضاف في آخر القائمة، فترتيب القائمة هو ترتيب الطابور.
     setState(() => _downloads.add(item));
@@ -2004,7 +2279,11 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   ///
   /// التقدّم بيوصل على نفس قناة المحرك بنفس رقم العملية، فالصف في شاشة
   /// التنزيلات بيتحرّك زي أي تنزيل تاني من غير أي كود إضافي في الواجهة.
-  Future<void> _runMerged(DownloadItem item, FormatOption option, String playUrl) async {
+  Future<void> _runMerged(
+    DownloadItem item,
+    FormatOption option,
+    String playUrl,
+  ) async {
     final jobId = 'merged-${DateTime.now().microsecondsSinceEpoch}';
     setState(() {
       item.id = jobId;
@@ -2032,20 +2311,52 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       });
       _persistHistory();
       _pumpQueue();
+    } on PlatformException catch (error) {
+      if (!mounted) return;
+      // كود المنصة (BAD_ARGS وغيره) هو اللي بيقول ليه الدمج مات من أول خطوة.
+      PlayTrace.instance.log(
+        'MERGED_FAIL',
+        fields: <String, String>{
+          'code': error.code,
+          'has_audio': (item.audioUrl?.isNotEmpty == true) ? '1' : '0',
+          'quality': option.label,
+        },
+      );
+      setState(() {
+        item.phase = DownloadPhase.failed;
+        item.message = error.code == 'BAD_ARGS'
+            ? 'الجودة دي مش جاهزة دلوقتي. جرّب جودة تانية.'
+            : ErrorMapper.genericFailure;
+        item.friendlyMessage = true;
+        item.percent = 0;
+      });
+      _persistHistory();
+      _pumpQueue();
     } on YtdlpUnavailable catch (error) {
       if (!mounted) return;
       setState(() {
         item.phase = DownloadPhase.failed;
         item.message = error.message;
+        // جملة جاهزة للمستخدم: الكارت بيعرضها زي ما هي.
+        item.friendlyMessage = true;
         item.percent = 0;
       });
       _persistHistory();
       _pumpQueue();
     } catch (_) {
       if (!mounted) return;
+      PlayTrace.instance.log(
+        'MERGED_FAIL',
+        fields: <String, String>{
+          'code': 'DART',
+          'has_audio': (item.audioUrl?.isNotEmpty == true) ? '1' : '0',
+          'quality': option.label,
+        },
+      );
       setState(() {
         item.phase = DownloadPhase.failed;
-        item.message = 'مش قادر أنزّل الجودة دي دلوقتي. جرّب تاني.';
+        item.message = ErrorMapper.genericFailure;
+        item.friendlyMessage = true;
       });
       _persistHistory();
       _pumpQueue();
@@ -2071,20 +2382,26 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   }
 
   /// بينفّذ التنزيل لعنصر موجود بالفعل، سواء جديد أو بعد إعادة محاولة.
-  Future<void> _run(DownloadItem item, FormatOption option, {bool resume = false}) async {
+  Future<void> _run(
+    DownloadItem item,
+    FormatOption option, {
+    bool resume = false,
+  }) async {
     if (item.isDemo) {
       _simulateProgress(item);
       return;
     }
     // مفتاح مجلد التنزيل المؤقت: بيتولد مرة واحدة ويفضل مع العنصر، عشان
     // التكميل يستخدم نفس المجلد.
-    final stagingKey = item.stagingKey ?? DateTime.now().millisecondsSinceEpoch.toString();
+    final stagingKey =
+        item.stagingKey ?? DateTime.now().millisecondsSinceEpoch.toString();
     item.stagingKey = stagingKey;
     // الترجمة شغل المحرك: الفلاجز بتتبني من العنصر نفسه وقت الطلب، فالتكميل
     // وإعادة المحاولة بعد إعادة تشغيل التطبيق بيطلبوا الترجمة كمان.
     final extras = <DownloadOption>[
       ...item.extras,
-      if (item.subtitle != null && !item.extras.any((option) => option.key == '--write-subs'))
+      if (item.subtitle != null &&
+          !item.extras.any((option) => option.key == '--write-subs'))
         ...subtitleOptions(item.subtitle!),
     ];
     // صف جاي من رد InnerTube (مفيش formatId): مسار مختلف تمامًا — تنزيل
@@ -2287,12 +2604,24 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
 
   String _lastUrl = '';
 
+  /// لقطة الفحص اللي شيت الجودات مفتوح عليها. بتتفضّل على `_media` وقت
+  /// الضغط، عشان الصف اللي المستخدم شايفه ومسار الصوت بتاعه من نفس اللقطة.
+  MediaInfo? _sheetMedia;
+
+  /// نص شريط البحث لما الرابط جاي من برّه (مشاركة أو حافظة).
+  final ValueNotifier<String> _searchText = ValueNotifier<String>('');
+
+  void _showInBox(String url) {
+    if (_searchText.value != url) _searchText.value = url;
+  }
+
   void _setUrl(String url) {
     _lastUrl = url;
     _schedulePrefetch(url);
   }
 
-  List<SubtitleTrack>? _tracksFromEvent(Object? raw) => subtitleTracksFromPayload(raw);
+  List<SubtitleTrack>? _tracksFromEvent(Object? raw) =>
+      subtitleTracksFromPayload(raw);
 
   /// فحص مبكر للرابط بعد ما المستخدم يخلص كتابته: الاستخراج بيبدأ قبل ما
   /// يدوس تنزيل، فشيت الجودة بيفتح على طول بدل ما يستنى دقيقة.
@@ -2305,14 +2634,17 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       // نفس الرابط اللي اتعرض قبل كده: مفيش حاجة نعملها.
       if (_media != null && _lastPrefetched == text) return;
       _lastPrefetched = text;
-      _service.probe(text).then((media) {
-        if (!mounted || _lastUrl.trim() != text) return;
-        if (_media != null) return;
-        setState(() => _media = media);
-        _mediaNotifier.value = media;
-      }).catchError((Object _) {
-        // الفحص المبكر مش وعد: لو فشل، الفحص العادي وقت الضغط بيقول السبب.
-      });
+      _service
+          .probe(text)
+          .then((media) {
+            if (!mounted || _lastUrl.trim() != text) return;
+            if (_media != null) return;
+            setState(() => _media = media);
+            _mediaNotifier.value = media;
+          })
+          .catchError((Object _) {
+            // الفحص المبكر مش وعد: لو فشل، الفحص العادي وقت الضغط بيقول السبب.
+          });
     });
   }
 
@@ -2351,7 +2683,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
           duration: const Duration(milliseconds: 1800),
           elevation: 0,
           margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
         ),
       );
   }
@@ -2412,39 +2746,50 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       _snack('الصق رابط الأول، وبعدها اختار الجودة.');
       return;
     }
-    await showFormatSheet(
-      context: context,
-      media: media,
-      // خدمة الترجمة بتحتاج رابط الفيديو نفسه.
-      videoUrl: _lastUrl,
-      transcriptApi: _transcriptApi,
-      visitorData: _innerTube.visitorData,
-      // لسه مفيش جودات: الشيت بيعرض هيكل متحرك بدل ما يبقى فاضي.
-      loading: media.formats.isEmpty,
-      folder: _folder,
-      folders: _folders,
-      preferAudio: preferAudio,
-      mediaNotifier: _mediaNotifier,
-      onStart: _startDownload,
-      onPrepareWatch: prepareForWatch,
-      // صف من InnerTube: بيتشغّل على طول من رابطه (مفيش formatId للمحرك).
-      onPlayDirect: (url, label) async {
-        if (!mounted) return;
-        PlayTrace.instance.begin(videoHash: PlayTrace.hashVideo(_lastUrl), source: 'fast_row');
-        await Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => PlayerScreen(
-              title: _media?.title ?? '',
-              url: url,
-              quality: label,
-              subtitles: _media?.subtitles ?? const <SubtitleTrack>[],
-              visitorData: _innerTube.visitorData,
-              isYouTube: true,
+    // لقطة الشيت: الصفوف اللي المستخدم شايفها والصف اللي بيدوس عليه لازم
+    // يتقروا من نفس اللقطة. الحالة الحيّة بتتغيّر لو المحرك بعت جودات وهو
+    // فاتح الشيت، وساعتها صف الصوت بيضيع والدمج بيترفض فورًا.
+    _sheetMedia = media;
+    try {
+      await showFormatSheet(
+        context: context,
+        media: media,
+        // خدمة الترجمة بتحتاج رابط الفيديو نفسه.
+        videoUrl: _lastUrl,
+        transcriptApi: _transcriptApi,
+        visitorData: _innerTube.visitorData,
+        // لسه مفيش جودات: الشيت بيعرض هيكل متحرك بدل ما يبقى فاضي.
+        loading: media.formats.isEmpty,
+        folder: _folder,
+        folders: _folders,
+        preferAudio: preferAudio,
+        mediaNotifier: _mediaNotifier,
+        onStart: _startDownload,
+        onPrepareWatch: prepareForWatch,
+        // صف من InnerTube: بيتشغّل على طول من رابطه (مفيش formatId للمحرك).
+        onPlayDirect: (url, label) async {
+          if (!mounted) return;
+          PlayTrace.instance.begin(
+            videoHash: PlayTrace.hashVideo(_lastUrl),
+            source: 'fast_row',
+          );
+          await Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => PlayerScreen(
+                title: _media?.title ?? '',
+                url: url,
+                quality: label,
+                subtitles: _media?.subtitles ?? const <SubtitleTrack>[],
+                visitorData: _innerTube.visitorData,
+                isYouTube: true,
+              ),
             ),
-          ),
-        );
-      },
-    );
+          );
+        },
+      );
+    } finally {
+      _sheetMedia = null;
+    }
     // الشيت اتقفل: المرة الجاية تفتح تاني (من غير العلم ده كانت بتفتح مرة واحدة).
     _sheetOpened = false;
   }
@@ -2486,13 +2831,15 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     final ok = await _service.confirmAdmin();
     if (!mounted) return;
     if (!ok) {
-      _snack('صفحة الأدمن بتفتح بعد تأكيد قفل الشاشة. اتأكد إن فيه قفل على الجهاز.');
+      _snack(
+        'صفحة الأدمن بتفتح بعد تأكيد قفل الشاشة. اتأكد إن فيه قفل على الجهاز.',
+      );
       return;
     }
     if (!mounted) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const AdminScreen()),
-    );
+    await Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => const AdminScreen()));
   }
 
   /// تحديث محرك yt-dlp من داخل التطبيق.
@@ -2516,9 +2863,11 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     if (result.ok) {
       await _storage.saveEngineUpdate(at: now, version: version);
       if (!mounted) return;
-      _snack(result.wasAlreadyCurrent
-          ? 'المحرك محدّث بالفعل.'
-          : 'اتحدّث المحرك${version == null ? '' : ' لـ$version'}.');
+      _snack(
+        result.wasAlreadyCurrent
+            ? 'المحرك محدّث بالفعل.'
+            : 'اتحدّث المحرك${version == null ? '' : ' لـ$version'}.',
+      );
     } else {
       _snack('تعذّر تحديث المحرك: ${result.error ?? 'سبب غير معروف'}');
     }
@@ -2599,7 +2948,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     }
     _updatePoll?.cancel();
     var idlePolls = 0;
-    _updatePoll = Timer.periodic(const Duration(milliseconds: 500), (timer) async {
+    _updatePoll = Timer.periodic(const Duration(milliseconds: 500), (
+      timer,
+    ) async {
       final state = await _updateDownloader.state();
       if (!mounted) {
         timer.cancel();
@@ -2721,7 +3072,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         onDone: () => setState(() => _veilVisible = false),
       );
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowUpdatePrompt());
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _maybeShowUpdatePrompt(),
+    );
     return _shell();
   }
 
@@ -2750,149 +3103,154 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   Widget _shell() {
     final activeCount = _downloads.where((item) => item.isActive).length;
     return Scaffold(
-        body: SafeArea(
-          bottom: false,
-          child: Stack(
-            children: [
-              IndexedStack(
-            index: _tab,
-            children: [
-              HomeScreen(
-                folders: _folders,
-                mediaUrl: _lastUrl,
-                clipboardOffer: _clipboardOffer,
-                onUseClipboard: () {
-                  final offer = _clipboardOffer;
-                  setState(() => _clipboardOffer = null);
-                  if (offer != null) {
-                    _setUrl(offer);
-                    _probe(offer);
-                  }
-                },
-                onDismissClipboard: () => setState(() => _clipboardOffer = null),
-                media: _media,
-                probing: _probing,
-                error: _error,
-                onRetryError: _retryErrorProbe,
-                onUrlChanged: _setUrl,
-                onFetch: _submit,
-                onStartDownload: _startDownload,
-                folder: _folder,
-                onFolderTap: () => setState(() => _folder = 'Download/Safi'),
-                onOpenDownloads: () => setState(() => _tab = 1),
-                isDemo: _service.isDemo,
-                onOpenSite: _openSite,
-                onAudioMode: () => _openQualitySheet(preferAudio: true),
-                // زرار الجودة بيفحص الأول: الشيت بيتفتح على جودات حقيقية،
-                // مش على هيكل متحرك من غير أي فحص شغّال.
-                onChooseQuality: _chooseQualityFromCard,
-                onOpenBrowser: () => _openBrowser(),
-                updateAvailable: _updateStatus == UpdateCheckStatus.available &&
-                    _updateInfo != null,
-                updateVersion: _updateInfo?.versionCode.toString(),
-                onUpdate: _installUpdate,
-                onOpenSettings: () => setState(() {
-                  _tab = 2;
-                  _updateFocusToken++;
-                }),
-                onSearch: () => setState(() {
-                  _media = null;
-                  _mediaNotifier.value = null;
-                  _error = null;
-                  _searchResults = <SearchResult>[];
-                }),
-                searching: _searching,
-                searchResults: _searchResults,
-                searchQuery: _searchQuery,
-                onYoutubeTab: _focusSearch,
-                searchFocus: _searchFocus,
-                onPickResult: _playResult,
-                onDownloadResult: _downloadResult,
-                busyResultId: _busyResultId,
-                onLoadMore: _loadMoreResults,
-                loadingMore: _searchMore,
-                resultsDone: _searchDone,
-                onOpenYoutube: _openYoutube,
-                onPlayMedia: _playMedia,
-                onPrepareWatch: prepareForWatch,
-              ),
-              DownloadsScreen(
-                folders: _folders,
-                items: _sortedDownloads,
-                onCancel: _cancelDownload,
-                onRemove: _removeDownload,
-                onRetry: _retry,
-                onOpen: _openItem,
-                onOpenExternal: _openItemExternally,
-                onShare: _shareItem,
-                onOpenFolder: _openFolder,
-                onPause: _pauseDownload,
-                onResume: _resumeDownload,
-                onMoveUp: (item) => _moveQueued(item, -1),
-                onMoveDown: (item) => _moveQueued(item, 1),
-                onSubtitle: _pickSubtitleFor,
-                canMoveUp: (item) => _queue.canMoveUp(_downloads, item),
-                canMoveDown: (item) => _queue.canMoveDown(_downloads, item),
-              ),
-              SettingsScreen(
-                folders: _folders,
-                wifiOnly: _wifiOnly,
-                defaultQuality: _defaultQuality,
-                concurrency: _concurrency,
-                onConcurrency: _setConcurrency,
-                onWifiOnly: (value) {
-                  setState(() => _wifiOnly = value);
-                  _persistSettings();
-                },
-                clipboardDetection: _clipboardDetection,
-                onClipboardDetection: (value) {
-                  setState(() => _clipboardDetection = value);
-                  _persistSettings();
-                },
-                engine: _engine,
-                appVersion: _appVersion,
-                updateFocusToken: _updateFocusToken,
-                updateStatus: _updateStatus,
-                updateInfo: _updateInfo,
-                updateError: _updateError,
-                installingUpdate: _installingUpdate,
-                updateProgress: _updateProgress,
-                installerPending: _installerPending,
-                onInstallUpdate: _installUpdate,
-                installStage: _installStage,
-                installError: _installError,
-                onResumeInstall: _resumeInstall,
-                onOpenAdmin: _openAdmin,
-                engineVersion: _engineVersion,
-                engineUpdatedAt: _engineUpdatedAt,
-                updatingEngine: _updatingEngine,
-                onUpdateEngine: _updateEngine,
-                onDefaultQuality: (value) {
-                  setState(() => _defaultQuality = value);
-                  _persistSettings();
-                },
-                onClearHistory: _clearHistory,
-              ),
-            ],
-          ),
-              // انتظار البحث أو تحويل الرابط: بلوك مموّه في نص الشاشة،
-              // بيقفل لوحده أول ما الإجابة توصل أو الطلب يفشل برسالته.
-              if (_waitingLabel != null)
-                Positioned.fill(
-                  child: WaitingOverlay(
-                    label: _waitingLabel!,
-                    onCancel: _searching ? _cancelSearch : _cancelPreparing,
-                  ),
+      body: SafeArea(
+        bottom: false,
+        child: Stack(
+          children: [
+            IndexedStack(
+              index: _tab,
+              children: [
+                HomeScreen(
+                  folders: _folders,
+                  mediaUrl: _lastUrl,
+                  clipboardOffer: _clipboardOffer,
+                  onUseClipboard: () {
+                    final offer = _clipboardOffer;
+                    setState(() => _clipboardOffer = null);
+                    if (offer != null) {
+                      _returnHome();
+                      _setUrl(offer);
+                      _showInBox(offer);
+                      _probe(offer);
+                    }
+                  },
+                  onDismissClipboard: () =>
+                      setState(() => _clipboardOffer = null),
+                  media: _media,
+                  probing: _probing,
+                  error: _error,
+                  onRetryError: _retryErrorProbe,
+                  onUrlChanged: _setUrl,
+                  onFetch: _submit,
+                  onStartDownload: _startDownload,
+                  folder: _folder,
+                  onFolderTap: () => setState(() => _folder = 'Download/Safi'),
+                  onOpenDownloads: () => setState(() => _tab = 1),
+                  isDemo: _service.isDemo,
+                  onOpenSite: _openSite,
+                  onAudioMode: () => _openQualitySheet(preferAudio: true),
+                  // زرار الجودة بيفحص الأول: الشيت بيتفتح على جودات حقيقية،
+                  // مش على هيكل متحرك من غير أي فحص شغّال.
+                  onChooseQuality: _chooseQualityFromCard,
+                  onOpenBrowser: () => _openBrowser(),
+                  updateAvailable:
+                      _updateStatus == UpdateCheckStatus.available &&
+                      _updateInfo != null,
+                  updateVersion: _updateInfo?.versionCode.toString(),
+                  onUpdate: _installUpdate,
+                  onOpenSettings: () => setState(() {
+                    _tab = 2;
+                    _updateFocusToken++;
+                  }),
+                  onSearch: () => setState(() {
+                    _media = null;
+                    _mediaNotifier.value = null;
+                    _error = null;
+                    _searchResults = <SearchResult>[];
+                  }),
+                  searching: _searching,
+                  searchResults: _searchResults,
+                  searchQuery: _searchQuery,
+                  onYoutubeTab: _focusSearch,
+                  searchFocus: _searchFocus,
+                  searchText: _searchText,
+                  onPickResult: _playResult,
+                  onDownloadResult: _downloadResult,
+                  busyResultId: _busyResultId,
+                  onLoadMore: _loadMoreResults,
+                  loadingMore: _searchMore,
+                  resultsDone: _searchDone,
+                  onOpenYoutube: _openYoutube,
+                  onPlayMedia: _playMedia,
+                  onPrepareWatch: prepareForWatch,
                 ),
-            ],
-          ),
+                DownloadsScreen(
+                  folders: _folders,
+                  items: _sortedDownloads,
+                  onCancel: _cancelDownload,
+                  onRemove: _removeDownload,
+                  onRetry: _retry,
+                  onOpen: _openItem,
+                  onOpenExternal: _openItemExternally,
+                  onShare: _shareItem,
+                  onOpenFolder: _openFolder,
+                  onPause: _pauseDownload,
+                  onResume: _resumeDownload,
+                  onMoveUp: (item) => _moveQueued(item, -1),
+                  onMoveDown: (item) => _moveQueued(item, 1),
+                  onSubtitle: _pickSubtitleFor,
+                  canMoveUp: (item) => _queue.canMoveUp(_downloads, item),
+                  canMoveDown: (item) => _queue.canMoveDown(_downloads, item),
+                ),
+                SettingsScreen(
+                  folders: _folders,
+                  wifiOnly: _wifiOnly,
+                  defaultQuality: _defaultQuality,
+                  concurrency: _concurrency,
+                  onConcurrency: _setConcurrency,
+                  onWifiOnly: (value) {
+                    setState(() => _wifiOnly = value);
+                    _persistSettings();
+                  },
+                  clipboardDetection: _clipboardDetection,
+                  onClipboardDetection: (value) {
+                    setState(() => _clipboardDetection = value);
+                    _persistSettings();
+                  },
+                  engine: _engine,
+                  appVersion: _appVersion,
+                  updateFocusToken: _updateFocusToken,
+                  updateStatus: _updateStatus,
+                  updateInfo: _updateInfo,
+                  updateError: _updateError,
+                  installingUpdate: _installingUpdate,
+                  updateProgress: _updateProgress,
+                  installerPending: _installerPending,
+                  onInstallUpdate: _installUpdate,
+                  installStage: _installStage,
+                  installError: _installError,
+                  onResumeInstall: _resumeInstall,
+                  onOpenAdmin: _openAdmin,
+                  engineVersion: _engineVersion,
+                  engineUpdatedAt: _engineUpdatedAt,
+                  updatingEngine: _updatingEngine,
+                  onUpdateEngine: _updateEngine,
+                  onDefaultQuality: (value) {
+                    setState(() => _defaultQuality = value);
+                    _persistSettings();
+                  },
+                  onClearHistory: _clearHistory,
+                ),
+              ],
+            ),
+            // انتظار البحث أو تحويل الرابط: بلوك مموّه في نص الشاشة،
+            // بيقفل لوحده أول ما الإجابة توصل أو الطلب يفشل برسالته.
+            if (_waitingLabel != null)
+              Positioned.fill(
+                child: WaitingOverlay(
+                  label: _waitingLabel!,
+                  onCancel: _searching ? _cancelSearch : _cancelPreparing,
+                ),
+              ),
+          ],
         ),
-        bottomNavigationBar: SafiBottomNav(
-          index: _tab,
-          activeCount: activeCount,
-          onChanged: (index) => setState(() => _tab = index),
-        ),
-      );
+      ),
+      bottomNavigationBar: SafiBottomNav(
+        index: _tab,
+        activeCount: activeCount,
+        onChanged: (index) => setState(() => _tab = index),
+      ),
+    );
   }
 }
 
@@ -2914,9 +3272,21 @@ class SafiBottomNav extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const items = [
-      (icon: Icons.file_download_outlined, active: Icons.file_download, label: 'تنزيل'),
-      (icon: Icons.video_library_outlined, active: Icons.video_library, label: 'المكتبة'),
-      (icon: Icons.settings_outlined, active: Icons.settings, label: 'الإعدادات'),
+      (
+        icon: Icons.file_download_outlined,
+        active: Icons.file_download,
+        label: 'تنزيل',
+      ),
+      (
+        icon: Icons.video_library_outlined,
+        active: Icons.video_library,
+        label: 'المكتبة',
+      ),
+      (
+        icon: Icons.settings_outlined,
+        active: Icons.settings,
+        label: 'الإعدادات',
+      ),
     ];
     return Container(
       decoration: const BoxDecoration(
@@ -2937,16 +3307,23 @@ class SafiBottomNav extends StatelessWidget {
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         Badge(
-                          isLabelVisible: (i == 1 && activeCount > 0) || (i == 2 && updateAvailable),
+                          isLabelVisible:
+                              (i == 1 && activeCount > 0) ||
+                              (i == 2 && updateAvailable),
                           backgroundColor: SafiColors.gold,
                           label: Text(
                             i == 1 && activeCount > 0 ? '$activeCount' : '',
-                            style: const TextStyle(color: Colors.black, fontSize: 9),
+                            style: const TextStyle(
+                              color: Colors.black,
+                              fontSize: 9,
+                            ),
                           ),
                           child: Icon(
                             index == i ? items[i].active : items[i].icon,
                             size: 21,
-                            color: index == i ? SafiColors.gold : SafiColors.muted,
+                            color: index == i
+                                ? SafiColors.gold
+                                : SafiColors.muted,
                           ),
                         ),
                         const SizedBox(height: 3),
@@ -2954,7 +3331,9 @@ class SafiBottomNav extends StatelessWidget {
                           items[i].label,
                           style: TextStyle(
                             fontSize: 10.5,
-                            color: index == i ? SafiColors.gold : SafiColors.muted,
+                            color: index == i
+                                ? SafiColors.gold
+                                : SafiColors.muted,
                           ),
                         ),
                       ],
@@ -3006,20 +3385,26 @@ class PrayerVeil extends StatelessWidget {
       child: Material(
         color: Colors.transparent,
         child: Stack(
-        fit: StackFit.expand,
-        children: [
-          // التطبيق الحقيقي تحت القفل: بيتبني وبيبان، بس مش بيتفاعل.
-          IgnorePointer(child: child),
-          BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 11, sigmaY: 11),
-            child: Container(color: const Color(0x54000000)),
-          ),
-          switch (style) {
-            VeilStyle.topAndBottom => _TopBottomVeil(text: text, onDone: onDone),
-            VeilStyle.glassCard => _GlassCardVeil(text: text, onDone: onDone),
-            VeilStyle.minimalCircle => _MinimalVeil(text: text, onDone: onDone),
-          },
-        ],
+          fit: StackFit.expand,
+          children: [
+            // التطبيق الحقيقي تحت القفل: بيتبني وبيبان، بس مش بيتفاعل.
+            IgnorePointer(child: child),
+            BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 11, sigmaY: 11),
+              child: Container(color: const Color(0x54000000)),
+            ),
+            switch (style) {
+              VeilStyle.topAndBottom => _TopBottomVeil(
+                text: text,
+                onDone: onDone,
+              ),
+              VeilStyle.glassCard => _GlassCardVeil(text: text, onDone: onDone),
+              VeilStyle.minimalCircle => _MinimalVeil(
+                text: text,
+                onDone: onDone,
+              ),
+            },
+          ],
         ),
       ),
     );
@@ -3154,7 +3539,11 @@ class _MinimalVeil extends StatelessWidget {
 
 /// نص التمويه: تدرّج ذهبي هادي ووزن متوسط.
 class _VeilText extends StatelessWidget {
-  const _VeilText({required this.text, required this.size, this.weight = FontWeight.w700});
+  const _VeilText({
+    required this.text,
+    required this.size,
+    this.weight = FontWeight.w700,
+  });
 
   final String text;
   final double size;
@@ -3322,7 +3711,11 @@ class _OrnamentedBackdrop extends StatelessWidget {
             decoration: BoxDecoration(
               gradient: RadialGradient(
                 radius: 0.95,
-                colors: [Color(0x000B0C0E), Color(0x000B0C0E), Color(0xB30B0C0E)],
+                colors: [
+                  Color(0x000B0C0E),
+                  Color(0x000B0C0E),
+                  Color(0xB30B0C0E),
+                ],
                 stops: [0, 0.55, 1],
               ),
             ),
@@ -3394,7 +3787,12 @@ class _PatternPainter extends CustomPainter {
       ..strokeWidth = 1;
     const inset = 14.0;
     canvas.drawRect(
-      Rect.fromLTWH(inset, inset, size.width - inset * 2, size.height - inset * 2),
+      Rect.fromLTWH(
+        inset,
+        inset,
+        size.width - inset * 2,
+        size.height - inset * 2,
+      ),
       frame,
     );
   }
@@ -3423,7 +3821,10 @@ class _PreparingDialog extends StatelessWidget {
             const SizedBox(
               width: 26,
               height: 26,
-              child: CircularProgressIndicator(strokeWidth: 2.4, color: SafiColors.gold),
+              child: CircularProgressIndicator(
+                strokeWidth: 2.4,
+                color: SafiColors.gold,
+              ),
             ),
             const SizedBox(height: 14),
             ValueListenableBuilder<double?>(

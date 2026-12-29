@@ -55,6 +55,7 @@ class HomeScreen extends StatelessWidget {
     this.onPlayMedia,
     this.onPrepareWatch,
     this.onRetryError,
+    this.searchText,
   });
 
   /// رابط لاقاه التطبيق في الحافظة، ومعروض في بانر فوق عشان يبان من غير سكرول.
@@ -75,7 +76,8 @@ class HomeScreen extends StatelessWidget {
     List<DownloadOption> extras,
     SubtitleTrack? subtitle, {
     bool embedSubtitle,
-  }) onStartDownload;
+  })
+  onStartDownload;
   final String folder;
   final SaveFolders folders;
   final VoidCallback onFolderTap;
@@ -98,6 +100,9 @@ class HomeScreen extends StatelessWidget {
 
   /// مؤشر خانة البحث.
   final FocusNode? searchFocus;
+
+  /// نص جاي من برّه (مشاركة/حافظة) بيتعرض في شريط البحث.
+  final ValueNotifier<String>? searchText;
   final bool searching;
   final List<SearchResult> searchResults;
 
@@ -120,8 +125,11 @@ class HomeScreen extends StatelessWidget {
   final VoidCallback? onPlayMedia;
 
   /// تجهيز نسخة للمشاهدة جوّه التطبيق من كارت الفيديو.
-  final Future<String> Function(FormatOption option, void Function(double percent) onProgress)?
-      onPrepareWatch;
+  final Future<String> Function(
+    FormatOption option,
+    void Function(double percent) onProgress,
+  )?
+  onPrepareWatch;
 
   /// فيه تحديث فعلي للتطبيق؟ الكارت بيظهر بس لما تكون القيمة دي true.
   final bool updateAvailable;
@@ -146,8 +154,12 @@ class HomeScreen extends StatelessWidget {
               child: Row(
                 children: [
                   Flexible(
-                    child: Text('Safi',
-                        maxLines: 1, overflow: TextOverflow.ellipsis, style: SafiText.title),
+                    child: Text(
+                      'Safi',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: SafiText.title,
+                    ),
                   ),
                 ],
               ),
@@ -180,10 +192,12 @@ class HomeScreen extends StatelessWidget {
               onChanged: onUrlChanged,
               busy: probing,
               focusNode: searchFocus,
+              textNotifier: searchText,
             ),
             _YoutubeCard(onOpen: onOpenYoutube),
             if (isDemo || kIsWeb) const _DemoBanner(),
-            if (error != null) _ErrorBox(message: error!, onRetry: onRetryError),
+            if (error != null)
+              _ErrorBox(message: error!, onRetry: onRetryError),
             if (searching)
               const Padding(
                 padding: EdgeInsets.fromLTRB(18, 16, 18, 0),
@@ -192,19 +206,31 @@ class HomeScreen extends StatelessWidget {
                     SizedBox(
                       width: 14,
                       height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: SafiColors.gold),
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: SafiColors.gold,
+                      ),
                     ),
                     SizedBox(width: 8),
-                    Text('بيدوّر…', style: TextStyle(fontSize: 11.5, color: SafiColors.muted)),
+                    Text(
+                      'بيدوّر…',
+                      style: TextStyle(fontSize: 11.5, color: SafiColors.muted),
+                    ),
                   ],
                 ),
               ),
             // بحث خلص ومفيش نتايج: السطر بيفضل على الشاشة، مش سناك بيختفي.
-            if (!searching && searchResults.isEmpty && searchQuery.isNotEmpty && error == null)
+            if (!searching &&
+                searchResults.isEmpty &&
+                searchQuery.isNotEmpty &&
+                error == null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 11,
+                  ),
                   decoration: BoxDecoration(
                     color: Colors.white.withValues(alpha: 0.04),
                     borderRadius: BorderRadius.circular(12),
@@ -212,7 +238,11 @@ class HomeScreen extends StatelessWidget {
                   ),
                   child: Row(
                     children: [
-                      const Icon(Icons.search_off_rounded, size: 17, color: SafiColors.muted),
+                      const Icon(
+                        Icons.search_off_rounded,
+                        size: 17,
+                        color: SafiColors.muted,
+                      ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
@@ -249,16 +279,17 @@ class HomeScreen extends StatelessWidget {
                 media: media!,
                 // علامة التشغيل في الكارت لازم تروح لمسار التشغيل فعلًا.
                 onPlay: onPlayMedia,
-                onChooseQuality: onChooseQuality ??
+                onChooseQuality:
+                    onChooseQuality ??
                     () => showFormatSheet(
-                          context: context,
-                          media: media!,
-                          videoUrl: mediaUrl,
-                          folder: folder,
-                          folders: folders,
-                          onStart: onStartDownload,
-                          onPrepareWatch: onPrepareWatch,
-                        ),
+                      context: context,
+                      media: media!,
+                      videoUrl: mediaUrl,
+                      folder: folder,
+                      folders: folders,
+                      onStart: onStartDownload,
+                      onPrepareWatch: onPrepareWatch,
+                    ),
                 onOpenDownloads: onOpenDownloads,
               )
             else if (clipboardOffer == null)
@@ -340,27 +371,40 @@ class _YoutubeCard extends StatelessWidget {
                           shape: BoxShape.circle,
                           color: SafiColors.gold.withValues(alpha: 0.16),
                         ),
-                        child: const Icon(Icons.playlist_add_rounded, size: 19, color: SafiColors.gold),
+                        child: const Icon(
+                          Icons.playlist_add_rounded,
+                          size: 19,
+                          color: SafiColors.gold,
+                        ),
                       ),
                       const SizedBox(width: 11),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text('اختار فيديوهات من قائمة تشغيل',
-                                style: TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: SafiColors.text)),
+                            const Text(
+                              'اختار فيديوهات من قائمة تشغيل',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w800,
+                                color: SafiColors.text,
+                              ),
+                            ),
                             const SizedBox(height: 3),
-                            Text('قناة أو قائمة تشغيل — اختار اللي انت عايزه',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: SafiText.meta.copyWith(fontSize: 9.5)),
+                            Text(
+                              'قناة أو قائمة تشغيل — اختار اللي انت عايزه',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: SafiText.meta.copyWith(fontSize: 9.5),
+                            ),
                           ],
                         ),
                       ),
-                      const Icon(Icons.chevron_left_rounded, size: 18, color: SafiColors.gold),
+                      const Icon(
+                        Icons.chevron_left_rounded,
+                        size: 18,
+                        color: SafiColors.gold,
+                      ),
                     ],
                   ),
                 ),
@@ -392,12 +436,33 @@ class _Tabs extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tabs = <({String label, IconData icon, VoidCallback tap, bool primary})>[
-      (label: 'بحث', icon: Icons.search_rounded, tap: onSearch, primary: true),
-      (label: 'YouTube', icon: Icons.play_circle_outline_rounded, tap: onYouTube, primary: false),
-      (label: 'الموسيقى', icon: Icons.music_note_rounded, tap: onMusic, primary: false),
-      (label: 'المزيد', icon: Icons.more_horiz_rounded, tap: onMore, primary: false),
-    ];
+    final tabs =
+        <({String label, IconData icon, VoidCallback tap, bool primary})>[
+          (
+            label: 'بحث',
+            icon: Icons.search_rounded,
+            tap: onSearch,
+            primary: true,
+          ),
+          (
+            label: 'YouTube',
+            icon: Icons.play_circle_outline_rounded,
+            tap: onYouTube,
+            primary: false,
+          ),
+          (
+            label: 'الموسيقى',
+            icon: Icons.music_note_rounded,
+            tap: onMusic,
+            primary: false,
+          ),
+          (
+            label: 'المزيد',
+            icon: Icons.more_horiz_rounded,
+            tap: onMore,
+            primary: false,
+          ),
+        ];
     return SizedBox(
       height: 34,
       child: ListView.separated(
@@ -414,17 +479,24 @@ class _Tabs extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 13),
               alignment: Alignment.center,
               decoration: BoxDecoration(
-                color: tab.primary ? SafiColors.gold.withValues(alpha: 0.16) : Colors.white.withValues(alpha: 0.05),
+                color: tab.primary
+                    ? SafiColors.gold.withValues(alpha: 0.16)
+                    : Colors.white.withValues(alpha: 0.05),
                 borderRadius: BorderRadius.circular(SafiRadius.chip),
                 border: Border.all(
-                  color: tab.primary ? SafiColors.gold.withValues(alpha: 0.5) : SafiColors.edge,
+                  color: tab.primary
+                      ? SafiColors.gold.withValues(alpha: 0.5)
+                      : SafiColors.edge,
                 ),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(tab.icon,
-                      size: 15, color: tab.primary ? SafiColors.gold : SafiColors.muted),
+                  Icon(
+                    tab.icon,
+                    size: 15,
+                    color: tab.primary ? SafiColors.gold : SafiColors.muted,
+                  ),
                   const SizedBox(width: 6),
                   Text(
                     tab.label,
@@ -460,12 +532,21 @@ class _EmptyCard extends StatelessWidget {
             decoration: BoxDecoration(
               color: SafiColors.gold.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: SafiColors.gold.withValues(alpha: 0.22)),
+              border: Border.all(
+                color: SafiColors.gold.withValues(alpha: 0.22),
+              ),
             ),
-            child: const Icon(Icons.link_rounded, color: SafiColors.gold, size: 22),
+            child: const Icon(
+              Icons.link_rounded,
+              color: SafiColors.gold,
+              size: 22,
+            ),
           ),
           const SizedBox(height: 12),
-          const Text('الصق رابط للبدء', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+          const Text(
+            'الصق رابط للبدء',
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+          ),
           const SizedBox(height: 6),
           Text(
             'الصق الرابط في الشريط فوق، اضغط البحث، وبعدها اختار الجودة.\nفيديو MP4 أو صوت MP3/M4A، وفي مجلدك.',
@@ -495,7 +576,11 @@ class _DemoBanner extends StatelessWidget {
         kIsWeb
             ? 'دي نسخة تجريبية في المتصفح: الواجهة والخطوات شغالة للعرض، والتنزيل نفسه بيشتغل في تطبيق ويندوز أو أندرويد.'
             : 'محرك التنزيل (youtubedl-android) لسه مش موصول في هذا البناء، فالصور والجودات هنا للعرض بس.',
-        style: const TextStyle(fontSize: 10.5, height: 1.6, color: SafiColors.gold),
+        style: const TextStyle(
+          fontSize: 10.5,
+          height: 1.6,
+          color: SafiColors.gold,
+        ),
       ),
     );
   }
@@ -525,8 +610,14 @@ class _ErrorBox extends StatelessWidget {
           const Icon(Icons.error_outline, size: 16, color: SafiColors.red),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(message,
-                style: const TextStyle(fontSize: 11.5, height: 1.6, color: Color(0xFFFCA5A5))),
+            child: Text(
+              message,
+              style: const TextStyle(
+                fontSize: 11.5,
+                height: 1.6,
+                color: Color(0xFFFCA5A5),
+              ),
+            ),
           ),
           if (onRetry != null)
             TextButton(
@@ -537,7 +628,10 @@ class _ErrorBox extends StatelessWidget {
                 minimumSize: const Size(0, 32),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
-              child: const Text('جرّب تاني', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+              child: const Text(
+                'جرّب تاني',
+                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+              ),
             ),
         ],
       ),
@@ -612,7 +706,11 @@ class _ClipboardBanner extends StatelessWidget {
             child: InkWell(
               onTap: onDismiss,
               borderRadius: BorderRadius.circular(999),
-              child: const Icon(Icons.close_rounded, size: 15, color: SafiColors.muted),
+              child: const Icon(
+                Icons.close_rounded,
+                size: 15,
+                color: SafiColors.muted,
+              ),
             ),
           ),
         ],

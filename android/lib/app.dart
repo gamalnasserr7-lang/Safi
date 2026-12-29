@@ -1769,6 +1769,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     // الفحص بقى مسارين شغّالين مع بعض: المحرك بيدّي الجودات، وInnerTube
     // بيدّي العنوان والصورة والترجمات. مفيش واحد مستني التاني، فالجودات
     // بتظهر أول ما المحرك يرد.
+    final probeStarted = DateTime.now();
     final generation = ++_probeGeneration;
     bool stillCurrent() => mounted && generation == _probeGeneration && url == _lastUrl.trim();
 
@@ -1803,8 +1804,19 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         _mediaNotifier.value = media;
         // شيت مفتوح على هيكل متحرك: أول نتيجة (حتى لو من غير جودات) بتخليه
         // يعرض العنوان بدل ما يفضل فاضي.
-        if (openSheet && !_sheetOpened && media.formats.isEmpty) {
+        // أول تحديث بيفتح الشيت، سواء معاه جودات أو لسه: صفوف InnerTube
+        // بقت بتيجي في التحديث ده، والشرط القديم (formats.isEmpty) كان
+        // بيمنع الشيت يفتح أصلًا لما الصفوف توصل بدري — المستخدم يقعد
+        // يستنى المحرك اللي بيفشل، وهو عنده ٣١ صف جاهز.
+        if (openSheet && !_sheetOpened) {
           _sheetOpened = true;
+          // الشيت فتح: السطر ده بيثبت إنه فتح فعلًا وبكام صف وبعد قد إيه،
+          // مش بس إن البيانات وصلت.
+          discovery.log('quality', 'QUALITY_SHEET_OPENED', fields: <String, String>{
+            'source': media.formats.isEmpty ? 'metadata' : 'fast_rows',
+            'formats': '${media.formats.length}',
+            'ms': '${DateTime.now().difference(probeStarted).inMilliseconds}',
+          });
           unawaited(_openQualitySheet());
         }
       },

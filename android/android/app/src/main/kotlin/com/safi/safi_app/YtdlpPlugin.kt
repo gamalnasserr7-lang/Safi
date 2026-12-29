@@ -2099,9 +2099,14 @@ class YtdlpPlugin(
                             // جملة مختلفة، مش «بطء» للكل.
                             mapOf(
                                 "kind" to kind,
-                                // آخر سطر من stderr المحرك: yt-dlp بيقول فيه
-                                // السبب الحقيقي (bot check / بلد / تسجيل دخول).
-                                "engineLine" to Redact.text(lastEngineLine).take(200),
+                                // آخر سطر من المحرك. لو مفيش سطر اتقري (المهلة
+                                // بتقتل العملية قبل ما تكتب)، بنبعت آخر سطر
+                                // من تقرير المحاولات، وإلا علامة صريحة — عشان
+                                // الحقل مايفضلش فاضي أبدًا في التقرير.
+                                "engineLine" to Redact.text(engineReasonLine()).take(240),
+                                // yt-dlp محتاج JS runtime لـnsig. وجود الملف
+                                // نفسه مش دليل إنه شغّال، بس غيابه دليل قاطع.
+                                "jsRuntime" to if (hasJsRuntime()) "present" else "missing",
                             ),
                         )
                     }
@@ -3138,6 +3143,27 @@ class YtdlpPlugin(
     /// فاي من غير راوتر، أو باقة خلصت، أو بوابة تسجيل) بتعدّي الأولى وتفشل
     /// في التانية — وده اللي كان بيخلي المستخدم يشوف «خد وقت أطول» بدل
     /// «مفيش نت».
+    /// سبب فشل المحرك كنص واحد غير فاضي.
+    private fun engineReasonLine(): String {
+        // كل حالة ليها بادئة صريحة: captured / report / none. عشان اللي
+        // بيقرا التقرير يعرف من أول كلمة الحقل جه منين.
+        if (lastEngineLine.isNotBlank()) return "captured: " + lastEngineLine
+        val fromReport = lastProbeReport.lineSequence().map { it.trim() }.lastOrNull { it.isNotEmpty() }
+        if (!fromReport.isNullOrBlank()) return "report: " + fromReport
+        return "none: no engine output captured, stage=" + lastStage.ifEmpty { "-" } +
+            ", clients=" + clientChain + ", budget=" + ProbeBudget.TOTAL_MS + "ms"
+    }
+
+    /// فيه JS runtime محزوم؟ (yt-dlp بيستخدمه لـnsig.)
+    private fun hasJsRuntime(): Boolean {
+        val dir = context.applicationInfo.nativeLibraryDir ?: return false
+        return try {
+            File(dir).listFiles()?.any { it.name.startsWith("libqjs") || it.name.startsWith("libnode") } == true
+        } catch (t: Throwable) {
+            false
+        }
+    }
+
     private fun hasValidatedNetwork(): Boolean {
         return try {
             val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager

@@ -72,6 +72,9 @@ class ProbeSession {
         source: 'youtube',
         durationSeconds: player.durationSeconds,
         thumbnailUrl: player.thumbnailUrl,
+        // قايمة الجودات من نفس رد InnerTube: الشيت بيتملي في ثانية بدل ما
+        // يفضل بصفر جودات لحد ما المحرك يرد (ولو المحرك فشل، مايفضلش فاضي).
+        formats: player.fastFormats,
         subtitles: player.subtitles,
         captionsChecked: player.subtitles.isNotEmpty,
       );
@@ -112,7 +115,9 @@ class ProbeSession {
       thumbnailUrl: (probed.thumbnailUrl ?? '').isNotEmpty
           ? probed.thumbnailUrl
           : _current?.thumbnailUrl,
-      formats: probed.formats,
+      // المحرك هو المصدر لما يرجّع جودات؛ لو رجع فاضي (زي ما بيحصل لما
+      // يرفض) بنسيب صفوف InnerTube بدل ما نمسح القايمة قدام المستخدم.
+      formats: probed.formats.isEmpty ? (_current?.formats ?? const <FormatOption>[]) : probed.formats,
       isDemo: probed.isDemo,
       limited: probed.limited,
       subtitles: mergeSubtitleSources(

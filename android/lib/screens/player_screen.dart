@@ -260,6 +260,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
       return;
     } catch (e) {
       if (!mounted) return;
+      // رفض رابط الميديا (403/410/توكن) بيتسجل بسطر مميز: مش نفس فشل
+      // التجهيز ولا نفس انتهاء الرابط، ولازم يبان لوحده في التقرير.
+      final raw = e.toString();
+      if (raw.contains('403') || raw.toLowerCase().contains('token') || raw.contains('410')) {
+        PlayTrace.instance.log(
+          'PLAYBACK_TOKEN_BLOCKED',
+          fields: <String, String>{
+            'stage': 'first_open',
+            'clients': _playClientSet.isEmpty ? 'unknown' : _playClientSet,
+          },
+        );
+      }
       _lastFailure = classifyPlaybackError(e);
       // فشل أول تشغيل مش نهاية: بنجرّب تاني بنفس طريقة الاستئناف.
       setState(() {

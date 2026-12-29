@@ -21,10 +21,25 @@ void main() {
     expect(early.label, '720p');
   });
 
-  test('adaptive لوحده (فيديو من غير صوت) مايتشغّلش', () {
+  test('adaptive لوحده: فيديو صامت بدل شاشة واقفة', () {
+    // قبل كده كنا بنرجّع null ونستنى المحرك. لما المحرك يفشل، النتيجة كانت
+    // صفر جودات ومافيش تشغيل. دلوقتي بنشغّل أعلى فيديو صامت، والمانيفست
+    // (DASH/HLS) لو موجود بيبقى الأول لأنه بيجيب الصوت والصورة مع بعض.
     final early = earlyStream(<String, Object?>{
       'adaptiveFormats': <Object?>[
         <String, Object?>{'url': 'https://x/v', 'mimeType': 'video/mp4; codecs="avc1"', 'height': 1080},
+        <String, Object?>{'url': 'https://x/a', 'mimeType': 'audio/mp4; codecs="mp4a"'},
+      ],
+    });
+    expect(early, isNotNull);
+    expect(early!.url, 'https://x/v');
+    expect(early.kind, 'videoOnly');
+    expect(early.silent, isTrue);
+  });
+
+  test('صوت لوحده في adaptive: مفيش تشغيل', () {
+    final early = earlyStream(<String, Object?>{
+      'adaptiveFormats': <Object?>[
         <String, Object?>{'url': 'https://x/a', 'mimeType': 'audio/mp4; codecs="mp4a"'},
       ],
     });

@@ -47,6 +47,8 @@ Future<void> showFormatSheet({
   /// خدمة الترجمة: بتتبدّل في الاختبارات.
   TranscriptApi? transcriptApi,
   String? visitorData,
+  /// صف من InnerTube: بيتشغّل على طول من رابطه، ومفيش له تنزيل.
+  Future<void> Function(String url, String label)? onPlayDirect,
 }) {
   // خدمة النص بقت للاحتياطي وقت التنزيل بس (app.dart _finishSubtitle)، مش
   // لمصدر اللغات: القايمة من المحرك. البارامتر سايبه عشان الاختبارات
@@ -60,6 +62,12 @@ Future<void> showFormatSheet({
   bool hasBoth = false;
   bool seeded = false;
   StateSetter? refresh;
+
+  /// صف جاي من رد InnerTube: عنده رابط تشغيل بس، ومفيش formatId للمحرك.
+  bool isFastRow(FormatOption? option) =>
+      option != null &&
+      (option.formatId == null || option.formatId!.isEmpty) &&
+      (option.playUrl ?? '').isNotEmpty;
 
   // خيارات إضافية بتتبني في دوال نقية في download_options.dart.
   bool trimOpen = false;
@@ -522,6 +530,14 @@ Future<void> showFormatSheet({
                                       // نفس قاعدة كارت الفيديو: أصغر جودة من
                                       // غير صوت = أسرع تجهيز.
                                       final source = watchTarget;
+                                      // صف InnerTube: الرابط جاهز، مفيش حاجة
+                                      // نجهّزها — بنشغّله على طول.
+                                      if (isFastRow(source) && onPlayDirect != null) {
+                                        final url = source.playUrl!;
+                                        Navigator.of(context).pop();
+                                        await onPlayDirect(url, source.label);
+                                        return;
+                                      }
                                       setSheetState(() {
                                         preparing = true;
                                         preparePercent = null;
@@ -871,7 +887,7 @@ Future<void> showFormatSheet({
                       padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
                       child: _ConfirmButton(
                         option: selected,
-                        onTap: selected == null || trimError != null
+                        onTap: selected == null || trimError != null || isFastRow(selected)
                             ? null
                             : () {
                                 final option = selected!;
@@ -889,6 +905,15 @@ Future<void> showFormatSheet({
                               },
                       ),
                     ),
+                    if (!pending && isFastRow(selected))
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                        child: Text(
+                          'الجودة دي للمشاهدة بس، مافيش تنزيل.',
+                          textAlign: TextAlign.center,
+                          style: SafiText.meta,
+                        ),
+                      ),
                   ],
                 ),
               ),

@@ -81,7 +81,7 @@ class YtdlpPlugin(
     // الرابط اللي جاي من web كان ممكن يرجع 403 وقت التشغيل بعد استخراج
     // ناجح. android_vr وtv مش مطلوب منهم توكن (PO Token Guide، جدول
     // العملاء)، فالقايمة كلها بقت من غير web.
-    private val clientChain = "android_vr,tv"
+    private val clientChain = "android"
 
     /// المحاولة التانية: web، بس كبديل مش كندّ.
     ///
@@ -89,7 +89,7 @@ class YtdlpPlugin(
     /// يوتيوب بيطلب PO Token من web لطلبات الفيديو (GVS) ومابنطلبوش من
     /// android_vr/tv. مش "" (إعدادات المكتبة الافتراضية): الافتراضي بيرجّع
     /// web في القايمة من غير ما نقصد.
-    private val fallbackChain = "web"
+    private val fallbackChain = "android_vr,tv"
     // كاش الاستخراج في الذاكرة، بوقت مع كل مدخل: نتيجة أقدم من نص ساعة
     // بتبقى بايتة (روابط التشغيل وقوايم الجودات بتتغيّر)، فبنرميها ونسأل
     // المحرك تاني بدل ما نستخدمها.
@@ -2645,6 +2645,23 @@ class YtdlpPlugin(
                 // لو المشكلة في الفيديو نفسه (خاص، محجوب، مش موجود)، إعادة
                 // المحاولة بملف واحد مش هتغيّر حاجة، فبنرجّع الفشل على طول.
                 if (firstError != null) note("attempt 1 threw: " + firstError.javaClass.name + ": " + firstError.message)
+                // الجلب اترفض بعد استخراج ناجح؟ دي سياسة توكن على روابط
+                // الميديا، مش فشل محرك ولا شبكة: سطر مميز يتقرا لوحده.
+                if (firstError != null) {
+                    val kind = DownloadFailure.classify(firstError.message ?: "")
+                    note("download classification: " + DownloadFailure.describe(firstError.message ?: ""))
+                    if (kind == DownloadFailure.TOKEN_BLOCKED) {
+                        PlayTraceNative.mark(
+                            DownloadFailure.TOKEN_BLOCKED,
+                            mapOf("stage" to "media_fetch", "policy" to "gvs_po_token"),
+                        )
+                        lastStage = "download: token blocked (media fetch refused after a successful extraction)"
+                    }
+                    // أي itag اتنزّل فعلًا: لو الفشل في الجلب، ده يثبت إن
+                    // الاستخراج كان سليم والاختيار كان سليم.
+                    val names = mediaFiles(staging).map { it.name }
+                    note("staged after attempt 1: " + (if (names.isEmpty()) "(none)" else names.joinToString(",")))
+                }
                 if (firstError != null && hopeless(firstError.message)) throw firstError
 
                 // المحاولة التانية (ملف واحد جاهز، من غير دمج ولا ffmpeg) لما:

@@ -45,6 +45,10 @@ class InnerTubePlayer {
     this.client = '',
     this.streamUrl,
     this.streamLabel,
+    this.streamKind = '-',
+    this.progressiveCount = 0,
+    this.adaptiveCount = 0,
+    this.fastFormats = const <FormatOption>[],
     this.translationLanguages = const <String, String>{},
   });
 
@@ -61,6 +65,21 @@ class InnerTubePlayer {
   /// ملف واحد. null معناها إن الرد مافيهوش حاجة تتشغّل على طول — وساعتها
   /// بنستنى استخراج المحرك زي الأول.
   final String? streamUrl;
+
+  /// نوع الرابط المبكّر: progressive / dash / hls / videoOnly / -.
+  final String streamKind;
+
+  /// عدد ملفات الصوت+الصورة وعدد ملفات adaptive في الرد.
+  final int progressiveCount;
+  final int adaptiveCount;
+
+  /// صفوف الجودة اللي بنعرضها من رد InnerTube نفسه.
+  ///
+  /// قبل كده القايمة كانت من المحرك بس، ولما المحرك يفشل (زي ما بيحصل على
+  /// شبكته) الشيت يفضل فاضي بصفر جودات. الرد ده بيوصل في ثانية، فالقايمة
+  /// بتتملي منه على طول. الصفوف دي للمشاهدة بس: مفيش formatId بتاع المحرك،
+  /// فالتنزيل عليها مقفول.
+  final List<FormatOption> fastFormats;
 
   /// جودة الرابط ده (360p مثلًا) للعرض في المشغّل.
   final String? streamLabel;
@@ -410,7 +429,11 @@ class InnerTube {
         trace.log('quality', 'QUALITY_METADATA_READY', fields: <String, String>{
           'cache': 'miss',
           'client': client,
-          'tracks': '${parsed.subtitles.length}',
+          'subtitles': '${parsed.subtitles.length}',
+          // إحنا على أنهي مسار؟ الملف الواحد ولا الـadaptive ولا مانيفست.
+          'progressive': '${parsed.progressiveCount}',
+          'adaptive': '${parsed.adaptiveCount}',
+          'stream': parsed.streamKind,
           'trace': started,
         });
         _remember(key, withClient);
@@ -573,6 +596,16 @@ class InnerTube {
       subtitles: usableSubtitleTracks(tracks),
       streamUrl: early?.url,
       streamLabel: early?.label,
+      streamKind: early?.kind ?? '-',
+      progressiveCount: (root['streamingData'] is Map &&
+              (root['streamingData'] as Map)['formats'] is List)
+          ? ((root['streamingData'] as Map)['formats'] as List).length
+          : 0,
+      fastFormats: fastFormatsFrom(root['streamingData']),
+      adaptiveCount: (root['streamingData'] is Map &&
+              (root['streamingData'] as Map)['adaptiveFormats'] is List)
+          ? ((root['streamingData'] as Map)['adaptiveFormats'] as List).length
+          : 0,
       translationLanguages: translations,
     );
   }
@@ -713,11 +746,18 @@ extension _IfEmpty on String {
 
 
 /// رابط تشغيل مبكّر من رد /player: صورة وصوت في نفس الملف.
+/// رابط تشغيل مبكّر من رد /player.
+///
+/// [kind]: progressive (ملف واحد بصوت وصورة) أو dash أو hls (مانيفست،
+/// والمشغّل بيجيب الصوت والصورة منه) أو videoOnly (صورة من غير صوت).
 class EarlyStream {
-  const EarlyStream(this.url, this.label);
+  const EarlyStream(this.url, this.label, {this.kind = 'progressive'});
 
   final String url;
   final String label;
+  final String kind;
+
+  bool get silent => kind == 'videoOnly';
 }
 
 /// حالة `playabilityStatus` من رد /player: هل الحقل موجود أصلًا، وحالته
@@ -779,7 +819,25 @@ String describePlayerBody(String raw) {
 /// ثانية. التشغيل بيبدأ من هنا، وقايمة الجودات بتكمّل في الخلفية.
 EarlyStream? earlyStream(Object? streamingData) {
   if (streamingData is! Map) return null;
-  final formats = streamingData['formats'];
+  // الترتيب: ملف واحد بصوت وصورة، وبعده مانيفست (المشغّل بياخد الصوت
+  // والصورة منه)، وأخيرًا فيديو بس من غير صوت. قبل كده كنا بنقرا
+  // `formats` بس، وردود كتير بترجع adaptiveFormats من غير formats،
+  // فالرابط كان بيرجع null والمستخدم يقعد يستنى المحرك.
+  final progressive = _bestProgressive(streamingData['formats']);
+  if (progressive != null) return progressive;
+  final dash = (streamingData['dashManifestUrl'] ?? '').toString();
+  if (dash.startsWith('http')) {
+    return EarlyStream(dash, 'DASH', kind: 'dash');
+  }
+  final hls = (streamingData['hlsManifestUrl'] ?? '').toString();
+  if (hls.startsWith('http')) {
+    return EarlyStream(hls, 'HLS', kind: 'hls');
+  }
+  return _bestVideoOnly(streamingData['adaptiveFormats']);
+}
+
+/// أفضل ملف واحد فيه صورة وصوت.
+EarlyStream? _bestProgressive(Object? formats) {
   if (formats is! List) return null;
   Map<Object?, Object?>? best;
   var bestHeight = -1;
@@ -804,4 +862,83 @@ EarlyStream? earlyStream(Object? streamingData) {
       ? quality
       : (bestHeight > 0 ? '${bestHeight}p' : 'MP4');
   return EarlyStream(url, label);
+}
+
+/// صفوف الجودة من رد InnerTube: فيديو adaptive (بالصوت أو من غيره) وصوت.
+///
+/// مش بنستخدم `formats` هنا: الملف الواحد بيتعرض من مسار المحرك لما يوصل،
+/// وده احتياطي سريع لما المحرك يتأخر أو يفشل.
+List<FormatOption> fastFormatsFrom(Object? streamingData) {
+  if (streamingData is! Map) return const <FormatOption>[];
+  final rows = <FormatOption>[];
+  void addRow(Map entry, {required bool audio}) {
+    final url = (entry['url'] ?? '').toString();
+    if (url.isEmpty) return;
+    final itag = (entry['itag'] ?? '').toString();
+    final height = entry['height'] is num ? (entry['height'] as num).toInt() : 0;
+    final size = entry['contentLength'] is String
+        ? int.tryParse(entry['contentLength'] as String)
+        : (entry['contentLength'] is num ? (entry['contentLength'] as num).toInt() : null);
+    final mime = (entry['mimeType'] ?? '').toString().toLowerCase();
+    final sub = mime.contains('webm') ? 'WEBM' : 'MP4';
+    rows.add(
+      FormatOption(
+        // بادئة صريحة: الصف ده مش من المحرك ومفيش له formatId.
+        id: (audio ? 'fast-a-' : 'fast-v-') + (itag.isEmpty ? url.hashCode.toString() : itag),
+        label: audio ? 'صوت' : (height > 0 ? '${height}p' : 'MP4'),
+        sub: audio ? '$sub · صوت بس' : '$sub · صورة بس',
+        kind: audio ? FormatKind.audio : FormatKind.video,
+        height: height == 0 ? null : height,
+        sizeBytes: size,
+        // مفيش formatId: التنزيل على الصف ده مقفول، والمشاهدة من الرابط.
+        formatId: null,
+        hasAudio: audio,
+        playUrl: url,
+      ),
+    );
+  }
+
+  final adaptive = streamingData['adaptiveFormats'];
+  if (adaptive is List) {
+    var bestAudioSeen = false;
+    for (final entry in adaptive) {
+      if (entry is! Map) continue;
+      final mime = (entry['mimeType'] ?? '').toString().toLowerCase();
+      if (mime.startsWith('audio/')) {
+        if (bestAudioSeen) continue;
+        bestAudioSeen = true;
+        addRow(entry, audio: true);
+        continue;
+      }
+      addRow(entry, audio: false);
+    }
+  }
+  // الأعلى فوق.
+  rows.sort((a, b) => (b.height ?? 0).compareTo(a.height ?? 0));
+  return rows;
+}
+
+/// أعلى فيديو من غير صوت. بيتشغّل صامت: تجربة أقل، بس أحسن من شاشة واقفة.
+EarlyStream? _bestVideoOnly(Object? adaptive) {
+  if (adaptive is! List) return null;
+  Map<Object?, Object?>? best;
+  var bestHeight = -1;
+  for (final entry in adaptive) {
+    if (entry is! Map) continue;
+    final url = (entry['url'] ?? '').toString();
+    if (url.isEmpty) continue;
+    final mime = (entry['mimeType'] ?? '').toString().toLowerCase();
+    if (mime.startsWith('audio/')) continue;
+    final height = entry['height'] is num ? (entry['height'] as num).toInt() : 0;
+    if (height > bestHeight) {
+      bestHeight = height;
+      best = entry;
+    }
+  }
+  if (best == null) return null;
+  final url = (best['url'] ?? '').toString();
+  if (url.isEmpty) return null;
+  final quality = (best['qualityLabel'] ?? '').toString();
+  final label = quality.isNotEmpty ? quality : (bestHeight > 0 ? '${bestHeight}p' : 'MP4');
+  return EarlyStream(url, label, kind: 'videoOnly');
 }

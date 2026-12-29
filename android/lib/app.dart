@@ -1905,6 +1905,16 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       );
       if (!mounted) return null;
       _hidePrepareOverlay();
+      // عندنا صفوف من InnerTube؟ الشيت بيفضل مفتوح بالقايمة دي بدل ما يتقفل
+      // ويقول للمستخدم «مفيش حاجة»: الصفوف دي بتتشاهد، والتنزيل عليها مقفول.
+      final fastRows = _media?.formats.isNotEmpty ?? false;
+      if (fastRows) {
+        discovery.log('quality', 'QUALITY_FAST_ROWS_KEPT', fields: <String, String>{
+          'formats': '${_media?.formats.length ?? 0}',
+          'kind': error.kind ?? '-',
+        });
+        return _media;
+      }
       if (_sheetOpened) {
         // الشيت اتفتح على الهوية والفحص فشل: بنقفله ونقول السبب بدل ما
         // يفضل بهيكل متحرك للأبد.
@@ -2335,6 +2345,23 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       mediaNotifier: _mediaNotifier,
       onStart: _startDownload,
       onPrepareWatch: prepareForWatch,
+      // صف من InnerTube: بيتشغّل على طول من رابطه (مفيش formatId للمحرك).
+      onPlayDirect: (url, label) async {
+        if (!mounted) return;
+        PlayTrace.instance.begin(videoHash: PlayTrace.hashVideo(_lastUrl), source: 'fast_row');
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => PlayerScreen(
+              title: _media?.title ?? '',
+              url: url,
+              quality: label,
+              subtitles: _media?.subtitles ?? const <SubtitleTrack>[],
+              visitorData: _innerTube.visitorData,
+              isYouTube: true,
+            ),
+          ),
+        );
+      },
     );
     // الشيت اتقفل: المرة الجاية تفتح تاني (من غير العلم ده كانت بتفتح مرة واحدة).
     _sheetOpened = false;

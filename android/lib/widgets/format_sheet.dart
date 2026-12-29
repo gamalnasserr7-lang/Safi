@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../services/quality_rows.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -360,7 +361,9 @@ Future<void> showFormatSheet({
           }
           final live = mediaNotifier?.value ?? media;
           audio = live.formats.where((f) => f.kind == FormatKind.audio).toList();
-          video = live.formats.where((f) => f.kind == FormatKind.video).toList();
+          // تاب الفيديو: أربع جودات معروفة بالكتير، جودة واحدة لكل ارتفاع.
+          // قبل كده كان بياخد كل صف رجع (عشرين صف، نفس الجودة WEBM وMP4).
+          video = topVideoRows(live.formats);
           hasBoth = video.isNotEmpty && audio.isNotEmpty;
           if (!seeded) {
             seeded = true;
@@ -882,12 +885,17 @@ Future<void> showFormatSheet({
                       ),
                     ),
                     ],
-                    if (!pending)
+                    // صف من رد InnerTube (مفيش formatId): مفيش زرار خالص.
+                    // زرار مطفي بيفضل شكله زرار وبيشد الدوسة، وبعدها يقول
+                    // للمستخدم إن التطبيق بايظ — وأي كلام بيشرح الحد ده
+                    // بيزوّد المشكلة. الشيت هنا شيت تنزيل: يا زرار حقيقي،
+                    // يا مفيش زرار.
+                    if (!pending && !(selected != null && isFastRow(selected)))
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
                       child: _ConfirmButton(
                         option: selected,
-                        onTap: selected == null || trimError != null || isFastRow(selected)
+                        onTap: selected == null || trimError != null
                             ? null
                             : () {
                                 final option = selected!;
@@ -905,15 +913,6 @@ Future<void> showFormatSheet({
                               },
                       ),
                     ),
-                    if (!pending && isFastRow(selected))
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                        child: Text(
-                          'الجودة دي للمشاهدة بس، مافيش تنزيل.',
-                          textAlign: TextAlign.center,
-                          style: SafiText.meta,
-                        ),
-                      ),
                   ],
                 ),
               ),

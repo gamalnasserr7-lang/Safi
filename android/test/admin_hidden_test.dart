@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:safi_app/build_flags.dart';
 import 'package:safi_app/models/models.dart';
 import 'package:safi_app/screens/settings_screen.dart';
+import 'package:safi_app/widgets/credit_banner.dart';
 import 'package:safi_app/services/update_service.dart';
 import 'package:safi_app/services/ytdlp_service.dart';
 import 'package:safi_app/widgets/download_row.dart';
@@ -166,9 +167,10 @@ void main() {
     await tester.pump();
 
     // سطر المصمم في آخر الشاشة، وإصدار المحرك لسه للمطوّر.
-    // التوقيع الجديد: «Made by» باللاتيني ولوحة ذهبية بالاسم.
-    expect(find.text('Made by'), findsOneWidget);
-    expect(find.text('Gamal Nasser Gamal'), findsOneWidget);
+    // التوقيع بقى صورة واحدة فيها «Made by» والاسم، فمفيش نص نتوقعه.
+    expect(find.byKey(CreditBanner.bannerKey), findsOneWidget);
+    expect(find.text('Made by'), findsNothing);
+    expect(find.text('Gamal Nasser Gamal'), findsNothing);
     expect(find.textContaining('إصدار yt-dlp'), findsNothing);
     // اللي المستخدم محتاجه لسه موجود.
     expect(find.text('تحديث المحرك'), findsOneWidget);
@@ -184,9 +186,8 @@ void main() {
     await tester.pumpWidget(_host(_settings()));
     await tester.pump();
 
-    // التوقيع الجديد: «Made by» باللاتيني ولوحة ذهبية بالاسم.
-    expect(find.text('Made by'), findsOneWidget);
-    expect(find.text('Gamal Nasser Gamal'), findsOneWidget);
+    // التوقيع صورة، زي الحالة العادية.
+    expect(find.byKey(CreditBanner.bannerKey), findsOneWidget);
     expect(find.textContaining('إصدار yt-dlp'), findsOneWidget);
   });
 }

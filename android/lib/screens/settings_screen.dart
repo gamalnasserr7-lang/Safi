@@ -5,7 +5,7 @@ import '../format_utils.dart';
 import '../services/update_service.dart';
 import '../services/ytdlp_service.dart';
 import '../widgets/contact_sheet.dart';
-import '../widgets/credit_row.dart';
+import '../widgets/credit_banner.dart';
 import '../theme/app_theme.dart';
 import 'privacy_screen.dart';
 
@@ -345,7 +345,7 @@ class SettingsScreen extends StatelessWidget {
             ),
           ],
         ),
-        const CreditRow(),
+        const CreditBanner(),
       ],
     );
   }

@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:safi_app/services/play_trace.dart';
 import 'package:safi_app/services/reconnect.dart';
@@ -277,5 +280,22 @@ void main() {
     expect(classifyPlaybackError('Unsupported codec: av01'), PlaybackFailure.unsupported);
     expect(classifyPlaybackError('HttpDataSourceException: response code 500'), PlaybackFailure.httpError);
     expect(classifyPlaybackError(StateError('حاجة غريبة')), PlaybackFailure.unknown);
+  });
+
+  test('سبب الخطأ بيتسمّى: kind=unknown مايفضلش بلا سبب', () {
+    // الرسالة اللي media3 بيبعتها فعلًا: مفيش كود ولا حالة، فالتصنيف العام
+    // unknown — والسبب لازم يتكتب جنبه.
+    final exo = PlatformException(
+      code: 'VideoError',
+      message: 'Video player had error '
+          'androidx.media3.exoplayer.ExoPlaybackException: Source error',
+    );
+    expect(classifyPlaybackError(exo), PlaybackFailure.unknown);
+    expect(playbackErrorReason(exo), 'source_error');
+    expect(playbackErrorReason(TimeoutException('x')), 'timeout');
+    expect(playbackErrorReason('Remote error'), 'remote');
+    expect(playbackErrorReason('Unexpected runtime error'), 'unexpected');
+    expect(playbackErrorReason('InvalidResponseCodeException: Response code: 403'), 'io_http');
+    expect(playbackErrorReason(StateError('حاجة غريبة')), 'other');
   });
 }

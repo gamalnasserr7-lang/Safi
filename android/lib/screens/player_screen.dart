@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 
 import '../services/play_trace.dart';
+import '../services/stream_probe.dart';
 import '../services/reconnect.dart';
 import '../services/stream_policy.dart';
 import '../services/subtitles.dart';
@@ -116,6 +117,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// آخر فشل اتشاف، بيتسلّم لـ[ReconnectRunner] عشان يعرف يحدّث الرابط ولا
   /// لأ. بيتفضّى بعد كل محاولة.
   PlaybackFailure? _lastFailure;
+
+  /// تشخيص رابط الميديا وقت الفشل (طلب واحد صغير، مش مسار تشغيل).
+  final StreamProbe _probe = StreamProbe();
   Timer? _ticker;
   SubtitleTrack? _track;
   List<Cue> _cues = const <Cue>[];
@@ -248,7 +252,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       // الرابط ماردّش في ١٥ ثانية: بنقفل المشغّل ده قبل أي محاولة تانية
       // (مشغّلين على نفس السطح = فشل مضمون)، وبنقول للمستخدم، وبنحاول
       // استرداد مرة واحدة بس.
-      PlayTrace.instance.log('PLAYER_INIT_TIMEOUT');
+      // المهلة لوحدها مابتقولش السبب: بنسأل الرابط نفسه، وبنسجل كل اللي
+      // نعرفه (كود ExoPlayer لو وصل، الحالة، النوع، المضيف).
+      await _logInitFailure('timeout', controller, null);
       await _disposeControllerQuietly(controller);
       if (!mounted) return;
       _lastFailure = PlaybackFailure.urlExpired;
@@ -272,6 +278,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
           },
         );
       }
+      // سبب الفشل بالتفصيل قبل أي تصنيف: كود ExoPlayer، الحالة، النوع.
+      await _logInitFailure('error', controller, e);
       _lastFailure = classifyPlaybackError(e);
       // فشل أول تشغيل مش نهاية: بنجرّب تاني بنفس طريقة الاستئناف.
       setState(() {
@@ -281,6 +289,45 @@ class _PlayerScreenState extends State<PlayerScreen> {
       unawaited(_reconnect());
       return;
     }
+  }
+
+  /// تشخيص فشل التهيئة: سطر واحد فيه كل اللي نعرفه، من غير الرابط.
+  ///
+  /// `PLAYER_INIT_TIMEOUT` كان بيطلع من غير أي حقل، و`PLAYER_INIT_FAILED`
+  /// مكانش موجود خالص: نفس مرض `engine=-` — حالة نهائية من غير سبب.
+  Future<void> _logInitFailure(
+    String stage,
+    VideoPlayerController controller,
+    Object? error,
+  ) async {
+    String message;
+    if (error == null) {
+      final fromValue = controller.value.errorDescription;
+      message = fromValue == null || fromValue.isEmpty ? '-' : redactText(fromValue);
+    } else {
+      message = describePlayerError(error);
+    }
+    final facts = UrlFacts.of(_playUrl);
+    StreamProbeResult? probe;
+    if (!_playIsLocal) {
+      probe = await _probe.run(_playUrl);
+    }
+    PlayTrace.instance.log(
+      stage == 'timeout' ? 'PLAYER_INIT_TIMEOUT' : 'PLAYER_INIT_FAILED',
+      fields: <String, String>{
+        'stage': stage,
+        'local': _playIsLocal ? '1' : '0',
+        'clients': _playClientSet.isEmpty ? 'unknown' : _playClientSet,
+        // كود ExoPlayer واسمه لو الرسالة فيهم، والحالة اللي الرابط رد بيها.
+        'code': exoErrorCode(message) ?? '-',
+        'http': '${httpStatusFrom(message) ?? '-'}',
+        'host': facts.host,
+        'sig': facts.signed ? '1' : '0',
+        'range': facts.ranged ? '1' : '0',
+        'detail': message,
+        if (probe != null) ...probe.fields(),
+      },
+    );
   }
 
   /// بيتخلص من مشغّل من غير ما يرمي: التخلص نفسه مايفشّلش الشاشة.

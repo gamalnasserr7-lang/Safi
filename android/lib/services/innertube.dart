@@ -1023,7 +1023,10 @@ List<FormatOption> fastFormatsFrom(Object? streamingData) {
         // بادئة صريحة: الصف ده مش من المحرك ومفيش له formatId.
         id: (audio ? 'fast-a-' : 'fast-v-') + (itag.isEmpty ? url.hashCode.toString() : itag),
         label: audio ? 'صوت' : (height > 0 ? '${height}p' : 'MP4'),
-        sub: audio ? '$sub · صوت بس' : '$sub · صورة بس',
+        // الصيغة بس: «صورة بس» و«صوت بس» اتشالوا بأمر صاحب التطبيق —
+        // مابيقراش مصطلحات ستريم على الشاشة. في build 87 الصف بيتحوّل لملف
+        // فيه صوت وصورة، فالنص ده مايبقاش له معنى أصلًا.
+        sub: sub,
         kind: audio ? FormatKind.audio : FormatKind.video,
         height: height == 0 ? null : height,
         sizeBytes: size,

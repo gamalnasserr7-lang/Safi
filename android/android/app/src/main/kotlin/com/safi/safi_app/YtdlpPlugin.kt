@@ -294,6 +294,8 @@ class YtdlpPlugin(
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "probe" -> probe(call, result)
+            // تشخيص رابط ميديا فشل المشغّل فيه (طلب واحد صغير، مش مسار تشغيل).
+            "probeStream" -> probeStream(call, result)
             "download" -> download(call, result)
             "cancel" -> cancel(call.argument<String>("jobId"), result)
             // إلغاء الفحص الشغّال من زرار «إلغاء» في بلوك الانتظار: بيقتل
@@ -1055,6 +1057,74 @@ class YtdlpPlugin(
                 } else {
                     result.error("INSTALL_FAILED", failure, null)
                 }
+            }
+        }
+    }
+
+    /// تشخيص رابط ميديا: طلب واحد بمدى بايتين وبيرجّع الحالة والنوع
+    /// والمضيف — من غير ما يسجّل الرابط نفسه في أي مكان.
+    ///
+    /// ليه: لما ExoPlayer بيفشل، الرسالة اللي بتوصل للتطبيق هي
+    /// `PlaybackException.getMessage()` بس (Source error / Remote error /
+    /// Unexpected runtime error). كود الخطأ واسمه والحالة اللي السيرفر رد
+    /// بيها مش موجودين فيها، فالتقرير كان بيقول «فشل» من غير سبب. السؤال
+    /// المباشر للرابط بيرجّع الحالة (403 ولا 404 ولا 200) والنوع، وده اللي
+    /// بيفرّق بين توكن مرفوض ومضيف ميت وصيغة مش مدعومة.
+    private fun probeStream(call: MethodCall, result: MethodChannel.Result) {
+        val rawUrl = call.argument<String>("url")
+        val url = try {
+            UrlValidator.check(rawUrl)
+        } catch (error: IllegalArgumentException) {
+            result.success(mapOf("status" to 0, "error" to "bad_url"))
+            return
+        }
+        worker.execute {
+            var status = 0
+            var type = ""
+            var bytes = 0L
+            var read = 0L
+            var error = ""
+            val started = System.currentTimeMillis()
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (URL(url).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 4_000
+                    readTimeout = 4_000
+                    instanceFollowRedirects = true
+                    requestMethod = "GET"
+                    // بايتين بس: كفاية للحالة والنوع، ومش تنزيل.
+                    setRequestProperty("Range", "bytes=0-1")
+                }
+                status = connection.responseCode
+                type = connection.contentType ?: ""
+                bytes = connection.getHeaderField("Content-Length")?.toLongOrNull() ?: 0L
+                val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+                if (stream != null) {
+                    val buffer = ByteArray(2)
+                    read = stream.read(buffer).coerceAtLeast(0).toLong()
+                    stream.close()
+                }
+            } catch (t: Throwable) {
+                // الرسالة بتتقص وبتشيل أي رابط: الحالة بتتسجل، الرابط لأ.
+                error = describe(t).replace(Regex("https?://\\S+"), "<url>").take(80)
+            } finally {
+                try {
+                    connection?.disconnect()
+                } catch (_: Throwable) {
+                }
+            }
+            val elapsed = (System.currentTimeMillis() - started).toInt()
+            mainHandler.post {
+                result.success(
+                    mapOf(
+                        "status" to status,
+                        "type" to type,
+                        "bytes" to bytes,
+                        "read" to read,
+                        "ms" to elapsed,
+                        "error" to error,
+                    )
+                )
             }
         }
     }

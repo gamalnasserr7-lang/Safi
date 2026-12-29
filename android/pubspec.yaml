@@ -32,6 +32,9 @@ flutter:
   # نص رخصة الخط بيترافق مع الخط جوّه الـAPK، مش في الريبو بس.
   assets:
     - assets/fonts/OFL.txt
+    # توقيع التطبيق: صورة واحدة فيها «Made by» والاسم، مقصوصة على الحبر
+    # وبخلفية شفافة (الصورة الأصلية كانت JPEG بخلفية سوداء).
+    - assets/images/credit_banner.png
   fonts:
     - family: NotoEmoji
       fonts:

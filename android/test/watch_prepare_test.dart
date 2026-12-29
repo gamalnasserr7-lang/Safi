@@ -34,7 +34,8 @@ void main() {
       expect(watchRowTitle(picked: false), 'شاهد دلوقتي (أسرع جودة)');
       expect(watchRowTitle(picked: false), isNot(contains('144p')));
       expect(watchRowTitle(picked: true), 'شاهد دلوقتي');
-      expect(watchRowMeta('144p'), '144p · بدون تنزيل');
+      // مفيش لازقة «بدون تنزيل» على صف المشاهدة: الجودة وبس.
+      expect(watchRowMeta('144p'), '144p');
       expect(watchRowMeta('144p', preparing: true), 'بيتجهّز');
     });
 
@@ -80,7 +81,7 @@ void main() {
     // مفيش صف «شاهد دلوقتي» القديم، وفيه صف تجهيز بيقول إنه أسرع جودة.
     expect(find.textContaining('شاهد دلوقتي'), findsOneWidget);
     expect(find.text('شاهد دلوقتي (أسرع جودة)'), findsOneWidget);
-    expect(find.text('1280p · بدون تنزيل'), findsOneWidget);
+    expect(find.text('1280p'), findsWidgets);
 
     await tester.tap(find.textContaining('شاهد دلوقتي'));
     await tester.pump();

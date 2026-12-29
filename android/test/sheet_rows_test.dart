@@ -107,7 +107,57 @@ Future<void> _open(WidgetTester tester, MediaInfo media, {bool watch = true}) as
   expect(find.byKey(const ValueKey<String>('subtitle-switch')), findsOneWidget);
 }
 
+/// صفوف InnerTube: مفيش formatId (مفيش تنزيل) وفيه رابط تشغيل.
+MediaInfo _watchOnly() => const MediaInfo(
+      title: 'فيديو',
+      uploader: 'قناة',
+      source: 'youtube',
+      durationSeconds: 223,
+      formats: [
+        FormatOption(
+          id: 'fast-v-137',
+          label: '2160p',
+          sub: 'MP4',
+          kind: FormatKind.video,
+          height: 2160,
+          sizeBytes: 2000000,
+          playUrl: 'https://rr1---sn-x.googlevideo.com/videoplayback?itag=137',
+        ),
+      ],
+    );
+
 void main() {
+  testWidgets('صف مشاهدة بس: مفيش «تنزيل» على الزرار، والزرار مطفي', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await _open(tester, _watchOnly());
+
+    // مفيش زرار خالص على صف مالوش تنزيل: لا «تنزيل» ولا أي بديل شكله
+    // زرار، ومفيش أي كلام بيشرح الحد ده.
+    expect(find.textContaining('تنزيل · '), findsNothing);
+    expect(find.text('تنزيل'), findsNothing);
+    expect(find.text('للمشاهدة بس'), findsNothing);
+    expect(find.textContaining('مافيش تنزيل'), findsNothing);
+    expect(find.byIcon(Icons.file_download_outlined), findsNothing);
+    // الصفوف نفسها موجودة: الشيت مش فاضي (الصف وصف المشاهدة بيقولوا نفس
+    // الجودة، فالتكرار متوقع).
+    expect(find.text('2160p'), findsNWidgets(2));
+  });
+
+  testWidgets('صف من المحرك: الزرار لسه «تنزيل» وبيعرض الجودة والحجم',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await _open(tester, _sixQualities());
+    expect(find.textContaining('تنزيل · 1080p'), findsOneWidget);
+    expect(find.byIcon(Icons.file_download_outlined), findsOneWidget);
+  });
+
+
   testWidgets('الزرار والخيار اللي قدامه بيتفقوا: الأعلى جودة فوق والقايمة قصيرة',
       (tester) async {
     tester.view.physicalSize = const Size(390, 844);
@@ -119,31 +169,32 @@ void main() {
     // الزرار بيقول 1080p، وأول صف في القايمة 1080p برضه.
     expect(find.textContaining('تنزيل · 1080p'), findsOneWidget);
     expect(find.text('1080p'), findsOneWidget);
-    // الجودات الواطية مش مربوطة فوق بعض: ورا «جودات أقل».
+    // أربع جودات معروفة بالكتير، والواطية (144/240) مش موجودة خالص.
     expect(find.text('144p'), findsNothing);
-    expect(find.textContaining('جودات أقل'), findsOneWidget);
+    expect(find.text('240p'), findsNothing);
+    // ومفيش «جودات أقل» خلاص: مفيش باقي يتخبى.
+    expect(find.textContaining('جودات أقل'), findsNothing);
   });
 
-  testWidgets('«جودات أقل» بتفتح الباقي، والمختار بيفضل ظاهر بعد ما تتقفل',
+  testWidgets('القايمة أربع صفوف بالكتير، وكلها ظاهرة من غير إخفاء',
       (tester) async {
-    // شاشة طويلة: الاختبار بيلف على القايمة المفتوحة كلها من غير سكرول،
-    // والخط في الاختبار مش خط التطبيق فالصفوف أطول.
     tester.view.physicalSize = const Size(390, 1600);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
     await _open(tester, _sixQualities());
-    await tester.tap(find.textContaining('جودات أقل'));
-    await tester.pumpAndSettle();
-    expect(find.text('144p'), findsOneWidget);
+    // الأربعة المعروفة اللي عندنا: 1080 و720 و480 و360.
+    // 360p بيظهر مرتين: صف، وصف المشاهدة اللي بيسمّي أسرع جودة.
+    for (final label in <String>['1080p', '720p', '480p']) {
+      expect(find.text(label), findsOneWidget, reason: label);
+    }
+    expect(find.text('360p'), findsNWidgets(2));
+    expect(find.textContaining('جودات أقل'), findsNothing);
 
-    // نختار 144p وبعدين نقفل القايمة: الاختيار مايختفيش والزرار بيقول عليه.
-    await tester.tap(find.text('144p'));
+    // نختار 480p (اسم فريد في الشيت): الزرار بيقول عليه، والاختيار ثابت.
+    await tester.tap(find.text('480p'));
     await tester.pumpAndSettle();
-    await tester.tap(find.textContaining('جودات أقل'));
-    await tester.pumpAndSettle();
-    expect(find.text('144p'), findsOneWidget, reason: 'المختار بيفضل ظاهر');
-    expect(find.textContaining('تنزيل · 144p'), findsOneWidget);
+    expect(find.textContaining('تنزيل · 480p'), findsOneWidget);
   });
 
   testWidgets('لو اختار جودة بنفسه، صف المشاهدة بيمشي على اختياره', (tester) async {
@@ -155,8 +206,8 @@ void main() {
     await tester.tap(find.text('720p'));
     await tester.pumpAndSettle();
     expect(find.text('شاهد دلوقتي'), findsOneWidget);
-    expect(find.text('720p · بدون تنزيل'), findsOneWidget);
-    expect(find.text('144p · بدون تنزيل'), findsNothing);
+    // صف المشاهدة بيمشي على الاختيار، ومفيش لازقة «بدون تنزيل» على الصف.
+    expect(find.text('720p'), findsNWidgets(2));
   });
 
   testWidgets('صف المشاهدة بيسمّي الجودة اللي هيشغّلها', (tester) async {
@@ -168,7 +219,9 @@ void main() {
     // العنوان كلام: مفيش رقم تاني جنب رقم الزرار.
     expect(find.text('شاهد دلوقتي (أسرع جودة)'), findsOneWidget);
     expect(find.textContaining('شاهد دلوقتي · '), findsNothing);
-    // والجودة اللي هتشتغل مكتوبة خفيفة في آخر الصف.
-    expect(find.text('144p · بدون تنزيل'), findsOneWidget);
+    // والجودة اللي هتشتغل مكتوبة خفيفة في آخر الصف: أقل جودة معروضة
+    // (أسرع واحدة)، وبعد الفلترة بقت 360p بدل 144p. والصف نفسه بيقول
+    // 360p كمان، فالتكرار مقصود.
+    expect(find.text('360p'), findsNWidgets(2));
   });
 }

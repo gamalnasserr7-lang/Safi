@@ -65,7 +65,7 @@ String watchRowTitle({required bool picked}) =>
 
 /// الجزء الهادي في آخر صف المشاهدة: الجودة اللي هتتجهّز، ومن غير تنزيل.
 String watchRowMeta(String qualityLabel, {bool preparing = false}) =>
-    preparing ? 'بيتجهّز' : '$qualityLabel · بدون تنزيل';
+    preparing ? 'بيتجهّز' : qualityLabel;
 
 /// قرار التشغيل: ستريم مباشر، أو تجهيز نسخة (تنزيل + دمج) كاحتياطي.
 ///

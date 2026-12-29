@@ -76,7 +76,8 @@ void main() {
 
     await _open(tester, _media(progressive: true));
     expect(find.textContaining('شاهد دلوقتي'), findsOneWidget);
-    expect(find.textContaining('بدون تنزيل'), findsOneWidget);
+    // صف المشاهدة مابيشرحش حد: مفيش «بدون تنزيل» ولا أي كلام عن التنزيل.
+    expect(find.textContaining('بدون تنزيل'), findsNothing);
   });
 
   testWidgets('مافيش زرار ميت لما مفيش ستريم جاهز', (tester) async {

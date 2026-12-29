@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 
 import 'play_trace.dart';
+import 'stream_probe.dart';
 
 /// واجهة المشغّل اللي إعادة الاتصال محتاجاها.
 ///
@@ -68,6 +69,35 @@ PlaybackFailure classifyPlaybackError(Object error) {
     return PlaybackFailure.network;
   }
   return PlaybackFailure.unknown;
+}
+
+/// نص الخطأ الخام اللي التصنيف بيقراه (كود + رسالة).
+String _errorText(Object error) {
+  if (error is PlatformException) {
+    return '${error.code} ${error.message ?? ''}';
+  }
+  return error.toString();
+}
+
+/// سبب قصير مقروء لخطأ المشغّل: `timeout` / `source_error` /
+/// `unexpected` / `remote` / `io` / `platform` / `other`.
+///
+/// ليه: `kind=unknown` في التقرير كان بيوصف التصنيف العام ومابيقولش السبب،
+/// والسبب هو اللي بيحدد الإصلاح. الرسالة اللي `video_player` بيبعتها هي
+/// `PlaybackException.getMessage()` وبس، وقيمها المعروفة من media3:
+/// Source error / Unexpected runtime error / Remote error.
+String playbackErrorReason(Object error) {
+  final text = _errorText(error).toLowerCase();
+  if (text.contains('timeout') || text.contains('timed out')) return 'timeout';
+  if (text.contains('source error')) return 'source_error';
+  if (text.contains('unexpected runtime error')) return 'unexpected';
+  if (text.contains('remote error')) return 'remote';
+  if (text.contains('invalid response code') || text.contains('response code')) return 'io_http';
+  if (text.contains('socket') || text.contains('host lookup') || text.contains('connect')) {
+    return 'io_network';
+  }
+  if (error is PlatformException) return 'platform';
+  return 'other';
 }
 
 /// حدث الأثر المقابل لنوع الفشل.
@@ -239,9 +269,18 @@ class ReconnectRunner {
           // ومابتتبناش على الشاشة.
           await _disposeQuietly(fresh);
           final failure = classifyPlaybackError(error);
+          // kind=unknown لوحده ماكانش بيقول حاجة. بنكتب جنبه سبب مقروء:
+          // نوع الاستثناء، كود ExoPlayer لو موجود، والحالة لو في الرسالة.
           PlayTrace.instance.log(
             reconnectEventFor(failure),
-            fields: <String, String>{'attempt': '$attempt', 'kind': failure.name},
+            fields: <String, String>{
+              'attempt': '$attempt',
+              'kind': failure.name,
+              'reason': playbackErrorReason(error),
+              'code': exoErrorCode(_errorText(error)) ?? '-',
+              'http': '${httpStatusFrom(_errorText(error)) ?? '-'}',
+              'detail': describePlayerError(error),
+            },
           );
           // فشل دايم: إعادة المحاولة على نفس الرابط مش هتصلّحه.
           if (failure == PlaybackFailure.urlExpired || failure == PlaybackFailure.unsupported) {

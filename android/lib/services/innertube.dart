@@ -428,7 +428,34 @@ class InnerTube {
   /// عدد مرات إعادة المحاولة بعد رفض البوابة في آخر نداء.
   int _gateAttempt = 0;
 
-  Future<InnerTubePlayer?> player(String videoId, {bool fresh = false}) async {
+  /// نداء واحد لكل فيديو في اللحظة الواحدة: كذا شاشة بتسأل عن نفس
+  /// الفيديو كانت بتفتح كذا سلسلة عملاء مع بعض، وده اللي خنق المحرك
+  /// وخلّى كل فحص ياخد ١٦-٣٧ ثانية.
+  final Map<String, Future<InnerTubePlayer?>> _playerInFlight =
+      <String, Future<InnerTubePlayer?>>{};
+
+  Future<InnerTubePlayer?> player(String videoId, {bool fresh = false}) {
+    if (videoId.trim().isEmpty) {
+      return Future<InnerTubePlayer?>.value(null);
+    }
+    // fresh معناه الرابط اتأكد إنه ميت: لازم طلب جديد، مش مشاركة القديم.
+    if (fresh) return _playerOnce(videoId, fresh: true);
+    final running = _playerInFlight[videoId];
+    if (running != null) return running;
+    final future = _playerOnce(videoId);
+    _playerInFlight[videoId] = future;
+    future.whenComplete(() {
+      if (identical(_playerInFlight[videoId], future)) {
+        _playerInFlight.remove(videoId);
+      }
+    });
+    return future;
+  }
+
+  Future<InnerTubePlayer?> _playerOnce(
+    String videoId, {
+    bool fresh = false,
+  }) async {
     if (videoId.trim().isEmpty) return null;
     // [fresh] معناه الرابط القديم انتهى أو اترفض: بنجيب هوية جديدة كمان.
     if (fresh) await ensureVisitorData(force: true);
@@ -531,7 +558,11 @@ class InnerTube {
         final gateStatus = playability['status'] ?? '';
         if (gateStatus == 'LOGIN_REQUIRED' || gateStatus == 'UNPLAYABLE') {
           _gateAttempt++;
-          visitor = await ensureVisitorData(force: true);
+          // الهوية القديمة بتفضل في إيدينا لحد ما واحدة جديدة توصل:
+          // تحديث فاشل كان بيبعت الطلبات اللي بعده بـvisitorId=no.
+          visitor = await ensureVisitorData(force: true) ??
+              _visitorData ??
+              visitor;
           trace.log('quality', 'QUALITY_GATE_RETRY', fields: <String, String>{
             'client': client,
             'attempt': '$_gateAttempt',
@@ -1116,7 +1147,10 @@ EarlyStream? earlyStream(Object? streamingData) {
   if (hls.startsWith('http')) {
     return EarlyStream(hls, '', kind: 'hls');
   }
-  return _bestVideoOnly(streamingData['adaptiveFormats']);
+  // مفيش ملف واحد بصوت وصورة ومفيش مانيفست: مفيش حاجة تتشغّل لوحدها.
+  // الفيديو-بس اللي كان بيتسلّم هنا هو اللي خلّى المشغّل يعلّق ١٥ ثانية
+  // وبعدها يفشل، وحتى لو اشتغل كان هيبان ساكت.
+  return null;
 }
 
 /// كوديك الفيديو من `mimeType`: `video/mp4; codecs="avc1.640028"` -> avc1.
@@ -1221,37 +1255,3 @@ List<FormatOption> fastFormatsFrom(Object? streamingData) {
   return rows;
 }
 
-/// أعلى فيديو من غير صوت. بيتشغّل صامت: تجربة أقل، بس أحسن من شاشة واقفة.
-EarlyStream? _bestVideoOnly(Object? adaptive) {
-  if (adaptive is! List) return null;
-  Map<Object?, Object?>? best;
-  var bestHeight = -1;
-  var bestIsAvc = false;
-  for (final entry in adaptive) {
-    if (entry is! Map) continue;
-    final url = (entry['url'] ?? '').toString();
-    if (url.isEmpty) continue;
-    final mime = (entry['mimeType'] ?? '').toString().toLowerCase();
-    if (mime.startsWith('audio/')) continue;
-    final height = entry['height'] is num ? (entry['height'] as num).toInt() : 0;
-    // H.264 الأول: أجهزة كتير مابتقدرش تفك av01/vp9، والمشغّل كان بيفشل
-    // بعد تحميل ناجح. بنختار أعلى H.264 لو موجود، وإلا الأعلى زي الأول.
-    final isAvc = codecFromMime(entry['mimeType']) == 'avc1';
-    if (isAvc && !bestIsAvc) {
-      bestIsAvc = true;
-      bestHeight = height;
-      best = entry;
-      continue;
-    }
-    if (isAvc == bestIsAvc && height > bestHeight) {
-      bestHeight = height;
-      best = entry;
-    }
-  }
-  if (best == null) return null;
-  final url = (best['url'] ?? '').toString();
-  if (url.isEmpty) return null;
-  final quality = (best['qualityLabel'] ?? '').toString();
-  final label = quality.isNotEmpty ? quality : (bestHeight > 0 ? '${bestHeight}p' : 'MP4');
-  return EarlyStream(url, label, kind: 'videoOnly', codec: codecFromMime(best['mimeType']));
-}

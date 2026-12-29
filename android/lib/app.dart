@@ -40,6 +40,7 @@ import 'services/url_validator.dart';
 import 'services/engine_errors.dart';
 import 'services/play_trace.dart';
 import 'services/probe_session.dart';
+import 'services/stream_probe.dart';
 import 'services/ytdlp_service.dart';
 import 'services/youtube_links.dart';
 import 'theme/app_theme.dart';
@@ -714,6 +715,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         prepareOnly: true,
       );
       _watchJobs[jobId] = (completer, onProgress);
+      _activeWatchJobId = jobId;
     } catch (error) {
       if (!completer.isCompleted) {
         completer.completeError(
@@ -730,6 +732,32 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       <String, (Completer<String>, void Function(double))>{};
 
   bool _preparingWatch = false;
+
+  /// مهمة التجهيز اللي المستخدم مستنيها دلوقتي: زرار الإلغاء بيقتلها.
+  String? _activeWatchJobId;
+
+  /// إلغاء تجهيز المشاهدة: العملية بتتقتل في المحرك، والانتظار بيتقفل
+  /// برسالة مفهومة، ومفيش حاجة بتفضل شغالة في الخلفية.
+  Future<void> _cancelWatchJob() async {
+    final jobId = _activeWatchJobId;
+    _activeWatchJobId = null;
+    if (jobId == null) return;
+    final pending = _watchJobs.remove(jobId);
+    PlayTrace.instance.log(
+      'PREPARE_CANCEL',
+      fields: <String, String>{'job': '1'},
+    );
+    try {
+      await _service.cancel(jobId);
+    } catch (_) {
+      // الإلغاء مش مضمون: المهم إن الواجهة مابتعلّقش.
+    }
+    if (pending != null && !pending.$1.isCompleted) {
+      pending.$1.completeError(
+        const WatchPrepareError('اتلغى التجهيز. جرّب تاني لما تحب.'),
+      );
+    }
+  }
 
   /// بلوك «بنجهّز الفيديو» المموّه: بيتقفل أول ما البيانات توصل أو بعد ١٠
   /// ثواني (وساعتها الشيت بيكمّل بهيكل متحرك).
@@ -885,6 +913,30 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     );
   }
 
+  /// إثبات إن رابط الستريم بيتحرك فعلًا: ميجا واحدة ومعدل حقيقي.
+  ///
+  /// 206 على بايتين مش دليل، وده اللي كان بيفتح المشغّل على رابط واقف
+  /// ١٥ ثانية وبعدها يفشل. لو القياس نفسه فشل (قناة مش موجودة) بنسمح:
+  /// الشك مش سبب لمنع التشغيل.
+  Future<bool> _provePlayable(String url) async {
+    final result = await StreamProbe().run(url, bytes: 1024 * 1024);
+    if (result == null) return true;
+    final ok = result.status >= 200 &&
+        result.status <= 299 &&
+        result.bytesPerSecond >= 200 * 1024;
+    PlayTrace.instance.log(
+      'PLAYER_PROOF',
+      fields: <String, String>{
+        'status': '${result.status}',
+        'read': '${result.read}',
+        'ms': '${result.ms}',
+        'bps': '${result.bytesPerSecond}',
+        'ok': ok ? '1' : '0',
+      },
+    );
+    return ok;
+  }
+
   /// الاحتياطي: تجهيز نسخة (تنزيل + دمج) وتشغيلها. ده مسار التنزيل الأصلي
   /// زي ما هو، وبيتفتح بس لما مفيش ستريم.
   Future<void> _prepareAndPlay(
@@ -898,7 +950,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       showDialog<void>(
         context: context,
         barrierDismissible: false,
-        builder: (_) => _PreparingDialog(percent: percent),
+        builder: (_) => _PreparingDialog(
+          percent: percent,
+          onCancel: _cancelWatchJob,
+        ),
       ),
     );
     try {
@@ -963,6 +1018,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       );
       return Future<String>.error(const WatchPrepareError(watchPrepareFailure));
     }
+    // دوسة جديدة معناها الشغل القديم مالوش لازمة: بنقتله قبل ما نبدأ.
+    // من غير كده كذا عملية على نفس الجهاز بتخنق المحرك، وكل فحص
+    // بياخد ١٦-٣٧ ثانية ويقع.
+    if (_activeWatchJobId != null) unawaited(_cancelWatchJob());
     _watchGate.recordStart(key);
     PlayTrace.instance.log(
       'PREPARE_ATTEMPT',
@@ -2342,6 +2401,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         quality: option.label,
         jobId: jobId,
         audio: item.isAudio,
+        pageUrl: item.url ??
+            (item.videoId == null
+                ? null
+                : 'https://www.youtube.com/watch?v=${item.videoId}'),
       );
       if (!mounted) return;
       setState(() {
@@ -2832,6 +2895,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         onStart: _startDownload,
         onPrepareWatch: prepareForWatch,
         // صف من InnerTube: بيتشغّل على طول من رابطه (مفيش formatId للمحرك).
+        // رابط صف سريع: مانفتحوش المشغّل غير لما نتأكد إنه بيتحرك.
+        provePlayable: _provePlayable,
         onPlayDirect: (url, label) async {
           if (!mounted) return;
           PlayTrace.instance.begin(
@@ -3876,9 +3941,12 @@ class _PatternPainter extends CustomPainter {
 /// شاشة صغيرة وهو بيجهّز النسخة اللي هتتشغّل: النسبة، أو كلمة بسيطة لو
 /// المحرك مابيرجّعش نسبة.
 class _PreparingDialog extends StatelessWidget {
-  const _PreparingDialog({required this.percent});
+  const _PreparingDialog({required this.percent, this.onCancel});
 
   final ValueNotifier<double?> percent;
+
+  /// إلغاء حقيقي: بيقتل العملية في المحرك، مش بيقفل البلوك ويسيبها.
+  final Future<void> Function()? onCancel;
 
   @override
   Widget build(BuildContext context) {
@@ -3890,6 +3958,25 @@ class _PreparingDialog extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (onCancel != null)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: InkWell(
+                  onTap: () {
+                    onCancel!();
+                    Navigator.of(context).pop();
+                  },
+                  borderRadius: BorderRadius.circular(999),
+                  child: const Padding(
+                    padding: EdgeInsets.all(6),
+                    child: Icon(
+                      Icons.close_rounded,
+                      size: 20,
+                      color: SafiColors.muted,
+                    ),
+                  ),
+                ),
+              ),
             const SizedBox(
               width: 26,
               height: 26,

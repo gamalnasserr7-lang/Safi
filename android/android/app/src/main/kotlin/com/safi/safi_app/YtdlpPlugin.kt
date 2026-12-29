@@ -1090,6 +1090,9 @@ class YtdlpPlugin(
         // بيبعت)، none (من غير UA). الفرق بينهم هو اللي بيفسّر ليه السؤال
         // بيرجّع 206 والمشغّل بيفشل.
         val ua = call.argument<String>("ua") ?: "ours"
+        // قد إيه نقرأ فعلًا: بايتين للتشخيص السريع، وميجا لقياس السرعة
+        // قبل ما نفتح المشغّل. 206 على بايتين مش دليل إن الستريم بيتحرك.
+        val want = (call.argument<Int>("bytes") ?: 2).coerceIn(2, 4 * 1024 * 1024)
         val url = try {
             UrlValidator.check(rawUrl)
         } catch (error: IllegalArgumentException) {
@@ -1107,11 +1110,10 @@ class YtdlpPlugin(
             try {
                 connection = (URL(url).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 4_000
-                    readTimeout = 4_000
+                    readTimeout = 5_000
                     instanceFollowRedirects = true
                     requestMethod = "GET"
-                    // بايتين بس: كفاية للحالة والنوع، ومش تنزيل.
-                    setRequestProperty("Range", "bytes=0-1")
+                    setRequestProperty("Range", "bytes=0-" + (want - 1))
                     when (ua) {
                         "exoplayer" -> setRequestProperty("User-Agent", EXO_PLAYER_USER_AGENT)
                         "none" -> setRequestProperty("User-Agent", "")
@@ -1123,8 +1125,15 @@ class YtdlpPlugin(
                 bytes = connection.getHeaderField("Content-Length")?.toLongOrNull() ?: 0L
                 val stream = if (status in 200..299) connection.inputStream else connection.errorStream
                 if (stream != null) {
-                    val buffer = ByteArray(2)
-                    read = stream.read(buffer).coerceAtLeast(0).toLong()
+                    // بنقرا لحد المطلوب أو ٥ ثواني، أيهما أسبق: القياس
+                    // لازم يقول السرعة الحقيقية، مش بس إن الرد جه.
+                    val buffer = ByteArray(64 * 1024)
+                    val deadline = System.currentTimeMillis() + 5_000
+                    while (read < want && System.currentTimeMillis() < deadline) {
+                        val chunk = stream.read(buffer)
+                        if (chunk <= 0) break
+                        read += chunk
+                    }
                     stream.close()
                 }
             } catch (t: Throwable) {
@@ -1144,6 +1153,7 @@ class YtdlpPlugin(
                         "type" to type,
                         "bytes" to bytes,
                         "read" to read,
+                        "want" to want,
                         "ms" to elapsed,
                         "ua" to ua,
                         "error" to error,
@@ -1169,6 +1179,8 @@ class YtdlpPlugin(
         val quality = call.argument<String>("quality") ?: ""
         val jobId = call.argument<String>("jobId") ?: UUID.randomUUID().toString()
         val audioOnly = call.argument<Boolean>("audio") ?: false
+        // صفحة الفيديو: المحرك هو اللي بينزّل منها، مش رابط الميديا.
+        val pageUrl = call.argument<String>("pageUrl") ?: ""
         // الرفض ده بيحصل قبل ما العامل يبدأ، فمن غير السطور دي الفشل كان
         // بيبان «واقف» من غير أي أثر في التقرير.
         if (videoUrl.isNullOrBlank()) {
@@ -1206,24 +1218,25 @@ class YtdlpPlugin(
             lastErrorText = ""
             try {
                 dir.mkdirs()
-                lastStage = "merged: video"
-                val videoFile = File(dir, "video.bin")
-                // التقدّم: الفيديو لحد ٧٠٪، الصوت لحد ٩٠٪، والدمج ١٠٠٪.
+                // التنزيل على المحرك نفسه، مش على HttpURLConnection عريان من
+                // عندنا: المحرك هو اللي بيتعامل مع الـUA والـn والـpoToken
+                // وإعادة المحاولة. النداء العريان كان بياخد 403 على الميديا
+                // نفسها بعد استخراج ناجح، وده اللي كسر التنزيل.
+                val selector = if (audioOnly) {
+                    itagOf(videoUrl)
+                } else {
+                    itagOf(videoUrl) + "+" + itagOf(audioUrl)
+                }
+                val produced = downloadThroughEngine(
+                    jobId = jobId,
+                    pageUrl = pageUrl.ifBlank { videoUrl },
+                    selector = selector,
+                    dir = dir,
+                    merge = !audioOnly,
+                )
                 if (!audioOnly) {
-                    fetchStream(videoUrl, videoFile, jobId, 0.0, 70.0)
-                    val audioFile = File(dir, "audio.bin")
-                    lastStage = "merged: audio"
-                    fetchStream(audioUrl!!, audioFile, jobId, 70.0, 90.0)
-                    emit(mapOf("jobId" to jobId, "status" to "merging", "percent" to 90.0))
-                    lastStage = "merged: mux"
                     val merged = File(dir, mergedName(title, quality))
-                    val muxed = muxParts(jobId, videoFile, audioFile, merged) { note ->
-                        lastProbeReport += "\nmerged: " + note
-                    }
-                    if (muxed == null) {
-                        throw MergeFailedException("الدمج فشل: mux=" + (directMuxers[jobId] ?: "none"))
-                    }
-                    lastStage = "merged: mux (" + (directMuxers[jobId] ?: "?") + ")"
+                    if (!produced.renameTo(merged)) produced.copyTo(merged, overwrite = true)
                     lastStage = "merged: publish"
                     val published = MediaStoreSaver.publish(context, merged, isAudio = false)
                     // `files` مطلوبة: الواجهة بتاخد منها مسار الملف المحفوظ.
@@ -1246,10 +1259,9 @@ class YtdlpPlugin(
                     return@execute
                 }
                 // تاب الصوت: مسار واحد بس، ومكانه Music/Safi.
-                fetchStream(videoUrl, videoFile, jobId, 0.0, 95.0)
                 val audioOut = File(dir, mergedName(title, quality).removeSuffix(".mp4") + ".m4a")
-                if (!videoFile.renameTo(audioOut)) {
-                    videoFile.copyTo(audioOut, overwrite = true)
+                if (!produced.renameTo(audioOut)) {
+                    produced.copyTo(audioOut, overwrite = true)
                 }
                 lastStage = "merged: publish"
                 val published = MediaStoreSaver.publish(context, audioOut, isAudio = true)
@@ -1327,6 +1339,70 @@ class YtdlpPlugin(
         val base = if (clean.length <= 80) clean else clean.substring(0, 80).trim()
         val label = quality.trim()
         return if (label.isEmpty()) "$base.mp4" else "$base $label.mp4"
+    }
+
+    /// معرّفات التنزيل الشغالة: الإلغاء بيقتل العملية بمعرّفها.
+    private val activeDownloadIds =
+        java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /// تنزيل بالمحرك (مسار أو مسارين مدموجين) وترجيع الملف الناتج.
+    ///
+    /// الإلغاء بيقتل العملية نفسها بـdestroyProcessById، مش بيسيبها تكمل في
+    /// الخلفية تاكل من جهاز المستخدم وبياناته.
+    private fun downloadThroughEngine(
+        jobId: String,
+        pageUrl: String,
+        selector: String,
+        dir: File,
+        merge: Boolean,
+    ): File {
+        val request = baseRequest(pageUrl)
+        request.addOption("-f", selector)
+        if (merge) request.addOption("--merge-output-format", "mp4")
+        request.addOption("-o", File(dir, "out.%(ext)s").absolutePath)
+        request.addOption("--no-part")
+        val processId = "dl_" + jobId
+        activeDownloadIds[jobId] = processId
+        lastStage = "merged: engine"
+        val run = try {
+            YoutubeDL.getInstance().execute(request, processId) { progress, _, line ->
+                if (stoppedJobs[jobId] != null) {
+                    try {
+                        YoutubeDL.getInstance().destroyProcessById(processId)
+                    } catch (_: Throwable) {
+                    }
+                }
+                emit(
+                    mapOf(
+                        "jobId" to jobId,
+                        "status" to "downloading",
+                        "percent" to (progress.coerceIn(0f, 1f) * 90.0),
+                    )
+                )
+                if (line.isNotBlank()) {
+                    synchronized(engineTail) {
+                        engineTail.addLast(line.trim().take(300))
+                        while (engineTail.size > 5) engineTail.removeFirst()
+                    }
+                }
+            }
+        } finally {
+            activeDownloadIds.remove(jobId)
+        }
+        lastEngineExit = run.exitCode
+        lastStage = "merged: engine exit " + run.exitCode
+        if (stoppedJobs[jobId] != null) throw IllegalStateException("cancelled")
+        if (run.exitCode != 0) {
+            val text = run.err.ifEmpty { run.out }.trim()
+            if (DownloadFailure.isTokenBlocked(text)) {
+                throw TokenBlockedException(text.take(300))
+            }
+            throw IllegalStateException(
+                text.take(300).ifEmpty { "المحرك خرج بكود " + run.exitCode }
+            )
+        }
+        return dir.listFiles()?.firstOrNull { it.isFile && it.name.startsWith("out.") }
+            ?: throw IllegalStateException("المحرك خلص من غير ملف.")
     }
 
     /// تنزيل مسار واحد على ملف، بتقدّم محوّل للمدى [from, to].

@@ -16,7 +16,9 @@ void main() {
     final player = InnerTube.parsePlayer(body)!;
     expect(player.fastFormats, isNotEmpty);
     expect(player.fastFormats.where((f) => f.kind == FormatKind.video).length, 2);
-    expect(player.streamKind, 'videoOnly');
+    // الصفوف موجودة (الشيت عنده حاجة يعرضها)، بس مفيش ستريم فيديو-بس
+    // يتسلّم للمشغّل: ده اللي كان بيعلّق ١٥ ثانية على جهازه.
+    expect(player.streamKind, isNot('videoOnly'));
   });
 
   test('كل صف ليه رابط، ومفيش formatId (مشاهدة بس)', () {

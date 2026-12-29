@@ -64,6 +64,9 @@ class StreamProbeResult {
   final int bytes;
   final int read;
   final int ms;
+
+  /// معدل القراءة بالبايت في الثانية. صفر لو مفيش قياس.
+  int get bytesPerSecond => ms <= 0 ? 0 : (read * 1000 / ms).round();
   final String host;
   final bool signed;
   final bool ranged;
@@ -138,13 +141,16 @@ class StreamProbe {
   final MethodChannel _channel;
   final Duration timeout;
 
-  Future<StreamProbeResult?> run(String url) async {
+  /// [bytes] قد إيه نقرأ فعلًا. الافتراضي بايتين (تشخيص سريع)؛ مسار
+  /// التشغيل بيطلب ميجا كاملة عشان يقيس سرعة حقيقية، لأن 206 على
+  /// بايتين مش دليل إن الستريم بيتحرك.
+  Future<StreamProbeResult?> run(String url, {int bytes = 2}) async {
     final facts = UrlFacts.of(url);
     if (url.trim().isEmpty) return null;
     try {
       final raw = await _channel.invokeMapMethod<String, Object?>(
         'probeStream',
-        <String, Object?>{'url': url},
+        <String, Object?>{'url': url, 'bytes': bytes},
       ).timeout(timeout);
       if (raw == null) return null;
       int asInt(Object? value) => value is int ? value : int.tryParse('$value') ?? 0;

@@ -22,20 +22,17 @@ void main() {
     expect(early.label, '720p');
   });
 
-  test('adaptive لوحده: فيديو صامت بدل شاشة واقفة', () {
-    // قبل كده كنا بنرجّع null ونستنى المحرك. لما المحرك يفشل، النتيجة كانت
-    // صفر جودات ومافيش تشغيل. دلوقتي بنشغّل أعلى فيديو صامت، والمانيفست
-    // (DASH/HLS) لو موجود بيبقى الأول لأنه بيجيب الصوت والصورة مع بعض.
+  test('adaptive لوحده: مفيش ستريم يتشغّل، بنستنى المحرك', () {
+    // كان بيرجّع أعلى فيديو صامت. على جهازه ده اللي وصل المشغّل: رابط
+    // فيديو-بس علّق ١٥ ثانية وفشل، وحتى لو اشتغل كان هيبان ساكت. المشغّل
+    // مش بيدمج صوت وصورة، فالفيديو-بس مش نتيجة نقبلها.
     final early = earlyStream(<String, Object?>{
       'adaptiveFormats': <Object?>[
         <String, Object?>{'url': 'https://x/v', 'mimeType': 'video/mp4; codecs="avc1"', 'height': 1080},
         <String, Object?>{'url': 'https://x/a', 'mimeType': 'audio/mp4; codecs="mp4a"'},
       ],
     });
-    expect(early, isNotNull);
-    expect(early!.url, 'https://x/v');
-    expect(early.kind, 'videoOnly');
-    expect(early.silent, isTrue);
+    expect(early, isNull);
   });
 
   test('المانيفست مالوش جودة نعرضها: التسمية فاضية', () {
@@ -130,43 +127,26 @@ void main() {
 
 /// 88: الكوديك. الفشل بعد تحميل ناجح غالبًا كوديك مش مدعوم، فبنفضّل H.264.
 void codecTests() {
-  test('فيديو بس: H.264 بيغلب av01 حتى لو أوطى', () {
-    final early = earlyStream(<String, Object?>{
-      'adaptiveFormats': <Object?>[
-        <String, Object?>{
-          'url': 'https://x/av01-2160',
-          'mimeType': 'video/mp4; codecs="av01.0.08M.08"',
-          'height': 2160,
-        },
-        <String, Object?>{
-          'url': 'https://x/avc1-1080',
-          'mimeType': 'video/mp4; codecs="avc1.640028"',
-          'height': 1080,
-        },
-      ],
-    });
-    expect(early, isNotNull);
-    expect(early!.url, 'https://x/avc1-1080');
-    expect(early.codec, 'avc1');
-  });
-
-  test('مفيش H.264: الأعلى زي الأول، والكوديك بيتسجل', () {
-    final early = earlyStream(<String, Object?>{
-      'adaptiveFormats': <Object?>[
-        <String, Object?>{
-          'url': 'https://x/vp9-1440',
-          'mimeType': 'video/webm; codecs="vp9"',
-          'height': 1440,
-        },
-        <String, Object?>{
-          'url': 'https://x/av01-1080',
-          'mimeType': 'video/mp4; codecs="av01.0.08M.08"',
-          'height': 1080,
-        },
-      ],
-    });
-    expect(early!.url, 'https://x/vp9-1440');
-    expect(early.codec, 'vp9');
+  test('فيديو بس بكوديكات مختلفة: مفيش اختيار، بنستنى المحرك', () {
+    // اختيار الكوديك ده كان بيخص الفيديو-الصامت اللي اتشال: مفيش قرار
+    // نتخذه هنا لأن مفيش ستريم بنشغّله أصلًا.
+    for (final mime in <String>['av01.0.08M.08', 'avc1.640028', 'vp9']) {
+      final early = earlyStream(<String, Object?>{
+        'adaptiveFormats': <Object?>[
+          <String, Object?>{
+            'url': 'https://x/a',
+            'mimeType': 'video/mp4; codecs="$mime"',
+            'height': 2160,
+          },
+          <String, Object?>{
+            'url': 'https://x/b',
+            'mimeType': 'video/mp4; codecs="avc1.640028"',
+            'height': 1080,
+          },
+        ],
+      });
+      expect(early, isNull, reason: mime);
+    }
   });
 
   test('كوديك من mimeType', () {

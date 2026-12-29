@@ -59,6 +59,10 @@ Future<void> showFormatSheet({
   /// صف من InnerTube: بيتشغّل على طول من رابطه، ومفيش له تنزيل.
   Future<void> Function(String url, String label)? onPlayDirect,
 
+  /// إثبات إن الرابط بيتحرك فعلًا قبل ما نفتح المشغّل. null معناها
+  /// «ماتسألش» (اختبارات، أو مصدر مش يوتيوب).
+  Future<bool> Function(String url)? provePlayable,
+
   /// بعد التجهيز (تنزيل + دمج): بنشغّل الملف اللي اتجهّز.
   Future<void> Function(String path, String label)? onPlayPrepared,
 }) {
@@ -561,7 +565,7 @@ Future<void> showFormatSheet({
                                                   null &&
                                               onPrepareWatch == null)
                                         ? null
-                                        : () {
+                                        : () async {
                                             final target = _playTargetFor(
                                               option,
                                               instantRow,
@@ -569,12 +573,26 @@ Future<void> showFormatSheet({
                                             // ستريم فيه صوت: بيتشغّل على طول.
                                             if (target != null &&
                                                 onPlayDirect != null) {
+                                              // قبل ما نفتح المشغّل: قياس
+                                              // حقيقي. لو الرابط مش بيتحرك
+                                              // بنكمّل لمسار التجهيز بدل
+                                              // ١٥ ثانية انتظار وفشل.
+                                              final proven = await (
+                                                provePlayable?.call(
+                                                      target.playUrl!,
+                                                    ) ??
+                                                    Future<bool>.value(true)
+                                              );
+                                              if (!proven) {
+                                                // مش مثبت: مسار التجهيز تحت.
+                                              } else {
                                               Navigator.of(context).pop();
                                               onPlayDirect(
                                                 target.playUrl!,
                                                 target.label,
                                               );
                                               return;
+                                              }
                                             }
                                             // مفيش ستريم جاهز: بنجهّز نسخة
                                             // (تنزيل + دمج) وبنشغّلها. الشغل

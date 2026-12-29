@@ -35,7 +35,7 @@ void main() {
     }
   });
 
-  test('المسار: progressive الأول، وبعده DASH، وبعده HLS، وبعده صامت', () {
+  test('المسار: progressive الأول، وبعده DASH، وبعده HLS، ومفيش صامت', () {
     const progressive = '{"streamingData":{"formats":[{"url":"https://p.example/1","mimeType":"video/mp4","height":360}]}}';
     expect(earlyStreamOf(progressive)!.kind, 'progressive');
 
@@ -47,11 +47,9 @@ void main() {
     const hls = '{"streamingData":{"hlsManifestUrl":"https://h.example/m.m3u8"}}';
     expect(earlyStreamOf(hls)!.kind, 'hls');
 
+    // فيديو-بس مابقاش مسار تشغيل: اللي وصله علّق ١٥ ثانية وفشل.
     const onlyVideo = '{"streamingData":{"adaptiveFormats":[{"url":"https://v.example/1","mimeType":"video/mp4","height":1080}]}}';
-    final silent = earlyStreamOf(onlyVideo)!;
-    expect(silent.kind, 'videoOnly');
-    expect(silent.silent, isTrue);
-    expect(silent.url, 'https://v.example/1');
+    expect(earlyStreamOf(onlyVideo), isNull);
   });
 }
 

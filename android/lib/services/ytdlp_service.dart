@@ -321,6 +321,7 @@ class YtdlpService {
     required String quality,
     required String jobId,
     bool audio = false,
+    String? pageUrl,
   }) async {
     if (_demo) return 'demo-${DateTime.now().millisecondsSinceEpoch}';
     try {
@@ -331,6 +332,8 @@ class YtdlpService {
         'quality': quality,
         'jobId': jobId,
         'audio': audio,
+        // صفحة الفيديو: المحرك هو اللي بينزّل منها بنفسه.
+        'pageUrl': pageUrl,
       });
       if (path == null || path.trim().isEmpty) {
         throw const YtdlpUnavailable(

@@ -26,15 +26,31 @@ void main() {
         reason: 'ffmpeg لسه في مسار الدمج');
   });
 
-  test('مسار الدمج المباشر بيعدي على muxParts ومابيناديش ffmpeg على طول', () {
+  test('مسار الدمج بقى على المحرك، ومفيش تنزيل عريان في الطريق', () {
+    // قبل كده كان downloadMerged بينزّل بـHttpURLConnection عريان وبيدمج
+    // بـmuxParts. الاتنين اتشالوا: المحرك هو اللي بينزّل ويدمج، لأنه الوحيد
+    // اللي بيتعامل مع الـUA والـn والـpoToken وإعادة المحاولة.
     final start = source.indexOf('private fun downloadMerged(');
     final body = source.substring(start, start + 6000);
-    expect(body.contains('muxParts('), isTrue);
-    expect(
-      body.contains('mergeWithFfmpeg(videoFile, audioFile, merged)'),
-      isFalse,
-      reason: 'الدمج المباشر لسه بينادي ffmpeg على طول',
-    );
+    expect(body.contains('downloadThroughEngine('), isTrue,
+        reason: 'التنزيل مش على المحرك');
+    expect(body.contains('itagOf(videoUrl) + "+" + itagOf(audioUrl)'), isTrue,
+        reason: 'مفيش اختيار صف فيديو+صوت للمحرك');
+    expect(body.contains('fetchStream('), isFalse,
+        reason: 'التنزيل العريان لسه في المسار');
+    expect(body.contains('muxParts('), isFalse,
+        reason: 'الدمج بقى على المحرك، مش على الموكسر بتاعنا');
+
+    // الخيارات نفسها جوّه دالة المحرك.
+    final engineStart = source.indexOf('private fun downloadThroughEngine(');
+    expect(engineStart, greaterThan(0), reason: 'downloadThroughEngine مش موجودة');
+    final engine = source.substring(engineStart, engineStart + 2500);
+    expect(engine.contains('addOption("-f", selector)'), isTrue,
+        reason: 'المحرك مش بياخد صف الفيديو والصوت');
+    expect(engine.contains('addOption("--merge-output-format", "mp4")'), isTrue,
+        reason: 'المحرك مش مأمور يدمج mp4');
+    expect(engine.contains('destroyProcessById('), isTrue,
+        reason: 'الإلغاء مش بيقتل العملية');
   });
 
   test('سطر التقرير بيقول مين دمج الملف', () {

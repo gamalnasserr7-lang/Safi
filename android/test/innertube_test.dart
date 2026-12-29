@@ -181,7 +181,7 @@ void _hlsRouteTests() {
     expect(playerClients(calls), <String>['IOS', 'ANDROID', 'WEB_SAFARI']);
   });
 
-  test('سفاري من غير مانيفست: نتيجة android بتفضل زي ما هي', () async {
+  test('سفاري من غير مانيفست: مفيش ستريم، والصفوف بتفضل للشيت', () async {
     final tube = InnerTube(transport: (call) async {
       if (!call.path.startsWith('player')) throw Exception('visitor');
       if (call.client == 'ANDROID') return _videoOnlyJson;
@@ -190,13 +190,21 @@ void _hlsRouteTests() {
     });
     final info = await tube.player('vid123');
     expect(info, isNotNull);
-    expect(info!.streamKind, 'videoOnly');
-    expect(info.streamClient, 'ANDROID');
-    expect(info.streamUrl, contains('itag=137'));
-    expect(info.title, 'فيديو بصوت');
+    expect(info!.title, 'فيديو بصوت');
+    // العقد: مفيش ملف واحد بصوت وصورة ومفيش مانيفست => مفيش ستريم يتسلّم
+    // للمشغّل. اللي كان بيحصل قبل كده إن رابط فيديو-بس بيوصل للمشغّل ويعلّق.
+    expect(info.streamUrl, isNull);
+    expect(info.streamKind, '-');
+    expect(info.streamClient, isEmpty);
+    // الصفوف نفسها بتفضل: الشيت بيعرضها، والتنزيل بيمشي من المحرك.
+    expect(info.fastFormats, isNotEmpty);
+    expect(
+      info.fastFormats.where((row) => row.id.startsWith('fast-v-')),
+      isNotEmpty,
+    );
   });
 
-  test('سفاري بيرمي خطأ: نتيجة android بتفضل زي ما هي', () async {
+  test('سفاري بيرمي خطأ: مفيش ستريم كمان، والصفوف بتفضل', () async {
     final tube = InnerTube(transport: (call) async {
       if (!call.path.startsWith('player')) throw Exception('visitor');
       if (call.client == 'ANDROID') return _videoOnlyJson;
@@ -205,12 +213,12 @@ void _hlsRouteTests() {
     });
     final info = await tube.player('vid123');
     expect(info, isNotNull);
-    expect(info!.streamKind, 'videoOnly');
-    expect(info.streamClient, 'ANDROID');
-    expect(info.streamUrl, isNotNull);
+    expect(info!.streamUrl, isNull);
+    expect(info.streamKind, '-');
+    expect(info.fastFormats, isNotEmpty);
   });
 
-  test('سفاري بيعلّق: المهلة بتقفل الطلب ونتيجة android بتفضل', () async {
+  test('سفاري بيعلّق: المهلة بتقفل الطلب، ومفيش ستريم كمان', () async {
     final tube = InnerTube(
       timeout: const Duration(milliseconds: 50),
       transport: (call) {
@@ -221,9 +229,11 @@ void _hlsRouteTests() {
     );
     final info = await tube.player('vid123');
     expect(info, isNotNull);
-    expect(info!.streamKind, 'videoOnly');
-    expect(info.streamClient, 'ANDROID');
-    expect(info.streamUrl, isNotNull);
+    // المهلة قفلت طلب سفاري، وبما إن مفيش مانيفست ومفيش ملف واحد: مفيش
+    // ستريم. نفس عقد الحالتين اللي فوق.
+    expect(info!.streamUrl, isNull);
+    expect(info.streamKind, '-');
+    expect(info.fastFormats, isNotEmpty);
   });
 
   test('شبكة بطيئة: عميل رد بعد ٣ ثواني بيتقبل (المهلة ١٠ ثواني)', () async {

@@ -45,14 +45,18 @@ FormatOption? watchSourceFor(List<FormatOption> formats) {
 /// الشبكة زي أي مشغّل. التنزيل-وبعدين-تشغيل بقى احتياطي لما مفيش رابط
 /// ستريم خالص.
 FormatOption? streamSourceFor(List<FormatOption> formats) {
+  FormatOption? fallback;
   for (final option in formats) {
     if (option.kind != FormatKind.video) continue;
     if (!option.hasAudio) continue;
     final url = option.playUrl;
     if (url == null || url.trim().isEmpty) continue;
-    return option;
+    // H.264 الأول: أجهزة كتير مابتقدرش تفك av01/vp9، والمشغّل بيفشل بعد
+    // ما التحميل بينجح. لو مفيش H.264 بناخد الأول زي الأول.
+    if (option.codec == 'avc1') return option;
+    fallback ??= option;
   }
-  return null;
+  return fallback;
 }
 
 /// عنوان صف المشاهدة: كلام، مش رقم.

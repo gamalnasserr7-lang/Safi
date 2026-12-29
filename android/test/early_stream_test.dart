@@ -6,6 +6,7 @@ import 'package:safi_app/services/innertube.dart';
 /// التشغيل المبكّر: بنشغّل أول رابط فيه صورة وصوت من رد /player، ومابنشغّلش
 /// فيديو من غير صوت أبدًا.
 void main() {
+  codecTests();
   test('بياخد أعلى progressive فيه صورة وصوت', () {
     final early = earlyStream(<String, Object?>{
       'formats': <Object?>[
@@ -124,5 +125,55 @@ void main() {
     expect(player.streamLabel, '360p');
     expect(player.subtitles.length, 1);
     expect(player.subtitles.first.code, 'ar');
+  });
+}
+
+/// 88: الكوديك. الفشل بعد تحميل ناجح غالبًا كوديك مش مدعوم، فبنفضّل H.264.
+void codecTests() {
+  test('فيديو بس: H.264 بيغلب av01 حتى لو أوطى', () {
+    final early = earlyStream(<String, Object?>{
+      'adaptiveFormats': <Object?>[
+        <String, Object?>{
+          'url': 'https://x/av01-2160',
+          'mimeType': 'video/mp4; codecs="av01.0.08M.08"',
+          'height': 2160,
+        },
+        <String, Object?>{
+          'url': 'https://x/avc1-1080',
+          'mimeType': 'video/mp4; codecs="avc1.640028"',
+          'height': 1080,
+        },
+      ],
+    });
+    expect(early, isNotNull);
+    expect(early!.url, 'https://x/avc1-1080');
+    expect(early.codec, 'avc1');
+  });
+
+  test('مفيش H.264: الأعلى زي الأول، والكوديك بيتسجل', () {
+    final early = earlyStream(<String, Object?>{
+      'adaptiveFormats': <Object?>[
+        <String, Object?>{
+          'url': 'https://x/vp9-1440',
+          'mimeType': 'video/webm; codecs="vp9"',
+          'height': 1440,
+        },
+        <String, Object?>{
+          'url': 'https://x/av01-1080',
+          'mimeType': 'video/mp4; codecs="av01.0.08M.08"',
+          'height': 1080,
+        },
+      ],
+    });
+    expect(early!.url, 'https://x/vp9-1440');
+    expect(early.codec, 'vp9');
+  });
+
+  test('كوديك من mimeType', () {
+    expect(codecFromMime('video/mp4; codecs="avc1.640028"'), 'avc1');
+    expect(codecFromMime('video/webm; codecs="vp09.00.10.08"'), 'vp9');
+    expect(codecFromMime('video/mp4; codecs="av01.0.05M.08"'), 'av01');
+    expect(codecFromMime('video/mp4'), 'avc1');
+    expect(codecFromMime(null), '');
   });
 }

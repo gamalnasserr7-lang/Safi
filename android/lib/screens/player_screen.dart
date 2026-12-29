@@ -36,12 +36,17 @@ class PlayTarget {
     this.subtitles = const <SubtitleTrack>[],
     this.quality,
     this.clientSet = '',
+    this.codec = '',
   });
 
   final String url;
   final bool isLocal;
   final List<SubtitleTrack> subtitles;
   final String? quality;
+
+  /// كوديك الفيديو: avc1 / vp9 / av01. بيتسجل في الأثر عشان سطر واحد يقول
+  /// لو الفشل بسبب كوديك مش مدعوم.
+  final String codec;
 
   /// مجموعة عملاء يوتيوب اللي جابت الرابط ده. web أقل ثقة (بيطلب منه
   /// يوتيوب PO Token)، فبيتعامل كبديل في الاسترداد.
@@ -120,6 +125,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// تشخيص رابط الميديا وقت الفشل (طلب واحد صغير، مش مسار تشغيل).
   final StreamProbe _probe = StreamProbe();
+
+  /// كوديك الرابط اللي بنحاول نشغّله: avc1 / vp9 / av01.
+  String _playCodec = '';
   Timer? _ticker;
   SubtitleTrack? _track;
   List<Cue> _cues = const <Cue>[];
@@ -206,6 +214,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _resolvedSubtitles = resolved.subtitles;
       _resolvedQuality = resolved.quality;
       _playClientSet = resolved.clientSet;
+      _playCodec = resolved.codec;
     });
     if (!resolved.isLocal) {
       PlayTrace.instance.log(
@@ -324,6 +333,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         'host': facts.host,
         'sig': facts.signed ? '1' : '0',
         'range': facts.ranged ? '1' : '0',
+        'codec': _playCodec.isEmpty ? '-' : _playCodec,
         'detail': message,
         if (probe != null) ...probe.fields(),
       },

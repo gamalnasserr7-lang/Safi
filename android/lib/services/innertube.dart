@@ -47,6 +47,7 @@ class InnerTubePlayer {
     this.streamLabel,
     this.streamKind = '-',
     this.streamClient = '',
+    this.streamCodec = '',
     this.progressiveCount = 0,
     this.adaptiveCount = 0,
     this.fastFormats = const <FormatOption>[],
@@ -75,6 +76,9 @@ class InnerTubePlayer {
   /// مين اللي أنقذ الصوت.
   final String streamClient;
 
+  /// كوديك رابط التشغيل: avc1 / vp9 / av01. بيتسجل في الأثر.
+  final String streamCodec;
+
   /// عدد ملفات الصوت+الصورة وعدد ملفات adaptive في الرد.
   final int progressiveCount;
   final int adaptiveCount;
@@ -100,6 +104,7 @@ class InnerTubePlayer {
     String? streamLabel,
     String? streamKind,
     String? streamClient,
+    String? streamCodec,
   }) =>
       InnerTubePlayer(
         title: title,
@@ -112,6 +117,7 @@ class InnerTubePlayer {
         streamLabel: streamLabel ?? this.streamLabel,
         streamKind: streamKind ?? this.streamKind,
         streamClient: streamClient ?? this.streamClient,
+        streamCodec: streamCodec ?? this.streamCodec,
         progressiveCount: progressiveCount,
         adaptiveCount: adaptiveCount,
         fastFormats: fastFormats,
@@ -490,6 +496,7 @@ class InnerTube {
           streamLabel: parsed.streamLabel,
           streamKind: parsed.streamKind,
           streamClient: parsed.streamUrl == null ? '' : client,
+          streamCodec: parsed.streamCodec,
           progressiveCount: parsed.progressiveCount,
           adaptiveCount: parsed.adaptiveCount,
           fastFormats: parsed.fastFormats,
@@ -529,6 +536,9 @@ class InnerTube {
           'stream': result.streamKind,
           // مين اللي جاب الرابط ده: العميل اللي رد، أو web_safari لو أنقذ الصوت.
           'streamClient': result.streamClient.isEmpty ? '-' : result.streamClient,
+          // الكوديك بكلمة واحدة: avc1 أو vp9 أو av01 — ده اللي بيحدد لو
+          // المشغّل هيفشل بعد تحميل ناجح.
+          'codec': _codecOf(result),
           'fastRows': '${result.fastFormats.length}',
           'trace': started,
         });
@@ -548,6 +558,16 @@ class InnerTube {
       'stage': 'innertube_player',
     });
     return null;
+  }
+
+  /// كوديك رابط التشغيل المبكّر: من الصفوف اللي جاية من نفس الرد.
+  static String _codecOf(InnerTubePlayer player) {
+    final url = player.streamUrl;
+    if (url == null || url.isEmpty) return '-';
+    for (final row in player.fastFormats) {
+      if (row.playUrl == url && row.codec.isNotEmpty) return row.codec;
+    }
+    return player.streamCodec.isEmpty ? '-' : player.streamCodec;
   }
 
   /// عميل سفاري: اسمه في الطلب WEB_SAFARI.
@@ -756,6 +776,7 @@ class InnerTube {
       streamUrl: early?.url,
       streamLabel: early?.label,
       streamKind: early?.kind ?? '-',
+      streamCodec: early?.codec ?? '',
       progressiveCount: (root['streamingData'] is Map &&
               (root['streamingData'] as Map)['formats'] is List)
           ? ((root['streamingData'] as Map)['formats'] as List).length
@@ -910,11 +931,14 @@ extension _IfEmpty on String {
 /// [kind]: progressive (ملف واحد بصوت وصورة) أو dash أو hls (مانيفست،
 /// والمشغّل بيجيب الصوت والصورة منه) أو videoOnly (صورة من غير صوت).
 class EarlyStream {
-  const EarlyStream(this.url, this.label, {this.kind = 'progressive'});
+  const EarlyStream(this.url, this.label, {this.kind = 'progressive', this.codec = ''});
 
   final String url;
   final String label;
   final String kind;
+
+  /// كوديك الفيديو من mimeType: avc1 / vp9 / av01. فاضي لو مش معروف.
+  final String codec;
 
   bool get silent => kind == 'videoOnly';
 }
@@ -998,6 +1022,22 @@ EarlyStream? earlyStream(Object? streamingData) {
   return _bestVideoOnly(streamingData['adaptiveFormats']);
 }
 
+/// كوديك الفيديو من `mimeType`: `video/mp4; codecs="avc1.640028"` -> avc1.
+String codecFromMime(Object? mimeType) {
+  final mime = (mimeType ?? '').toString().toLowerCase();
+  final match = RegExp(r'codecs?="?([a-z0-9.]+)').firstMatch(mime);
+  final raw = match?.group(1) ?? '';
+  if (raw.startsWith('avc1') || raw.startsWith('avc3')) return 'avc1';
+  if (raw.startsWith('vp09') || raw.startsWith('vp9')) return 'vp9';
+  if (raw.startsWith('av01')) return 'av01';
+  if (raw.startsWith('hev1') || raw.startsWith('hvc1')) return 'hevc';
+  if (raw.isEmpty) {
+    if (mime.contains('mp4')) return 'avc1';
+    return '';
+  }
+  return raw.split('.').first;
+}
+
 /// أفضل ملف واحد فيه صورة وصوت.
 EarlyStream? _bestProgressive(Object? formats) {
   if (formats is! List) return null;
@@ -1023,7 +1063,7 @@ EarlyStream? _bestProgressive(Object? formats) {
   final label = quality.isNotEmpty
       ? quality
       : (bestHeight > 0 ? '${bestHeight}p' : 'MP4');
-  return EarlyStream(url, label);
+  return EarlyStream(url, label, codec: codecFromMime(best['mimeType']));
 }
 
 /// صفوف الجودة من رد InnerTube: فيديو adaptive (بالصوت أو من غيره) وصوت.
@@ -1055,10 +1095,11 @@ List<FormatOption> fastFormatsFrom(Object? streamingData) {
         kind: audio ? FormatKind.audio : FormatKind.video,
         height: height == 0 ? null : height,
         sizeBytes: size,
-        // مفيش formatId: التنزيل على الصف ده مقفول، والمشاهدة من الرابط.
+        // مفيش formatId: الصف بيتنزّل بمسار الفيديو + الصوت + الدمج.
         formatId: null,
         hasAudio: audio,
         playUrl: url,
+        codec: audio ? '' : codecFromMime(entry['mimeType']),
       ),
     );
   }
@@ -1088,6 +1129,7 @@ EarlyStream? _bestVideoOnly(Object? adaptive) {
   if (adaptive is! List) return null;
   Map<Object?, Object?>? best;
   var bestHeight = -1;
+  var bestIsAvc = false;
   for (final entry in adaptive) {
     if (entry is! Map) continue;
     final url = (entry['url'] ?? '').toString();
@@ -1095,7 +1137,16 @@ EarlyStream? _bestVideoOnly(Object? adaptive) {
     final mime = (entry['mimeType'] ?? '').toString().toLowerCase();
     if (mime.startsWith('audio/')) continue;
     final height = entry['height'] is num ? (entry['height'] as num).toInt() : 0;
-    if (height > bestHeight) {
+    // H.264 الأول: أجهزة كتير مابتقدرش تفك av01/vp9، والمشغّل كان بيفشل
+    // بعد تحميل ناجح. بنختار أعلى H.264 لو موجود، وإلا الأعلى زي الأول.
+    final isAvc = codecFromMime(entry['mimeType']) == 'avc1';
+    if (isAvc && !bestIsAvc) {
+      bestIsAvc = true;
+      bestHeight = height;
+      best = entry;
+      continue;
+    }
+    if (isAvc == bestIsAvc && height > bestHeight) {
       bestHeight = height;
       best = entry;
     }
@@ -1105,5 +1156,5 @@ EarlyStream? _bestVideoOnly(Object? adaptive) {
   if (url.isEmpty) return null;
   final quality = (best['qualityLabel'] ?? '').toString();
   final label = quality.isNotEmpty ? quality : (bestHeight > 0 ? '${bestHeight}p' : 'MP4');
-  return EarlyStream(url, label, kind: 'videoOnly');
+  return EarlyStream(url, label, kind: 'videoOnly', codec: codecFromMime(best['mimeType']));
 }

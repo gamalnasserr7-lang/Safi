@@ -298,10 +298,12 @@ class HomeScreen extends StatelessWidget {
   }
 }
 
-/// كارت يوتيوب: الطريق لتاب يوتيوب من غير ما نزوّد خانة رابعة في الشريط.
+/// كارت «اختار فيديوهات من قائمة تشغيل»: الطريق لشاشة القناة/القائمة من
+/// غير ما نزوّد خانة رابعة في الشريط.
 ///
-/// بيفتح شاشة بتسرد قناة أو قائمة تشغيل، تختار منها اللي انت عايزه، وتنزّلهم
-/// مع بعض في الطابور.
+/// الشكل: شريط دهبي رفيع على حرف البداية، أيقونة دهبية مدوّرة، والعنوان
+/// أبيض عشان الدهبي يبقى الإطار مش النص. مع سهم في الآخر: الشريط بيقول
+/// «ده بانر»، والسهم بيقول «بيفتح حاجة».
 class _YoutubeCard extends StatelessWidget {
   const _YoutubeCard({required this.onOpen});
 
@@ -315,39 +317,54 @@ class _YoutubeCard extends StatelessWidget {
         onTap: onOpen,
         borderRadius: BorderRadius.circular(16),
         child: Container(
-          padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
+          clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
-            color: SafiColors.gold.withValues(alpha: 0.08),
+            color: SafiColors.gold.withValues(alpha: 0.06),
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: SafiColors.gold.withValues(alpha: 0.35)),
+            border: Border.all(color: SafiColors.gold.withValues(alpha: 0.22)),
           ),
           child: Row(
             children: [
-              Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: SafiColors.goldDim,
-                  borderRadius: BorderRadius.circular(11),
-                ),
-                child: const Icon(Icons.smart_display_rounded, size: 18, color: SafiColors.gold),
-              ),
-              const SizedBox(width: 10),
+              // الشريط الدهبي: أول حاجة في اتجاه القراءة.
+              Container(width: 3, height: 62, color: SafiColors.gold),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('نزّل من يوتيوب مباشرة',
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
-                    const SizedBox(height: 3),
-                    Text('قناة أو قائمة تشغيل — اختار اللي انت عايزه',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: SafiText.meta.copyWith(fontSize: 9.5)),
-                  ],
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 36,
+                        height: 36,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: SafiColors.gold.withValues(alpha: 0.16),
+                        ),
+                        child: const Icon(Icons.playlist_add_rounded, size: 19, color: SafiColors.gold),
+                      ),
+                      const SizedBox(width: 11),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('اختار فيديوهات من قائمة تشغيل',
+                                style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: SafiColors.text)),
+                            const SizedBox(height: 3),
+                            Text('قناة أو قائمة تشغيل — اختار اللي انت عايزه',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: SafiText.meta.copyWith(fontSize: 9.5)),
+                          ],
+                        ),
+                      ),
+                      const Icon(Icons.chevron_left_rounded, size: 18, color: SafiColors.gold),
+                    ],
+                  ),
                 ),
               ),
-              const Icon(Icons.chevron_left_rounded, size: 18, color: SafiColors.gold),
             ],
           ),
         ),

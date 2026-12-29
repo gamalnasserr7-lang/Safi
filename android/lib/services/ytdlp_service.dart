@@ -638,6 +638,7 @@ class YtdlpService {
           audioQuality: map['audioQuality'] as String?,
           hasAudio: map['hasAudio'] == true,
           playUrl: (map['playUrl'] as String?)?.isEmpty == true ? null : map['playUrl'] as String?,
+          codec: (map['vcodec'] ?? map['codec'] ?? '').toString(),
         ),
       );
     }

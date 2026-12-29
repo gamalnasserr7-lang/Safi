@@ -1545,7 +1545,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   DateTime? _lastRetryAt;
 
   /// رابط تشغيل مبكّر من InnerTube، مع ترجماته. null معناها «استنى المحرك».
-  Future<({String url, String label, List<SubtitleTrack> subtitles})?> _earlyStreamFor(
+  Future<({String url, String label, List<SubtitleTrack> subtitles, String codec})?> _earlyStreamFor(
     String videoId,
   ) async {
     try {
@@ -1557,6 +1557,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         // فاضي للمانيفست: مفيش جودة نعرضها، ومابنخترعش كلمة.
         label: player?.streamLabel ?? '',
         subtitles: player?.subtitles ?? const <SubtitleTrack>[],
+        codec: player?.streamCodec ?? '',
       );
     } catch (_) {
       // InnerTube فشل: مش مشكلة، المحرك هو المسار الأساسي أصلًا.
@@ -1643,6 +1644,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
           early.url,
           subtitles: early.subtitles,
           quality: early.label,
+          codec: early.codec,
         );
       }
     }

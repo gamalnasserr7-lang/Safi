@@ -16,6 +16,7 @@ class FormatOption {
     this.audioQuality,
     this.hasAudio = false,
     this.playUrl,
+    this.codec = '',
   });
 
   final String id;
@@ -35,6 +36,12 @@ class FormatOption {
   /// بينتهي بعد ساعات، فمش بيتحفظ ولا بيتخزن.
   final String? playUrl;
 
+  /// كوديك الفيديو: avc1 (H.264) أو vp9 أو av01. فاضي لو مش معروف.
+  ///
+  /// ليه: أجهزة كتير مابتقدرش تفك av01، والمشغّل بيفشل بعد ما التحميل
+  /// بينجح. الاختيار بقى بيفضّل H.264، والسطر في الأثر بيقول الكوديك.
+  final String codec;
+
   /// قراءة خيار جودة من حدث المحرك (تحديث القايمة بعد الفحص الأول).
   factory FormatOption.fromMap(Map<String, dynamic> map) => FormatOption(
         id: map['id'] as String? ?? '',
@@ -48,6 +55,7 @@ class FormatOption {
         audioQuality: map['audioQuality'] as String?,
         hasAudio: map['hasAudio'] == true,
         playUrl: (map['playUrl'] as String?)?.isEmpty == true ? null : map['playUrl'] as String?,
+        codec: (map['codec'] ?? map['vcodec'] ?? '').toString(),
       );
 }
 

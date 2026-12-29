@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'dart:convert';
 
 /// فشل جلب ملف الترجمة من مصدر مش يوتيوب (فيسبوك وغيره).
@@ -16,12 +18,17 @@ class SubtitleTrack {
     this.url,
     this.translatable = false,
     this.translateTo,
+    this.filePath,
   });
 
   final String code;
   final String name;
   final bool auto;
   final String? url;
+
+  /// ترجمة على الجهاز جنب الفيديو (ملف .vtt أو .srt). بتتقري من الملف
+  /// مباشرة بدل ما تتنزّل من رابط.
+  final String? filePath;
 
   /// يوتيوب بيقول إن اللغة دي ينفع تترجم منها. من غير العلم ده مابنطلبش
   /// ترجمة، لأن الطلب بيرجع فاضي أو خطأ.
@@ -31,7 +38,8 @@ class SubtitleTrack {
   final String? translateTo;
 
   /// مفتاح التمييز: نفس اللغة مترجمة ولا لأ.
-  String get id => translateTo == null || translateTo!.isEmpty ? code : '$code>$translateTo';
+  String get id =>
+      translateTo == null || translateTo!.isEmpty ? code : '$code>$translateTo';
 
   String get label {
     final base = subtitleLanguageName(code, name);
@@ -91,15 +99,17 @@ class SubtitleTrack {
   }
 
   factory SubtitleTrack.fromMap(Map<String, dynamic> map) => SubtitleTrack(
-        code: (map['code'] ?? '').toString(),
-        name: (map['name'] ?? map['code'] ?? '').toString(),
-        auto: map['auto'] == true,
-        url: (map['url'] as String?)?.isEmpty == true ? null : map['url'] as String?,
-        translatable: map['translatable'] == true,
-        translateTo: (map['translateTo'] as String?)?.isEmpty == true
-            ? null
-            : map['translateTo'] as String?,
-      );
+    code: (map['code'] ?? '').toString(),
+    name: (map['name'] ?? map['code'] ?? '').toString(),
+    auto: map['auto'] == true,
+    url: (map['url'] as String?)?.isEmpty == true
+        ? null
+        : map['url'] as String?,
+    translatable: map['translatable'] == true,
+    translateTo: (map['translateTo'] as String?)?.isEmpty == true
+        ? null
+        : map['translateTo'] as String?,
+  );
 }
 
 /// اللغات اللي الفيديو عنده فعلًا:
@@ -133,19 +143,22 @@ List<SubtitleTrack> translatedTracks(
   SubtitleTrack base,
   Map<String, String> translationLanguages,
 ) {
-  if (!base.translatable || translationLanguages.isEmpty) return const <SubtitleTrack>[];
+  if (!base.translatable || translationLanguages.isEmpty)
+    return const <SubtitleTrack>[];
   final out = <SubtitleTrack>[];
   for (final entry in translationLanguages.entries) {
     final code = entry.key.trim();
     if (code.isEmpty || code == base.code) continue;
-    out.add(SubtitleTrack(
-      code: base.code,
-      name: base.name,
-      auto: base.auto,
-      url: base.url,
-      translatable: true,
-      translateTo: code,
-    ));
+    out.add(
+      SubtitleTrack(
+        code: base.code,
+        name: base.name,
+        auto: base.auto,
+        url: base.url,
+        translatable: true,
+        translateTo: code,
+      ),
+    );
   }
   return out;
 }
@@ -165,7 +178,8 @@ List<SubtitleTrack> mergeSubtitleSources(
 ) {
   final out = <SubtitleTrack>[...engine];
   final seen = <String>{
-    for (final track in engine) track.code.toLowerCase().split(RegExp(r'[-_]')).first,
+    for (final track in engine)
+      track.code.toLowerCase().split(RegExp(r'[-_]')).first,
   };
   for (final track in innerTube) {
     final url = track.url;
@@ -182,7 +196,14 @@ List<SubtitleTrack> mergeSubtitleSources(
 /// قايمة قصيرة مقصودة: كل لغة زيادة هي صف زيادة في الشيت، واللي بيظهر
 /// لازم ينزل فعلًا. اللي مش موجود في القايمة دي بيوصل من المحرك نفسه لو
 /// الفيديو عنده (يوتيوب بيرجّع الترجمات المترجمة كتركات جاهزة).
-const List<String> subtitleTargetLanguages = <String>['ar', 'en', 'fr', 'de', 'es', 'tr'];
+const List<String> subtitleTargetLanguages = <String>[
+  'ar',
+  'en',
+  'fr',
+  'de',
+  'es',
+  'tr',
+];
 
 /// اللغات المعروضة في الشيت.
 ///
@@ -207,7 +228,8 @@ List<SubtitleTrack> withTranslations(
   }
   if (source == null) return out;
   final present = <String>{
-    for (final track in tracks) track.code.toLowerCase().split(RegExp(r'[-_]')).first,
+    for (final track in tracks)
+      track.code.toLowerCase().split(RegExp(r'[-_]')).first,
   };
   for (final target in targets) {
     final code = target.trim().toLowerCase();
@@ -223,9 +245,14 @@ List<SubtitleTrack> withTranslations(
 /// النسخة القديمة: هدف عربي واحد، والصف المترجم بييجي بعد التركة اللي
 /// اتولد منها. سايبينها زي ما هي عشان اللي بيعتمد عليها مايتغيّرش، والشيت
 /// بقى بيستخدم [withTranslations].
-List<SubtitleTrack> withArabicTranslations(List<SubtitleTrack> tracks, {String language = 'ar'}) {
+List<SubtitleTrack> withArabicTranslations(
+  List<SubtitleTrack> tracks, {
+  String language = 'ar',
+}) {
   final out = <SubtitleTrack>[];
-  final hasArabic = tracks.any((track) => track.code.toLowerCase().startsWith(language));
+  final hasArabic = tracks.any(
+    (track) => track.code.toLowerCase().startsWith(language),
+  );
   for (final track in tracks) {
     out.add(track);
     if (hasArabic) continue;
@@ -372,13 +399,20 @@ String _entity(String name) {
 }
 
 Duration? _time(String raw) {
-  final match = RegExp(r'^(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})$').firstMatch(raw);
+  final match = RegExp(
+    r'^(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})$',
+  ).firstMatch(raw);
   if (match == null) return null;
   final hours = int.tryParse(match.group(1) ?? '0') ?? 0;
   final minutes = int.parse(match.group(2)!);
   final seconds = int.parse(match.group(3)!);
   final millis = int.parse(match.group(4)!.padRight(3, '0'));
-  return Duration(hours: hours, minutes: minutes, seconds: seconds, milliseconds: millis);
+  return Duration(
+    hours: hours,
+    minutes: minutes,
+    seconds: seconds,
+    milliseconds: millis,
+  );
 }
 
 /// الترجمة اللي جاية من المحرك مش دايماً WebVTT: الصيغة اللي بتيجي مع
@@ -415,7 +449,11 @@ List<Cue> normalizeCues(List<Cue> cues) {
       continue;
     }
     if (cue.start < previous.end) {
-      final trimmed = Cue(start: previous.start, end: cue.start, text: previous.text);
+      final trimmed = Cue(
+        start: previous.start,
+        end: cue.start,
+        text: previous.text,
+      );
       if (trimmed.end - trimmed.start >= const Duration(milliseconds: 120)) {
         out[out.length - 1] = trimmed;
       } else {
@@ -453,12 +491,16 @@ List<Cue> parseJson3(String raw) {
     }
     final text = _clean(buffer.toString());
     if (text.isEmpty) continue;
-    final durationMs = event['dDurationMs'] is num ? (event['dDurationMs'] as num).toInt() : 0;
-    cues.add(Cue(
-      start: Duration(milliseconds: startMs.toInt()),
-      end: Duration(milliseconds: startMs.toInt() + durationMs),
-      text: text,
-    ));
+    final durationMs = event['dDurationMs'] is num
+        ? (event['dDurationMs'] as num).toInt()
+        : 0;
+    cues.add(
+      Cue(
+        start: Duration(milliseconds: startMs.toInt()),
+        end: Duration(milliseconds: startMs.toInt() + durationMs),
+        text: text,
+      ),
+    );
   }
   // يوتيوب بيبعت `dDurationMs` غايب أو صفر في كتير من أحداث json3، فيطلع
   // السطر بداية ونهاية واحدة (طول صفر). أي مشغّل بيدوّر على الموضع مش
@@ -470,7 +512,9 @@ List<Cue> parseJson3(String raw) {
     final next = i + 1 < cues.length ? cues[i + 1].start : null;
     cues[i] = Cue(
       start: cue.start,
-      end: next != null && next > cue.start ? next : cue.start + const Duration(seconds: 3),
+      end: next != null && next > cue.start
+          ? next
+          : cue.start + const Duration(seconds: 3),
       text: cue.text,
     );
   }
@@ -567,7 +611,8 @@ String? _captionUrlWithFmt(String url, String fmt) {
   final uri = Uri.tryParse(trimmed);
   if (uri == null) return null;
   final host = uri.host.toLowerCase();
-  final isYouTube = host.endsWith('youtube.com') ||
+  final isYouTube =
+      host.endsWith('youtube.com') ||
       host.endsWith('googlevideo.com') ||
       host.endsWith('youtube-nocookie.com');
   final isTimedText = uri.path.contains('/api/timedtext');
@@ -610,7 +655,8 @@ String subtitleNoneText({
   final isYouTube = source.toLowerCase().contains('youtube');
   if (!isYouTube) return 'مفيش ترجمة متاحة للفيديو ده.';
   if (captionsChecked) return 'مفيش ترجمة في الفيديو ده.';
-  if (timedOut || problem) return 'ماعرفتش أجيب ترجمة للفيديو ده دلوقتي. جرّب تاني بعد شوية.';
+  if (timedOut || problem)
+    return 'ماعرفتش أجيب ترجمة للفيديو ده دلوقتي. جرّب تاني بعد شوية.';
   // لسه بندوّر: مفيش رد نهائي، فمش بنقول «مفيش ترجمة» قبل ما نعرف.
   return 'بندوّر على ترجمة…';
 }
@@ -620,9 +666,68 @@ String subtitleNoneText({
 /// يوتيوب: الرد الفاضي من timedtext ليه معنى معروف، فالجملة بتقول إن يوتيوب
 /// مارجّعش الملف. أي مصدر تاني: مساره مختلف ومابنفترضش إن الرد معناه حاجة
 /// عن المصدر، فالجملة محايدة.
-String subtitleFailureText({required bool isYouTube, required bool emptyReply}) {
+String subtitleFailureText({
+  required bool isYouTube,
+  required bool emptyReply,
+}) {
   if (!isYouTube) return subtitleFetchFailedMessage;
   return emptyReply
       ? 'الترجمة دي جت فاضية. جرّب ترجمة تانية.'
       : 'يوتيوب مارجّعش الترجمة دي. جرّب ترجمة تانية.';
+}
+
+/// ملف الترجمة اللي جنب فيديو على الجهاز.
+///
+/// الأول المسار المحفوظ مع العنصر، وبعده أي `.vtt`/`.srt` اسمه زي اسم
+/// الفيديو. من غير ده الملف بيتفتح من غير ترجمة حتى لو الترجمة محفوظة جنبه.
+Future<String?> sidecarFileFor({
+  required String videoPath,
+  String? savedPath,
+}) async {
+  if (savedPath != null && savedPath.isNotEmpty) {
+    if (!savedPath.contains('/')) return savedPath;
+    if (await File(savedPath).exists()) return savedPath;
+  }
+  final video = File(videoPath);
+  final base = video.path.split('/').last;
+  final stem = base.contains('.')
+      ? base.substring(0, base.lastIndexOf('.'))
+      : base;
+  final dir = video.parent;
+  final wanted = <String>[];
+  for (final ext in const <String>['vtt', 'srt']) {
+    wanted.add('$stem.$ext');
+    wanted.add('$stem.ar.$ext');
+    wanted.add('$stem.en.$ext');
+  }
+  for (final name in wanted) {
+    final candidate = File('${dir.path}/$name');
+    if (await candidate.exists()) return candidate.path;
+  }
+  try {
+    final entries = await dir.list().toList();
+    for (final entry in entries) {
+      if (entry is! File) continue;
+      final name = entry.path.split('/').last;
+      if (!name.startsWith('$stem.')) continue;
+      if (!name.endsWith('.vtt') && !name.endsWith('.srt')) continue;
+      return entry.path;
+    }
+  } catch (_) {
+    // المجلد مش مقروء: مفيش ترجمة نلاقيها.
+  }
+  return null;
+}
+
+/// قراءة سطور ترجمة من ملف على الجهاز. null لو الملف مش موجود.
+Future<List<Cue>?> readLocalCues(String path) async {
+  try {
+    final file = File(path);
+    if (!await file.exists()) return null;
+    final text = await file.readAsString();
+    final cues = parseCues(text);
+    return cues;
+  } catch (_) {
+    return null;
+  }
 }

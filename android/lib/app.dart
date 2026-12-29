@@ -114,7 +114,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   Timer? _prefetchTimer;
   String? _lastPrefetched;
 
-  int _tab = 0;
+  /// التاب الحالي كـValueNotifier: تبديل التاب بيعيد بناء الشريط والـIndexedStack
+  /// بس، مش الشاشات التلاتة كلها. قبل كده كل دوسة كانت بتعيد بناء التطبيق.
+  final ValueNotifier<int> _tab = ValueNotifier<int>(0);
   bool _probing = false;
   MediaInfo? _media;
   final ValueNotifier<MediaInfo?> _mediaNotifier = ValueNotifier<MediaInfo?>(
@@ -1164,7 +1166,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     }
 
     var autoRetry = false;
-    setState(() {
+    // تقدّم عادي (نسبة/سرعة/وقت) مش تغيير في حالة التطبيق: بيتكتب في العنصر
+    // وبيبلّغ شاشة التنزيلات بالنوتيفاير، بدل ما يعيد بناء التطبيق كله كل
+    // حدث. تغيير الحالة الحقيقي (خلص/فشل/وقف) لسه بيمشي على setState.
+    void applyProgress() {
       if (status == 'downloading') {
         item.retrying = false;
         item.waitingNetwork = false;
@@ -1249,7 +1254,18 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         item.speedBytesPerSecond = null;
         item.etaSeconds = null;
       }
-    });
+    }
+
+    final progressOnly =
+        status == 'downloading' ||
+        status == 'waitingNetwork' ||
+        status == 'merging' ||
+        status == 'updatingEngine';
+    if (progressOnly) {
+      applyProgress();
+    } else {
+      setState(applyProgress);
+    }
     _downloadTick.value++;
     if (autoRetry) {
       // وقفة قصيرة قبل المحاولة التانية: لو السبب مؤقت (طلب مرفوض، شبكة
@@ -1355,7 +1371,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         _downloads.add(row);
         created.add(row);
       }
-      if (switchTab) _tab = 1;
+      if (switchTab) _tab.value = 1;
     });
     _persistHistory();
     _pumpQueue();
@@ -1391,7 +1407,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
             activeCount: _downloads.where((item) => item.isActive).length,
             onChanged: (index) {
               Navigator.of(routeContext).maybePop();
-              setState(() => _tab = index);
+              _tab.value = index;
             },
           ),
         ),
@@ -1413,7 +1429,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
           onRemember: _rememberChannel,
           onOpenQueue: () {
             Navigator.of(routeContext).maybePop();
-            setState(() => _tab = 1);
+            _tab.value = 1;
           },
         ),
       ),
@@ -2529,6 +2545,11 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       _snack('الملف مش موجود على الجهاز، يمكن اتمسح.');
       return;
     }
+    // ترجمة جنب الملف: اللي اتحفظ مع التنزيل، وإلا ملف .vtt/.srt جنبه.
+    final sidecar = await sidecarFileFor(
+      videoPath: path,
+      savedPath: item.subtitlePath,
+    );
     if (!mounted) return;
     Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -2538,6 +2559,11 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
           quality: item.label,
           isLocal: true,
           visitorData: _innerTube.visitorData,
+          subtitles: sidecar == null
+              ? const <SubtitleTrack>[]
+              : <SubtitleTrack>[
+                  SubtitleTrack(code: 'ar', name: 'ترجمة', filePath: sidecar),
+                ],
         ),
       ),
     );
@@ -2908,10 +2934,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   void _handleRoute(String route) {
     final tab = UpdateRoute.tabFor(route);
     if (tab == null || !mounted) return;
-    setState(() {
-      _tab = tab;
-      if (UpdateRoute.focusesUpdate(route)) _updateFocusToken++;
-    });
+    _tab.value = tab;
+    if (UpdateRoute.focusesUpdate(route)) setState(() => _updateFocusToken++);
   }
 
   /// تنزيل نسخة التحديث وتثبيتها.
@@ -3102,136 +3126,142 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// جسم التطبيق. مطلوب لوحده عشان شاشة التمويه تبنيه ورا الـblur.
   Widget _shell() {
     final activeCount = _downloads.where((item) => item.isActive).length;
+    // الشاشات بتتبني مرة واحدة لكل بناء للتطبيق، وتبديل التاب بيغيّر
+    // الفهرس بس. Flutter بيتخطى إعادة بناء الابن اللي ويدجته هي هي، فالدوسة
+    // على تاب مابتعيدش بناء التلات شاشات زي الأول.
+    final screens = <Widget>[
+      HomeScreen(
+        folders: _folders,
+        mediaUrl: _lastUrl,
+        clipboardOffer: _clipboardOffer,
+        onUseClipboard: () {
+          final offer = _clipboardOffer;
+          setState(() => _clipboardOffer = null);
+          if (offer != null) {
+            _returnHome();
+            _setUrl(offer);
+            _showInBox(offer);
+            _probe(offer);
+          }
+        },
+        onDismissClipboard: () => setState(() => _clipboardOffer = null),
+        media: _media,
+        probing: _probing,
+        error: _error,
+        onRetryError: _retryErrorProbe,
+        onUrlChanged: _setUrl,
+        onFetch: _submit,
+        onStartDownload: _startDownload,
+        folder: _folder,
+        onFolderTap: () => setState(() => _folder = 'Download/Safi'),
+        onOpenDownloads: () => _tab.value = 1,
+        isDemo: _service.isDemo,
+        onOpenSite: _openSite,
+        onAudioMode: () => _openQualitySheet(preferAudio: true),
+        // زرار الجودة بيفحص الأول: الشيت بيتفتح على جودات حقيقية،
+        // مش على هيكل متحرك من غير أي فحص شغّال.
+        onChooseQuality: _chooseQualityFromCard,
+        onOpenBrowser: () => _openBrowser(),
+        updateAvailable:
+            _updateStatus == UpdateCheckStatus.available && _updateInfo != null,
+        updateVersion: _updateInfo?.versionCode.toString(),
+        onUpdate: _installUpdate,
+        onOpenSettings: () {
+          _tab.value = 2;
+          setState(() => _updateFocusToken++);
+        },
+        onSearch: () => setState(() {
+          _media = null;
+          _mediaNotifier.value = null;
+          _error = null;
+          _searchResults = <SearchResult>[];
+        }),
+        searching: _searching,
+        searchResults: _searchResults,
+        searchQuery: _searchQuery,
+        onYoutubeTab: _focusSearch,
+        searchFocus: _searchFocus,
+        searchText: _searchText,
+        onPickResult: _playResult,
+        onDownloadResult: _downloadResult,
+        busyResultId: _busyResultId,
+        onLoadMore: _loadMoreResults,
+        loadingMore: _searchMore,
+        resultsDone: _searchDone,
+        onOpenYoutube: _openYoutube,
+        onPlayMedia: _playMedia,
+        onPrepareWatch: prepareForWatch,
+      ),
+      ValueListenableBuilder<int>(
+        valueListenable: _downloadTick,
+        builder: (context, _, __) => DownloadsScreen(
+          folders: _folders,
+          items: _sortedDownloads,
+          onCancel: _cancelDownload,
+          onRemove: _removeDownload,
+          onRetry: _retry,
+          onOpen: _openItem,
+          onOpenExternal: _openItemExternally,
+          onShare: _shareItem,
+          onOpenFolder: _openFolder,
+          onPause: _pauseDownload,
+          onResume: _resumeDownload,
+          onMoveUp: (item) => _moveQueued(item, -1),
+          onMoveDown: (item) => _moveQueued(item, 1),
+          onSubtitle: _pickSubtitleFor,
+          canMoveUp: (item) => _queue.canMoveUp(_downloads, item),
+          canMoveDown: (item) => _queue.canMoveDown(_downloads, item),
+        ),
+      ),
+      SettingsScreen(
+        folders: _folders,
+        wifiOnly: _wifiOnly,
+        defaultQuality: _defaultQuality,
+        concurrency: _concurrency,
+        onConcurrency: _setConcurrency,
+        onWifiOnly: (value) {
+          setState(() => _wifiOnly = value);
+          _persistSettings();
+        },
+        clipboardDetection: _clipboardDetection,
+        onClipboardDetection: (value) {
+          setState(() => _clipboardDetection = value);
+          _persistSettings();
+        },
+        engine: _engine,
+        appVersion: _appVersion,
+        updateFocusToken: _updateFocusToken,
+        updateStatus: _updateStatus,
+        updateInfo: _updateInfo,
+        updateError: _updateError,
+        installingUpdate: _installingUpdate,
+        updateProgress: _updateProgress,
+        installerPending: _installerPending,
+        onInstallUpdate: _installUpdate,
+        installStage: _installStage,
+        installError: _installError,
+        onResumeInstall: _resumeInstall,
+        onOpenAdmin: _openAdmin,
+        engineVersion: _engineVersion,
+        engineUpdatedAt: _engineUpdatedAt,
+        updatingEngine: _updatingEngine,
+        onUpdateEngine: _updateEngine,
+        onDefaultQuality: (value) {
+          setState(() => _defaultQuality = value);
+          _persistSettings();
+        },
+        onClearHistory: _clearHistory,
+      ),
+    ];
     return Scaffold(
       body: SafeArea(
         bottom: false,
         child: Stack(
           children: [
-            IndexedStack(
-              index: _tab,
-              children: [
-                HomeScreen(
-                  folders: _folders,
-                  mediaUrl: _lastUrl,
-                  clipboardOffer: _clipboardOffer,
-                  onUseClipboard: () {
-                    final offer = _clipboardOffer;
-                    setState(() => _clipboardOffer = null);
-                    if (offer != null) {
-                      _returnHome();
-                      _setUrl(offer);
-                      _showInBox(offer);
-                      _probe(offer);
-                    }
-                  },
-                  onDismissClipboard: () =>
-                      setState(() => _clipboardOffer = null),
-                  media: _media,
-                  probing: _probing,
-                  error: _error,
-                  onRetryError: _retryErrorProbe,
-                  onUrlChanged: _setUrl,
-                  onFetch: _submit,
-                  onStartDownload: _startDownload,
-                  folder: _folder,
-                  onFolderTap: () => setState(() => _folder = 'Download/Safi'),
-                  onOpenDownloads: () => setState(() => _tab = 1),
-                  isDemo: _service.isDemo,
-                  onOpenSite: _openSite,
-                  onAudioMode: () => _openQualitySheet(preferAudio: true),
-                  // زرار الجودة بيفحص الأول: الشيت بيتفتح على جودات حقيقية،
-                  // مش على هيكل متحرك من غير أي فحص شغّال.
-                  onChooseQuality: _chooseQualityFromCard,
-                  onOpenBrowser: () => _openBrowser(),
-                  updateAvailable:
-                      _updateStatus == UpdateCheckStatus.available &&
-                      _updateInfo != null,
-                  updateVersion: _updateInfo?.versionCode.toString(),
-                  onUpdate: _installUpdate,
-                  onOpenSettings: () => setState(() {
-                    _tab = 2;
-                    _updateFocusToken++;
-                  }),
-                  onSearch: () => setState(() {
-                    _media = null;
-                    _mediaNotifier.value = null;
-                    _error = null;
-                    _searchResults = <SearchResult>[];
-                  }),
-                  searching: _searching,
-                  searchResults: _searchResults,
-                  searchQuery: _searchQuery,
-                  onYoutubeTab: _focusSearch,
-                  searchFocus: _searchFocus,
-                  searchText: _searchText,
-                  onPickResult: _playResult,
-                  onDownloadResult: _downloadResult,
-                  busyResultId: _busyResultId,
-                  onLoadMore: _loadMoreResults,
-                  loadingMore: _searchMore,
-                  resultsDone: _searchDone,
-                  onOpenYoutube: _openYoutube,
-                  onPlayMedia: _playMedia,
-                  onPrepareWatch: prepareForWatch,
-                ),
-                DownloadsScreen(
-                  folders: _folders,
-                  items: _sortedDownloads,
-                  onCancel: _cancelDownload,
-                  onRemove: _removeDownload,
-                  onRetry: _retry,
-                  onOpen: _openItem,
-                  onOpenExternal: _openItemExternally,
-                  onShare: _shareItem,
-                  onOpenFolder: _openFolder,
-                  onPause: _pauseDownload,
-                  onResume: _resumeDownload,
-                  onMoveUp: (item) => _moveQueued(item, -1),
-                  onMoveDown: (item) => _moveQueued(item, 1),
-                  onSubtitle: _pickSubtitleFor,
-                  canMoveUp: (item) => _queue.canMoveUp(_downloads, item),
-                  canMoveDown: (item) => _queue.canMoveDown(_downloads, item),
-                ),
-                SettingsScreen(
-                  folders: _folders,
-                  wifiOnly: _wifiOnly,
-                  defaultQuality: _defaultQuality,
-                  concurrency: _concurrency,
-                  onConcurrency: _setConcurrency,
-                  onWifiOnly: (value) {
-                    setState(() => _wifiOnly = value);
-                    _persistSettings();
-                  },
-                  clipboardDetection: _clipboardDetection,
-                  onClipboardDetection: (value) {
-                    setState(() => _clipboardDetection = value);
-                    _persistSettings();
-                  },
-                  engine: _engine,
-                  appVersion: _appVersion,
-                  updateFocusToken: _updateFocusToken,
-                  updateStatus: _updateStatus,
-                  updateInfo: _updateInfo,
-                  updateError: _updateError,
-                  installingUpdate: _installingUpdate,
-                  updateProgress: _updateProgress,
-                  installerPending: _installerPending,
-                  onInstallUpdate: _installUpdate,
-                  installStage: _installStage,
-                  installError: _installError,
-                  onResumeInstall: _resumeInstall,
-                  onOpenAdmin: _openAdmin,
-                  engineVersion: _engineVersion,
-                  engineUpdatedAt: _engineUpdatedAt,
-                  updatingEngine: _updatingEngine,
-                  onUpdateEngine: _updateEngine,
-                  onDefaultQuality: (value) {
-                    setState(() => _defaultQuality = value);
-                    _persistSettings();
-                  },
-                  onClearHistory: _clearHistory,
-                ),
-              ],
+            ValueListenableBuilder<int>(
+              valueListenable: _tab,
+              builder: (context, index, _) =>
+                  IndexedStack(index: index, children: screens),
             ),
             // انتظار البحث أو تحويل الرابط: بلوك مموّه في نص الشاشة،
             // بيقفل لوحده أول ما الإجابة توصل أو الطلب يفشل برسالته.
@@ -3245,10 +3275,13 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
           ],
         ),
       ),
-      bottomNavigationBar: SafiBottomNav(
-        index: _tab,
-        activeCount: activeCount,
-        onChanged: (index) => setState(() => _tab = index),
+      bottomNavigationBar: ValueListenableBuilder<int>(
+        valueListenable: _tab,
+        builder: (context, index, _) => SafiBottomNav(
+          index: index,
+          activeCount: activeCount,
+          onChanged: (next) => _tab.value = next,
+        ),
       ),
     );
   }

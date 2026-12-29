@@ -143,7 +143,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   String? _resolvedQuality;
 
   String get _playUrl => _resolvedUrl ?? widget.url;
-  bool get _playIsLocal => _resolvedUrl == null ? widget.isLocal : _resolvedLocal;
+  bool get _playIsLocal =>
+      _resolvedUrl == null ? widget.isLocal : _resolvedLocal;
   List<SubtitleTrack> get _subtitles =>
       widget.subtitles.isNotEmpty ? widget.subtitles : _resolvedSubtitles;
   String? get _quality => widget.quality ?? _resolvedQuality;
@@ -169,11 +170,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
       refreshUrl: widget.onRefreshStream == null
           ? null
           : () => widget.onRefreshStream!(
-                preferClients: _playClientSet.isEmpty
-                    ? null
-                    : alternativeClientsFor(_playClientSet),
-              ),
-      factoryForUrl: (url) => () => _VideoHandle(VideoPlayerController.networkUrl(Uri.parse(url))),
+              preferClients: _playClientSet.isEmpty
+                  ? null
+                  : alternativeClientsFor(_playClientSet),
+            ),
+      factoryForUrl: (url) =>
+          () => _VideoHandle(VideoPlayerController.networkUrl(Uri.parse(url))),
       current: () => _handle,
       adopt: _adopt,
       isAlive: () => mounted,
@@ -187,6 +189,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
     } else {
       _open();
     }
+    // ترجمة واحدة على الجهاز جنب الفيديو: بتتفتح لوحدها. المستخدم مش
+    // محتاج يدوّر عليها في قايمة عشان يشوف النص اللي نزّله.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _autoPickLocalTrack();
+    });
+  }
+
+  void _autoPickLocalTrack() {
+    if (_track != null) return;
+    final local = widget.subtitles.where(
+      (track) => track.filePath?.isNotEmpty == true,
+    );
+    if (local.length != 1) return;
+    unawaited(_pickTrack(local.first));
   }
 
   /// الشاشة بقت مفتوحة خلاص: بنحل الرابط في الخلفية، والمستخدم شايف العنوان
@@ -205,7 +221,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     setState(() => _resolving = false);
     final resolved = target;
     if (resolved == null || resolved.url.trim().isEmpty) {
-      setState(() => _error = 'مش عارف أشغّل الفيديو ده دلوقتي. نزّله وشوفه من المكتبة.');
+      setState(
+        () =>
+            _error = 'مش عارف أشغّل الفيديو ده دلوقتي. نزّله وشوفه من المكتبة.',
+      );
       return;
     }
     setState(() {
@@ -220,7 +239,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       PlayTrace.instance.log(
         'STREAM_URL_ORIGIN',
         fields: <String, String>{
-          'clients': resolved.clientSet.isEmpty ? 'unknown' : resolved.clientSet,
+          'clients': resolved.clientSet.isEmpty
+              ? 'unknown'
+              : resolved.clientSet,
         },
       );
     }
@@ -231,14 +252,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // رابط مش صالح مايتسلّمناش للمشغّل أصلًا: رسالة واضحة بدل استثناء
     // من داخل ExoPlayer.
     if (!_playIsLocal && !UrlValidator.isPlayableStream(_playUrl)) {
-      setState(() => _error = 'مش عارف أشغّل الفيديو ده دلوقتي. نزّله وشوفه من المكتبة.');
+      setState(
+        () =>
+            _error = 'مش عارف أشغّل الفيديو ده دلوقتي. نزّله وشوفه من المكتبة.',
+      );
       return;
     }
     // مشغّل قديم لسه موجود؟ بيتقفل قبل ما نعمل واحد جديد: مشغّلين على نفس
     // السطح = فشل مضمون.
     await _disposeControllerQuietly(_controller);
     final trace = PlayTrace.instance;
-    trace.log('PLAYER_CREATE_BEGIN', fields: <String, String>{'local': _playIsLocal ? '1' : '0'});
+    trace.log(
+      'PLAYER_CREATE_BEGIN',
+      fields: <String, String>{'local': _playIsLocal ? '1' : '0'},
+    );
     final controller = _playIsLocal
         ? VideoPlayerController.file(File(_playUrl))
         : VideoPlayerController.networkUrl(Uri.parse(_playUrl));
@@ -278,7 +305,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       // رفض رابط الميديا (403/410/توكن) بيتسجل بسطر مميز: مش نفس فشل
       // التجهيز ولا نفس انتهاء الرابط، ولازم يبان لوحده في التقرير.
       final raw = e.toString();
-      if (raw.contains('403') || raw.toLowerCase().contains('token') || raw.contains('410')) {
+      if (raw.contains('403') ||
+          raw.toLowerCase().contains('token') ||
+          raw.contains('410')) {
         PlayTrace.instance.log(
           'PLAYBACK_TOKEN_BLOCKED',
           fields: <String, String>{
@@ -312,7 +341,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     String message;
     if (error == null) {
       final fromValue = controller.value.errorDescription;
-      message = fromValue == null || fromValue.isEmpty ? '-' : redactText(fromValue);
+      message = fromValue == null || fromValue.isEmpty
+          ? '-'
+          : redactText(fromValue);
     } else {
       message = describePlayerError(error);
     }
@@ -341,7 +372,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   /// بيتخلص من مشغّل من غير ما يرمي: التخلص نفسه مايفشّلش الشاشة.
-  Future<void> _disposeControllerQuietly(VideoPlayerController? controller) async {
+  Future<void> _disposeControllerQuietly(
+    VideoPlayerController? controller,
+  ) async {
     if (controller == null) return;
     try {
       controller.removeListener(_onPlayerValue);
@@ -372,7 +405,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (!mounted || controller == null) return;
     final value = controller.value;
     if (!value.isInitialized) return;
-    final buffering = value.isBuffering ||
+    final buffering =
+        value.isBuffering ||
         (!value.isPlaying && !value.hasError && !value.isCompleted && _ready);
     if (buffering != _buffering) {
       PlayTrace.instance.log(buffering ? 'BUFFERING_BEGIN' : 'BUFFERING_END');
@@ -385,11 +419,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // و`video_player_android` 2.13.0 مابيوصّلهاش (المستمع بتاعه فيه
     // onPlaybackStateChanged وonIsPlayingChanged وبس). فالقياس ده مسجّل
     // كـ«أول تكّة موضع»، ومفيش FIRST_FRAME هنا.
-    if (!_firstPositionTick && value.isPlaying && value.position > Duration.zero) {
+    if (!_firstPositionTick &&
+        value.isPlaying &&
+        value.position > Duration.zero) {
       _firstPositionTick = true;
       PlayTrace.instance.log(
         'FIRST_POSITION_TICK',
-        fields: <String, String>{'source': 'position_tick', 'ms_pos': '${value.position.inMilliseconds}'},
+        fields: <String, String>{
+          'source': 'position_tick',
+          'ms_pos': '${value.position.inMilliseconds}',
+        },
       );
     }
     if (value.hasError) {
@@ -401,7 +440,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
           'stage': _ready ? 'playing' : 'init',
         },
       );
-      _lastFailure = classifyPlaybackError(value.errorDescription ?? 'player_error');
+      _lastFailure = classifyPlaybackError(
+        value.errorDescription ?? 'player_error',
+      );
       setState(() {
         _buffering = true;
         _stalled = true;
@@ -429,7 +470,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       setState(() {
         _stalled = false;
         _buffering = false;
-        _error = 'النت قطع والفيديو وقف. جرّب تشغّله تاني، أو نزّله وشوفه من المكتبة.';
+        _error =
+            'النت قطع والفيديو وقف. جرّب تشغّله تاني، أو نزّله وشوفه من المكتبة.';
       });
     }
   }
@@ -459,6 +501,25 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _trackError = null;
     });
     if (track == null) return;
+    // ترجمة على الجهاز: بتتقري من الملف نفسه، مفيش شبكة ومفيش رابط.
+    final localFile = track.filePath;
+    if (localFile != null && localFile.isNotEmpty) {
+      setState(() => _loadingTrack = true);
+      final cues = await readLocalCues(localFile);
+      if (!mounted) return;
+      setState(() {
+        _loadingTrack = false;
+        if (cues == null) {
+          _trackError = 'مش قادر أقرا ملف الترجمة اللي جنب الفيديو.';
+        } else {
+          _cues = cues;
+          if (cues.isEmpty) {
+            _trackError = 'ملف الترجمة اللي جنب الفيديو مفيهوش سطور.';
+          }
+        }
+      });
+      return;
+    }
     final url = track.url;
     if (url == null || url.isEmpty) {
       setState(() => _trackError = 'الترجمة دي مش موجودة كملف.');
@@ -468,11 +529,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // الكلاينت بيتقفل على كل المسارات: نجاح، فشل، أو خروج من الشاشة.
     final client = HttpClient();
     final trace = DiscoveryTrace.instance;
-    trace.begin('subtitle', videoHash: PlayTrace.hashVideo(widget.url), source: 'player_track');
-    trace.log('subtitle', 'SUBTITLE_TRACK_FETCH_BEGIN', fields: <String, String>{
-      'lang': track.code,
-      'has_url': '1',
-    });
+    trace.begin(
+      'subtitle',
+      videoHash: PlayTrace.hashVideo(widget.url),
+      source: 'player_track',
+    );
+    trace.log(
+      'subtitle',
+      'SUBTITLE_TRACK_FETCH_BEGIN',
+      fields: <String, String>{'lang': track.code, 'has_url': '1'},
+    );
     try {
       // بنجرّب الصيغ بالترتيب (json3 → vtt → الرابط زي ما هو): يوتيوب بيرد
       // ٢٠٠ بجسم فاضي لصيغة وبيشتغل على التانية.
@@ -496,11 +562,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
         cues = parseCues(text);
         if (status == 200 && cues.isNotEmpty) break;
       }
-      trace.log('subtitle', 'SUBTITLE_TRACK_FETCH_END', fields: <String, String>{
-        'status': '$status',
-        'bytes': '$bytes',
-        'cues': '${cues.length}',
-      });
+      trace.log(
+        'subtitle',
+        'SUBTITLE_TRACK_FETCH_END',
+        fields: <String, String>{
+          'status': '$status',
+          'bytes': '$bytes',
+          'cues': '${cues.length}',
+        },
+      );
       if (!mounted) return;
       setState(() {
         _cues = cues;
@@ -508,13 +578,23 @@ class _PlayerScreenState extends State<PlayerScreen> {
         // قبل كده كان الفشل بيسكت: رد فاضي أو مش 200 كان بيسيب الشاشة من غير
         // ترجمة ومن غير أي كلمة، والمستخدم يفتكر إن الترجمات مش شغالة.
         if (status != 200) {
-          _trackError = subtitleFailureText(isYouTube: widget.isYouTube, emptyReply: false);
+          _trackError = subtitleFailureText(
+            isYouTube: widget.isYouTube,
+            emptyReply: false,
+          );
         } else if (cues.isEmpty) {
-          _trackError = subtitleFailureText(isYouTube: widget.isYouTube, emptyReply: true);
+          _trackError = subtitleFailureText(
+            isYouTube: widget.isYouTube,
+            emptyReply: true,
+          );
         }
       });
     } catch (_) {
-      trace.log('subtitle', 'SUBTITLE_TRACK_FETCH_END', fields: <String, String>{'status': 'error'});
+      trace.log(
+        'subtitle',
+        'SUBTITLE_TRACK_FETCH_END',
+        fields: <String, String>{'status': 'error'},
+      );
       if (!mounted) return;
       setState(() {
         _loadingTrack = false;
@@ -544,7 +624,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
               padding: EdgeInsets.fromLTRB(18, 16, 18, 8),
               child: Align(
                 alignment: Alignment.centerRight,
-                child: Text('الترجمة', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
+                child: Text(
+                  'الترجمة',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+                ),
               ),
             ),
             ListTile(
@@ -627,7 +710,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
         },
         onClose: () => Navigator.of(context).pop(),
         video: _ready && controller != null
-            ? AspectRatio(aspectRatio: controller.value.aspectRatio, child: VideoPlayer(controller))
+            ? AspectRatio(
+                aspectRatio: controller.value.aspectRatio,
+                child: VideoPlayer(controller),
+              )
             : null,
       ),
     );
@@ -742,7 +828,11 @@ class PlayerView extends StatelessWidget {
         SizedBox(height: 10),
         Text(
           'بنجهّز الفيديو…',
-          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: SafiColors.text),
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            color: SafiColors.text,
+          ),
         ),
       ],
     );
@@ -764,22 +854,32 @@ class PlayerView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final total = duration.inMilliseconds == 0 ? 1.0 : duration.inMilliseconds.toDouble();
+    final total = duration.inMilliseconds == 0
+        ? 1.0
+        : duration.inMilliseconds.toDouble();
     final progress = (position.inMilliseconds / total).clamp(0.0, 1.0);
     return SafeArea(
       child: Stack(
         children: [
           Center(
-            child: video ??
+            child:
+                video ??
                 (error != null
                     ? Padding(
                         padding: const EdgeInsets.all(24),
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text(error!, textAlign: TextAlign.center, style: SafiText.label),
+                            Text(
+                              error!,
+                              textAlign: TextAlign.center,
+                              style: SafiText.label,
+                            ),
                             const SizedBox(height: 12),
-                            TextButton(onPressed: onClose, child: const Text('رجوع')),
+                            TextButton(
+                              onPressed: onClose,
+                              child: const Text('رجوع'),
+                            ),
                           ],
                         ),
                       )
@@ -801,7 +901,9 @@ class PlayerView extends StatelessWidget {
                         const BusyEmoji(size: 34),
                         const SizedBox(height: 8),
                         Text(
-                          stalled ? 'النت قطع، بنحاول نرجّع الفيديو…' : 'بنستنى النت…',
+                          stalled
+                              ? 'النت قطع، بنحاول نرجّع الفيديو…'
+                              : 'بنستنى النت…',
                           style: const TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
@@ -821,7 +923,10 @@ class PlayerView extends StatelessWidget {
               bottom: ready ? 96 : 40,
               child: Center(
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
                   decoration: BoxDecoration(
                     color: Colors.black.withValues(alpha: 0.72),
                     borderRadius: BorderRadius.circular(8),
@@ -873,15 +978,22 @@ class PlayerView extends StatelessWidget {
                   SliderTheme(
                     data: SliderTheme.of(context).copyWith(
                       trackHeight: 3,
-                      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-                      overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+                      thumbShape: const RoundSliderThumbShape(
+                        enabledThumbRadius: 6,
+                      ),
+                      overlayShape: const RoundSliderOverlayShape(
+                        overlayRadius: 12,
+                      ),
                       activeTrackColor: SafiColors.gold,
                       inactiveTrackColor: Colors.white24,
                       thumbColor: SafiColors.gold,
                     ),
-                    child: Slider(value: progress, onChanged: (value) {
-                      onSeek(Duration(milliseconds: (value * total).round()));
-                    }),
+                    child: Slider(
+                      value: progress,
+                      onChanged: (value) {
+                        onSeek(Duration(milliseconds: (value * total).round()));
+                      },
+                    ),
                   ),
                   Row(
                     children: [
@@ -895,16 +1007,25 @@ class PlayerView extends StatelessWidget {
                       if (hasTracks)
                         TextButton.icon(
                           onPressed: onPickTracks,
-                          icon: const Icon(Icons.subtitles_outlined, size: 18, color: SafiColors.gold),
+                          icon: const Icon(
+                            Icons.subtitles_outlined,
+                            size: 18,
+                            color: SafiColors.gold,
+                          ),
                           label: Text(
                             trackLabel ?? 'ترجمة',
-                            style: SafiText.meta.copyWith(color: SafiColors.gold),
+                            style: SafiText.meta.copyWith(
+                              color: SafiColors.gold,
+                            ),
                           ),
                         )
                       else
                         Padding(
                           padding: const EdgeInsets.only(right: 6),
-                          child: Text('الفيديو ده مفيهوش ترجمة.', style: SafiText.meta),
+                          child: Text(
+                            'الفيديو ده مفيهوش ترجمة.',
+                            style: SafiText.meta,
+                          ),
                         ),
                       // سطر فشل الترجمة بياخد المساحة الفاضية كلها: الجملة
                       // في سطر أو اتنين، وزرار «جرّب تاني» جنبها. قبل كده كان
@@ -925,7 +1046,9 @@ class PlayerView extends StatelessWidget {
                                 onPressed: onRetryTrack,
                                 child: Text(
                                   'جرّب تاني',
-                                  style: SafiText.meta.copyWith(color: SafiColors.gold),
+                                  style: SafiText.meta.copyWith(
+                                    color: SafiColors.gold,
+                                  ),
                                 ),
                               ),
                             ],
@@ -933,7 +1056,8 @@ class PlayerView extends StatelessWidget {
                         )
                       else ...[
                         const Spacer(),
-                        if (loadingTrack) Text('بيحمّل الترجمة…', style: SafiText.meta),
+                        if (loadingTrack)
+                          Text('بيحمّل الترجمة…', style: SafiText.meta),
                       ],
                     ],
                   ),

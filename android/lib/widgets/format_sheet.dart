@@ -33,19 +33,28 @@ Future<void> showFormatSheet({
     List<DownloadOption> extras,
     SubtitleTrack? subtitle, {
     bool embedSubtitle,
-  }) onStart,
+  })
+  onStart,
   bool preferAudio = false,
+
   /// تجهيز نسخة للمشاهدة جوّه التطبيق. بيتبعت الـoption وبيرجع مسار الملف.
-  Future<String> Function(FormatOption option, void Function(double percent) onProgress)?
-      onPrepareWatch,
+  Future<String> Function(
+    FormatOption option,
+    void Function(double percent) onProgress,
+  )?
+  onPrepareWatch,
   ValueListenable<MediaInfo?>? mediaNotifier,
+
   /// الاستخراج لسه شغّال: بنعرض هيكل متحرك بدل ما الشيت يبقى فاضي.
   bool loading = false,
+
   /// رابط الفيديو: خدمة الترجمة بتاخده عشان تجيب اللغات والملف.
   String? videoUrl,
+
   /// خدمة الترجمة: بتتبدّل في الاختبارات.
   TranscriptApi? transcriptApi,
   String? visitorData,
+
   /// صف من InnerTube: بيتشغّل على طول من رابطه، ومفيش له تنزيل.
   Future<void> Function(String url, String label)? onPlayDirect,
 }) {
@@ -68,9 +77,6 @@ Future<void> showFormatSheet({
   // عنده فعلًا، وبتوصل مع الفحص نفسه أو مع حدث التحديث بعده.
   bool subtitleOn = false;
   SubtitleTrack? subtitleChoice;
-  // الترجمة جوّه الفيديو ولا ملف جنبه؟ الافتراضي ملف جنبه: أأمن، ومش بيلمس
-  // الفيديو نفسه.
-  bool embedSubtitle = false;
   // لسه بندوّر على ترجمة؟ البلوك المموّه ظاهر في نص الشاشة لحد ما الإجابة
   // توصل، وبعدها بيقفل لوحده.
   bool checkingSubtitles = false;
@@ -89,11 +95,6 @@ Future<void> showFormatSheet({
   // مفتاح الترجمة: لما يتفتح بنزوّد الشيت لمكانه، فاللغات تبان تحته على طول
   // بدل ما يفضل المستخدم يدوّر عليها بسكرول.
   final switchKey = GlobalKey();
-  // صفّ «جنب الفيديو / جوّه الفيديو»: بنزوّد الشيت لمكانه أول ما يختار لغة،
-  // وبنلمّح عليه لحظة عشان يشوف إن ده السؤال اللي بعده.
-  final embedKey = GlobalKey();
-  bool embedHighlight = false;
-  Timer? embedHighlightTimer;
   // القايمة أطول من الشيت، والسكرول بيسيب صف مقصوص على الحد. عشان مايبقاش
   // شكل قايمة مكسورة، بنخفّف الحد بحجاب ناعم أول ما يبقى فيه حاجة مستخبية.
   final scrollController = ScrollController();
@@ -139,29 +140,6 @@ Future<void> showFormatSheet({
     });
   }
 
-
-  /// بعد اختيار اللغة: بنوّدي المستخدم للسؤال اللي بعده على طول (جنب الفيديو
-  /// ولا جوّه الفيديو)، وبنلمّح على الصفّ لحظة. القايمة نفسها مابتتغيّرش.
-  void _revealEmbedChoice() {
-    if (tab != FormatKind.video) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final anchor = embedKey.currentContext;
-      if (anchor != null) {
-        Scrollable.ensureVisible(
-          anchor,
-          duration: const Duration(milliseconds: 240),
-          curve: Curves.easeOut,
-          alignment: 0.5,
-        );
-      }
-      refresh?.call(() => embedHighlight = true);
-      embedHighlightTimer?.cancel();
-      embedHighlightTimer = Timer(const Duration(milliseconds: 1400), () {
-        refresh?.call(() => embedHighlight = false);
-      });
-    });
-  }
-
   /// بنزوّد الشيت لمكان المفتاح، فاللغات تبان تحته على طول.
   void _scrollToSwitch() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -192,7 +170,7 @@ Future<void> showFormatSheet({
         checkingSubtitles = false;
         captionsTimedOut = false;
         subtitleChoice = null;
-          subtitleProblem = null;
+        subtitleProblem = null;
       });
       return;
     }
@@ -263,7 +241,7 @@ Future<void> showFormatSheet({
         refresh?.call(() {
           checkingSubtitles = false;
           if (known.isNotEmpty) {
-                if (subtitleChoice == null) subtitleChoice = known.first;
+            if (subtitleChoice == null) subtitleChoice = known.first;
           }
         });
         return;
@@ -318,7 +296,8 @@ Future<void> showFormatSheet({
   if (loading) {
     formatTimer = Timer(const Duration(seconds: 45), () {
       refresh?.call(() {
-        if ((mediaNotifier?.value ?? media).formats.isEmpty) formatTimedOut = true;
+        if ((mediaNotifier?.value ?? media).formats.isEmpty)
+          formatTimedOut = true;
       });
     });
   }
@@ -345,7 +324,9 @@ Future<void> showFormatSheet({
             });
           }
           final live = mediaNotifier?.value ?? media;
-          audio = live.formats.where((f) => f.kind == FormatKind.audio).toList();
+          audio = live.formats
+              .where((f) => f.kind == FormatKind.audio)
+              .toList();
           // تاب الفيديو: أربع جودات معروفة بالكتير، جودة واحدة لكل ارتفاع.
           // قبل كده كان بياخد كل صف رجع (عشرين صف، نفس الجودة WEBM وMP4).
           // الجودات اللي هتتعرض: أربع معروفة، وبس اللي ينفع يتنزّل فعلًا
@@ -359,16 +340,26 @@ Future<void> showFormatSheet({
                 : (video.isNotEmpty ? FormatKind.video : FormatKind.audio);
             selected = preferAudio && audio.isNotEmpty
                 ? audio.first
-                : (video.isNotEmpty ? video.first : (audio.isNotEmpty ? audio.first : null));
+                : (video.isNotEmpty
+                      ? video.first
+                      : (audio.isNotEmpty ? audio.first : null));
           } else if (selected == null) {
             // الشيت ممكن يفتح على الهوية قبل الجودات: أول ما توصل، بنختار
             // أول خيار في التاب المفتوح، عشان الزرار مايفضلش ميت.
             selected = tab == FormatKind.audio
-                ? (audio.isNotEmpty ? audio.first : (video.isNotEmpty ? video.first : null))
-                : (video.isNotEmpty ? video.first : (audio.isNotEmpty ? audio.first : null));
-          } else if (!live.formats.any((f) => f.formatId == selected!.formatId && f.kind == selected!.kind)) {
+                ? (audio.isNotEmpty
+                      ? audio.first
+                      : (video.isNotEmpty ? video.first : null))
+                : (video.isNotEmpty
+                      ? video.first
+                      : (audio.isNotEmpty ? audio.first : null));
+          } else if (!live.formats.any(
+            (f) => f.formatId == selected!.formatId && f.kind == selected!.kind,
+          )) {
             // القايمة اتغيّرت: الاختيار القديم مش موجود، فبنختار أول واحد.
-            selected = video.isNotEmpty ? video.first : (audio.isNotEmpty ? audio.first : null);
+            selected = video.isNotEmpty
+                ? video.first
+                : (audio.isNotEmpty ? audio.first : null);
           }
           final limitedNow = live.limited;
           final trimError = trimProblem(
@@ -378,17 +369,21 @@ Future<void> showFormatSheet({
           );
           final fromSeconds = parseMmSs(fromController.text);
           final toSeconds = parseMmSs(toController.text);
-          final trimSummary = fromController.text.trim().isEmpty && toController.text.trim().isEmpty
+          final trimSummary =
+              fromController.text.trim().isEmpty &&
+                  toController.text.trim().isEmpty
               ? 'الفيديو كله'
               : (trimError == null && fromSeconds != null && toSeconds != null
-                  ? '${fromController.text.trim()} إلى ${toController.text.trim()}'
-                  : 'ناقص');
+                    ? '${fromController.text.trim()} إلى ${toController.text.trim()}'
+                    : 'ناقص');
           final shown = tab == FormatKind.audio ? audio : video;
           // المختار لازم يبقى ظاهر دايمًا، حتى لو برّه أول كام صف.
           final head = videoAll ? shown : shown.take(videoShown).toList();
           final visible = <FormatOption>[
             ...head,
-            if (selected != null && !head.any((option) => option.id == selected!.id)) selected!,
+            if (selected != null &&
+                !head.any((option) => option.id == selected!.id))
+              selected!,
           ];
           final moreCount = shown.length - head.length;
           final pending = loading && live.formats.isEmpty && !formatTimedOut;
@@ -405,7 +400,9 @@ Future<void> showFormatSheet({
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
               ),
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(26),
+              ),
               border: Border.all(color: SafiColors.edge),
             ),
             child: SafeArea(
@@ -442,8 +439,11 @@ Future<void> showFormatSheet({
                                 colors: [Color(0xFF2B3A5C), Color(0xFF101521)],
                               ),
                             ),
-                            child: const Icon(Icons.play_arrow_rounded,
-                                size: 20, color: Colors.white70),
+                            child: const Icon(
+                              Icons.play_arrow_rounded,
+                              size: 20,
+                              color: Colors.white70,
+                            ),
                           ),
                           const SizedBox(width: 12),
                           Expanded(
@@ -461,7 +461,10 @@ Future<void> showFormatSheet({
                                 ),
                                 const SizedBox(height: 3),
                                 Text(
-                                  [formatDuration(media.durationSeconds), media.source]
+                                  [
+                                        formatDuration(media.durationSeconds),
+                                        media.source,
+                                      ]
                                       .where((part) => part.isNotEmpty)
                                       .join(' · '),
                                   style: SafiText.meta,
@@ -471,259 +474,321 @@ Future<void> showFormatSheet({
                           ),
                           IconButton(
                             onPressed: () => Navigator.of(context).pop(),
-                            icon: const Icon(Icons.close_rounded, size: 18, color: SafiColors.muted),
+                            icon: const Icon(
+                              Icons.close_rounded,
+                              size: 18,
+                              color: SafiColors.muted,
+                            ),
                           ),
                         ],
                       ),
                     ),
                     ...[
-                    if (hasBoth)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                        child: _ModeSwitch(
-                          audio: tab == FormatKind.audio,
-                          onChanged: (isAudio) => setSheetState(() {
-                            tab = isAudio ? FormatKind.audio : FormatKind.video;
-                            final list = isAudio ? audio : video;
-                            // اختيار افتراضي لأول خيار في التاب اللي اتفتح،
-                            // عشان زرار التأكيد مايبقاش فاضي.
-                            if (list.isNotEmpty &&
-                                (selected == null || selected!.kind != (isAudio ? FormatKind.audio : FormatKind.video))) {
-                              selected = list.first;
-                            }
-                          }),
+                      if (hasBoth)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                          child: _ModeSwitch(
+                            audio: tab == FormatKind.audio,
+                            onChanged: (isAudio) => setSheetState(() {
+                              tab = isAudio
+                                  ? FormatKind.audio
+                                  : FormatKind.video;
+                              final list = isAudio ? audio : video;
+                              // اختيار افتراضي لأول خيار في التاب اللي اتفتح،
+                              // عشان زرار التأكيد مايبقاش فاضي.
+                              if (list.isNotEmpty &&
+                                  (selected == null ||
+                                      selected!.kind !=
+                                          (isAudio
+                                              ? FormatKind.audio
+                                              : FormatKind.video))) {
+                                selected = list.first;
+                              }
+                            }),
+                          ),
                         ),
-                      ),
-                    Flexible(
-                      child: _fadedScroll(
-                        SingleChildScrollView(
-                        controller: scrollController,
-                        // مساحة تحت كفاية إن آخر صف (خيارات جنب/جوّه الفيديو)
-                        // يبان كامل فوق شريط التنزيل الثابت.
-                        padding: const EdgeInsets.fromLTRB(16, 2, 16, 74),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            // لسه بنجهّز: هيكل متحرك مكان صفوف الجودة، بنفس
-                            // مقاساتها عشان مفيش قفزة لما البيانات توصل.
-                            if (pending) const SheetSkeleton(),
-                            for (final option in visible)
-                              _OptionRow(
-                                option: option,
-                                selected: option.id == selected?.id,
-                                onTap: () => setSheetState(() {
-                                  selected = option;
-                                }),
-                              ),
-                            if (shown.length > videoShown)
-                              _ExpandRow(
-                                open: videoAll,
-                                title: 'جودات أقل',
-                                value: videoAll ? 'أقل' : '$moreCount جودة',
-                                onTap: () => setSheetState(() => videoAll = !videoAll),
-                              ),
-                            if (!pending && shown.isEmpty)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(vertical: 18),
-                                child: Text(
-                                  // انتظرنا وملقيناش جودات: دي حالة نهائية
-                                  // بنقولها، مش هياكل فاضية للأبد.
-                                  formatTimedOut && live.formats.isEmpty
-                                      ? tooSlowMessage
-                                      : (tab == FormatKind.audio
-                                          ? 'مفيش صوت منفصل للرابط ده، جرّب تبويب الفيديو.'
-                                          : 'مفيش فيديو للرابط ده، جرّب تبويب الصوت.'),
-                                  textAlign: TextAlign.center,
-                                  style: SafiText.meta,
-                                ),
-                              ),
-                            const SizedBox(height: 10),
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 3, right: 2),
-                              child: Row(
-                                children: [
-                                  Icon(Icons.folder_outlined,
-                                      size: 12, color: SafiColors.muted.withValues(alpha: 0.7)),
-                                  const SizedBox(width: 7),
-                                  Expanded(
-                                    child: Text(
-                                      'الفيديو: ${shortenFolder(folders.video)}',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: SafiText.meta.copyWith(
-                                        fontSize: 10.5,
-                                        color: SafiColors.muted.withValues(alpha: 0.75),
-                                      ),
+                      Flexible(
+                        child: _fadedScroll(
+                          SingleChildScrollView(
+                            controller: scrollController,
+                            // مساحة تحت كفاية إن آخر صف (خيارات جنب/جوّه الفيديو)
+                            // يبان كامل فوق شريط التنزيل الثابت.
+                            padding: const EdgeInsets.fromLTRB(16, 2, 16, 74),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                // لسه بنجهّز: هيكل متحرك مكان صفوف الجودة، بنفس
+                                // مقاساتها عشان مفيش قفزة لما البيانات توصل.
+                                if (pending) const SheetSkeleton(),
+                                for (final option in visible)
+                                  _OptionRow(
+                                    option: option,
+                                    selected: option.id == selected?.id,
+                                    onTap: () => setSheetState(() {
+                                      selected = option;
+                                    }),
+                                  ),
+                                if (shown.length > videoShown)
+                                  _ExpandRow(
+                                    open: videoAll,
+                                    title: 'جودات أقل',
+                                    value: videoAll ? 'أقل' : '$moreCount جودة',
+                                    onTap: () => setSheetState(
+                                      () => videoAll = !videoAll,
                                     ),
                                   ),
-                                ],
-                              ),
-                            ),
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 8, right: 2),
-                              child: Row(
-                                children: [
-                                  Icon(Icons.folder_outlined,
-                                      size: 12, color: SafiColors.muted.withValues(alpha: 0.7)),
-                                  const SizedBox(width: 7),
-                                  Expanded(
+                                if (!pending && shown.isEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 18,
+                                    ),
                                     child: Text(
-                                      'الصوت: ${shortenFolder(folders.audio)}',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: SafiText.meta.copyWith(
-                                        fontSize: 10.5,
-                                        color: SafiColors.muted.withValues(alpha: 0.75),
-                                      ),
+                                      // انتظرنا وملقيناش جودات: دي حالة نهائية
+                                      // بنقولها، مش هياكل فاضية للأبد.
+                                      formatTimedOut && live.formats.isEmpty
+                                          ? tooSlowMessage
+                                          : (tab == FormatKind.audio
+                                                ? 'مفيش صوت منفصل للرابط ده، جرّب تبويب الفيديو.'
+                                                : 'مفيش فيديو للرابط ده، جرّب تبويب الصوت.'),
+                                      textAlign: TextAlign.center,
+                                      style: SafiText.meta,
                                     ),
                                   ),
-                                ],
-                              ),
-                            ),
-                            if (limitedNow) ...[
-                              Text(
-                                'يوتيوب بيدّي جودات محدودة للفيديو ده دلوقتي. التنزيل شغال عادي، بس القايمة أقصر من المعتاد.',
-                                style: SafiText.meta.copyWith(color: const Color(0xFFE7C87A)),
-                              ),
-                              const SizedBox(height: 6),
-                            ],
-                            // الترجمة و«جزء محدد» مستقلين عن الجودات: بيبانوا
-                            // حتى والجودات لسه بتوصل.
-                            const _Hairline(),
-                            _SubtitleSwitchRow(
-                              key: switchKey,
-                              on: subtitleOn,
-                              onChanged: (value) => _setSubtitles(value, context),
-                            ),
-                            // بندوّر: سطر واحد جوّه الشيت، وفيه «إلغاء»،
-                            // وصفوف الجودة فوقه بتفضل شغالة.
-                            if (subtitleOn && checkingSubtitles)
-                              _SubtitleCheckingRow(onCancel: _cancelSubtitleCheck),
-                            if (subtitleOn && !checkingSubtitles)
-                              if (tracks.isEmpty)
-                                if (subtitleCancelled)
-                                  const SizedBox.shrink()
-                                else
+                                const SizedBox(height: 10),
                                 Padding(
-                                  padding: const EdgeInsets.fromLTRB(2, 2, 2, 10),
-                                  child: Text(
-                                    // المحرك قال إن مفيش ترجمة؟ دي إجابة،
-                                    // مش فشل. الفشل بيتقال بس لما مفيش إجابة.
-                                    subtitleNoneText(
-                                      source: live.source,
-                                      captionsChecked: live.captionsChecked,
-                                      timedOut: captionsTimedOut,
-                                      problem: subtitleProblem != null,
+                                  padding: const EdgeInsets.only(
+                                    bottom: 3,
+                                    right: 2,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        Icons.folder_outlined,
+                                        size: 12,
+                                        color: SafiColors.muted.withValues(
+                                          alpha: 0.7,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 7),
+                                      Expanded(
+                                        child: Text(
+                                          'الفيديو: ${shortenFolder(folders.video)}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: SafiText.meta.copyWith(
+                                            fontSize: 10.5,
+                                            color: SafiColors.muted.withValues(
+                                              alpha: 0.75,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Padding(
+                                  padding: const EdgeInsets.only(
+                                    bottom: 8,
+                                    right: 2,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        Icons.folder_outlined,
+                                        size: 12,
+                                        color: SafiColors.muted.withValues(
+                                          alpha: 0.7,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 7),
+                                      Expanded(
+                                        child: Text(
+                                          'الصوت: ${shortenFolder(folders.audio)}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: SafiText.meta.copyWith(
+                                            fontSize: 10.5,
+                                            color: SafiColors.muted.withValues(
+                                              alpha: 0.75,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                if (limitedNow) ...[
+                                  Text(
+                                    'يوتيوب بيدّي جودات محدودة للفيديو ده دلوقتي. التنزيل شغال عادي، بس القايمة أقصر من المعتاد.',
+                                    style: SafiText.meta.copyWith(
+                                      color: const Color(0xFFE7C87A),
                                     ),
-                                    style: SafiText.meta.copyWith(fontSize: 11.5),
                                   ),
-                                )
-                              else ...[
-                                for (final track in _visibleTracks(
-                                  tracks,
-                                  all: subtitleAll,
-                                  limit: subtitleShown,
-                                  chosen: subtitleChoice,
-                                ))
-                                  _SubtitleChoice(
-                                    // المترجمة: الاسم فوق واللغة الأصلية
-                                    // تحته بسطر صغير. العادية زي ما كانت:
-                                    // سطر واحد فيه «· تلقائي» لو تلقائية.
-                                    label: track.translateTo != null
-                                        ? track.title
-                                        : track.label,
-                                    sub: track.translateTo != null ? track.note : null,
-                                    selected: subtitleChoice?.id == track.id,
-                                    onTap: () {
-                                      setSheetState(() => subtitleChoice = track);
-                                      _revealEmbedChoice();
-                                    },
+                                  const SizedBox(height: 6),
+                                ],
+                                // الترجمة و«جزء محدد» مستقلين عن الجودات: بيبانوا
+                                // حتى والجودات لسه بتوصل.
+                                const _Hairline(),
+                                _SubtitleSwitchRow(
+                                  key: switchKey,
+                                  on: subtitleOn,
+                                  onChanged: (value) =>
+                                      _setSubtitles(value, context),
+                                ),
+                                // بندوّر: سطر واحد جوّه الشيت، وفيه «إلغاء»،
+                                // وصفوف الجودة فوقه بتفضل شغالة.
+                                if (subtitleOn && checkingSubtitles)
+                                  _SubtitleCheckingRow(
+                                    onCancel: _cancelSubtitleCheck,
                                   ),
-                                if (!subtitleAll && tracks.length > subtitleShown)
-                                  _SubtitleChoice(
-                                    label: 'كل اللغات (${tracks.length})',
-                                    selected: false,
-                                    onTap: () => setSheetState(() => subtitleAll = true),
+                                if (subtitleOn && !checkingSubtitles)
+                                  if (tracks.isEmpty)
+                                    if (subtitleCancelled)
+                                      const SizedBox.shrink()
+                                    else
+                                      Padding(
+                                        padding: const EdgeInsets.fromLTRB(
+                                          2,
+                                          2,
+                                          2,
+                                          10,
+                                        ),
+                                        child: Text(
+                                          // المحرك قال إن مفيش ترجمة؟ دي إجابة،
+                                          // مش فشل. الفشل بيتقال بس لما مفيش إجابة.
+                                          subtitleNoneText(
+                                            source: live.source,
+                                            captionsChecked:
+                                                live.captionsChecked,
+                                            timedOut: captionsTimedOut,
+                                            problem: subtitleProblem != null,
+                                          ),
+                                          style: SafiText.meta.copyWith(
+                                            fontSize: 11.5,
+                                          ),
+                                        ),
+                                      )
+                                  else ...[
+                                    for (final track in _visibleTracks(
+                                      tracks,
+                                      all: subtitleAll,
+                                      limit: subtitleShown,
+                                      chosen: subtitleChoice,
+                                    ))
+                                      _SubtitleChoice(
+                                        // المترجمة: الاسم فوق واللغة الأصلية
+                                        // تحته بسطر صغير. العادية زي ما كانت:
+                                        // سطر واحد فيه «· تلقائي» لو تلقائية.
+                                        label: track.translateTo != null
+                                            ? track.title
+                                            : track.label,
+                                        sub: track.translateTo != null
+                                            ? track.note
+                                            : null,
+                                        selected:
+                                            subtitleChoice?.id == track.id,
+                                        onTap: () {
+                                          setSheetState(
+                                            () => subtitleChoice = track,
+                                          );
+                                        },
+                                      ),
+                                    if (!subtitleAll &&
+                                        tracks.length > subtitleShown)
+                                      _SubtitleChoice(
+                                        label: 'كل اللغات (${tracks.length})',
+                                        selected: false,
+                                        onTap: () => setSheetState(
+                                          () => subtitleAll = true,
+                                        ),
+                                      ),
+                                    const SizedBox(height: 4),
+
+                                    // «الترجمة جوّه الفيديو» مش معروضة دلوقتي:
+                                    // دمج الترجمة في mp4 محتاج تحويل mov_text
+                                    // بـffmpeg، واللي على الجهاز مكتبة مش برنامج.
+                                    // اختيار مش بينفّذ أسوأ من مفيش اختيار، فالصف
+                                    // مايتعرضش لحد ما الدمج يبقى حقيقي. الكود
+                                    // اللي وراه زي ما هو.
+                                  ],
+                                _ExpandRow(
+                                  open: trimOpen,
+                                  title: 'جزء محدد من الفيديو',
+                                  value: trimSummary,
+                                  onTap: () =>
+                                      setSheetState(() => trimOpen = !trimOpen),
+                                ),
+                                if (trimOpen) ...[
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: _TimeField(
+                                          label: 'من',
+                                          controller: fromController,
+                                          onChanged: (_) =>
+                                              setSheetState(() {}),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: _TimeField(
+                                          label: 'إلى',
+                                          controller: toController,
+                                          onChanged: (_) =>
+                                              setSheetState(() {}),
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                const SizedBox(height: 4),
-                                if (subtitleChoice != null && tab == FormatKind.video)
-                                  KeyedSubtree(
-                                    key: embedKey,
-                                    child: _EmbedChoice(
-                                      embed: embedSubtitle,
-                                      highlight: embedHighlight,
-                                      onChanged: (value) => setSheetState(() => embedSubtitle = value),
-                                    ),
-                                  ),
-                              ],
-                            _ExpandRow(
-                              open: trimOpen,
-                              title: 'جزء محدد من الفيديو',
-                              value: trimSummary,
-                              onTap: () => setSheetState(() => trimOpen = !trimOpen),
-                            ),
-                            if (trimOpen) ...[
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: _TimeField(
-                                      label: 'من',
-                                      controller: fromController,
-                                      onChanged: (_) => setSheetState(() {}),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: _TimeField(
-                                      label: 'إلى',
-                                      controller: toController,
-                                      onChanged: (_) => setSheetState(() {}),
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 6),
+                                    child: Text(
+                                      trimError ??
+                                          _trimHint(fromSeconds, toSeconds),
+                                      style: SafiText.meta.copyWith(
+                                        color: trimError == null
+                                            ? SafiColors.muted
+                                            : const Color(0xFFFCA5A5),
+                                      ),
                                     ),
                                   ),
                                 ],
-                              ),
-                              Padding(
-                                padding: const EdgeInsets.only(top: 6),
-                                child: Text(
-                                  trimError ?? _trimHint(fromSeconds, toSeconds),
-                                  style: SafiText.meta.copyWith(
-                                    color: trimError == null ? SafiColors.muted : const Color(0xFFFCA5A5),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
+                              ],
+                            ),
+                          ),
                         ),
                       ),
-                    ),
                     ],
                     // الشيت شيت تنزيل: كل صف ظاهر ليه زرار تنزيل حقيقي.
                     // صفوف رد InnerTube بتتنزّل مسارين وتتدمج، واللي مش هيتسلّم
                     // مايتعرضش أصلًا (deliverableVideoRows).
                     if (!pending)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                      child: _ConfirmButton(
-                        option: selected,
-                        onTap: selected == null || trimError != null
-                            ? null
-                            : () {
-                                final option = selected!;
-                                final extras = <DownloadOption>[
-                                  if (fromSeconds != null && toSeconds != null && trimError == null)
-                                    ...trimOptions(fromSeconds, toSeconds),
-                                ];
-                                Navigator.of(context).pop();
-                                onStart(
-                                  option,
-                                  extras,
-                                  subtitleChoice,
-                                  embedSubtitle: embedSubtitle && subtitleChoice != null,
-                                );
-                              },
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                        child: _ConfirmButton(
+                          option: selected,
+                          onTap: selected == null || trimError != null
+                              ? null
+                              : () {
+                                  final option = selected!;
+                                  final extras = <DownloadOption>[
+                                    if (fromSeconds != null &&
+                                        toSeconds != null &&
+                                        trimError == null)
+                                      ...trimOptions(fromSeconds, toSeconds),
+                                  ];
+                                  Navigator.of(context).pop();
+                                  onStart(
+                                    option,
+                                    extras,
+                                    subtitleChoice,
+                                    // الاختيار مش معروض دلوقتي، فالقيمة false
+                                    // دايمًا. الكود اللي بيقراها زي ما هو.
+                                    embedSubtitle: false,
+                                  );
+                                },
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ),
@@ -739,8 +804,6 @@ Future<void> showFormatSheet({
     mediaNotifier?.removeListener(onMediaChanged);
     formatTimer?.cancel();
     formatTimer = null;
-    embedHighlightTimer?.cancel();
-    embedHighlightTimer = null;
     fromController.dispose();
     toController.dispose();
   });
@@ -787,7 +850,6 @@ class _ModeSwitch extends StatelessWidget {
   }
 }
 
-
 class _ModeTab extends StatelessWidget {
   const _ModeTab({
     required this.label,
@@ -809,13 +871,19 @@ class _ModeTab extends StatelessWidget {
       child: Container(
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: active ? SafiColors.gold.withValues(alpha: 0.14) : Colors.transparent,
+          color: active
+              ? SafiColors.gold.withValues(alpha: 0.14)
+              : Colors.transparent,
           borderRadius: BorderRadius.circular(11),
         ),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, size: 15, color: active ? SafiColors.gold : SafiColors.muted),
+            Icon(
+              icon,
+              size: 15,
+              color: active ? SafiColors.gold : SafiColors.muted,
+            ),
             const SizedBox(width: 6),
             Text(
               label,
@@ -832,7 +900,6 @@ class _ModeTab extends StatelessWidget {
   }
 }
 
-
 /// صف خيار واحد: هو إيه، وحجمه المتوقع، والخيار المختار معلّم بدايرة ذهب.
 /// صف خيار واحد: الاسم واضح، والتفاصيل (الحجم والكوديك) خفيفة تحته.
 ///
@@ -840,7 +907,11 @@ class _ModeTab extends StatelessWidget {
 /// والاسم نفسه دهب، وعلامة صح صغيرة في الآخر. الباقي بيسيب الشيت مفتوح
 /// ونضيف.
 class _OptionRow extends StatelessWidget {
-  const _OptionRow({required this.option, required this.selected, required this.onTap});
+  const _OptionRow({
+    required this.option,
+    required this.selected,
+    required this.onTap,
+  });
 
   final FormatOption option;
   final bool selected;
@@ -850,7 +921,9 @@ class _OptionRow extends StatelessWidget {
   Widget build(BuildContext context) {
     // التفاصيل من غير اسم الجودة في أولها (الاسم مكتوب فوقها أصلًا).
     final detail = option.sub.startsWith(option.label)
-        ? option.sub.substring(option.label.length).replaceFirst(RegExp(r'^\s*·\s*'), '')
+        ? option.sub
+              .substring(option.label.length)
+              .replaceFirst(RegExp(r'^\s*·\s*'), '')
         : option.sub;
     return InkWell(
       onTap: onTap,
@@ -890,7 +963,9 @@ class _OptionRow extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w500,
-                        color: SafiColors.muted.withValues(alpha: selected ? 0.95 : 0.8),
+                        color: SafiColors.muted.withValues(
+                          alpha: selected ? 0.95 : 0.8,
+                        ),
                       ),
                     ),
                   ],
@@ -907,7 +982,6 @@ class _OptionRow extends StatelessWidget {
     );
   }
 }
-
 
 /// زرار التأكيد: بيقول الخيار والحجم قبل ما تنزّل.
 /// زرار التأكيد: الخيار والحجم قبل ما تنزّل. أقوى عنصر في الشيت، لوحده.
@@ -930,14 +1004,21 @@ class _ConfirmButton extends StatelessWidget {
         height: 52,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: enabled ? SafiColors.gold : SafiColors.gold.withValues(alpha: 0.26),
+          color: enabled
+              ? SafiColors.gold
+              : SafiColors.gold.withValues(alpha: 0.26),
           borderRadius: BorderRadius.circular(16),
         ),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.file_download_outlined,
-                size: 19, color: enabled ? const Color(0xFF14100A) : const Color(0x9914100A)),
+            Icon(
+              Icons.file_download_outlined,
+              size: 19,
+              color: enabled
+                  ? const Color(0xFF14100A)
+                  : const Color(0x9914100A),
+            ),
             const SizedBox(width: 8),
             Flexible(
               child: Text(
@@ -947,7 +1028,9 @@ class _ConfirmButton extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.w800,
-                  color: enabled ? const Color(0xFF14100A) : const Color(0x9914100A),
+                  color: enabled
+                      ? const Color(0xFF14100A)
+                      : const Color(0x9914100A),
                 ),
               ),
             ),
@@ -958,18 +1041,16 @@ class _ConfirmButton extends StatelessWidget {
   }
 }
 
-
 /// خط شعرة واحد بين الجودات وإعدادات الشيت.
 class _Hairline extends StatelessWidget {
   const _Hairline();
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        child: Container(height: 1, color: Colors.white.withValues(alpha: 0.05)),
-      );
+    padding: const EdgeInsets.symmetric(vertical: 6),
+    child: Container(height: 1, color: Colors.white.withValues(alpha: 0.05)),
+  );
 }
-
 
 /// سطر قابل للفتح (الترجمة، الجزء المحدد): عنوان هادي وقيمة على الشمال.
 class _ExpandRow extends StatelessWidget {
@@ -1018,8 +1099,6 @@ class _ExpandRow extends StatelessWidget {
   }
 }
 
-
-
 /// حقل وقت بصيغة mm:ss.
 /// السطر اللي تحت خانتي «من» و«إلى»: مثال للصيغة، أو ملخص اللي فهمناه.
 String _trimHint(int? from, int? to) {
@@ -1055,7 +1134,10 @@ class _TimeField extends StatelessWidget {
         hintText: '1:20',
         labelStyle: const TextStyle(fontSize: 11, color: SafiColors.muted),
         hintStyle: const TextStyle(fontSize: 12, color: Color(0xFF5A5F66)),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 10,
+          vertical: 10,
+        ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(SafiRadius.small),
           borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
@@ -1108,18 +1190,16 @@ class _SubtitleCheckingRow extends StatelessWidget {
 ///
 /// «جنبه» بيحفظ ملف srt بنفس اسم الفيديو، والمشغّل بيلاقيه لوحده.
 /// «جوّاه» بيدمج الترجمة في الفيديو بنسخ مباشر من غير إعادة ترميز.
+// الصف مش معروض في الشيت دلوقتي (الدمج محتاج ffmpeg حقيقي). الكلاس بيفضل
+// هنا عشان يرجع بنفس الشكل لما الدمج يبقى شغّال.
+// ignore: unused_element
 class _EmbedChoice extends StatelessWidget {
-  const _EmbedChoice({
-    required this.embed,
-    required this.onChanged,
-    this.highlight = false,
-  });
+  const _EmbedChoice({required this.embed, required this.onChanged});
 
   final bool embed;
   final ValueChanged<bool> onChanged;
 
   /// لمسة دهب لحظة بعد اختيار اللغة: بتقول «السؤال اللي بعده هنا».
-  final bool highlight;
 
   @override
   Widget build(BuildContext context) {
@@ -1133,10 +1213,14 @@ class _EmbedChoice extends StatelessWidget {
             padding: const EdgeInsets.symmetric(vertical: 8),
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: on ? SafiColors.gold.withValues(alpha: 0.16) : Colors.transparent,
+              color: on
+                  ? SafiColors.gold.withValues(alpha: 0.16)
+                  : Colors.transparent,
               borderRadius: BorderRadius.circular(9),
               border: Border.all(
-                color: on ? SafiColors.gold.withValues(alpha: 0.55) : SafiColors.edge,
+                color: on
+                    ? SafiColors.gold.withValues(alpha: 0.55)
+                    : SafiColors.edge,
               ),
             ),
             child: Text(
@@ -1156,11 +1240,9 @@ class _EmbedChoice extends StatelessWidget {
       duration: const Duration(milliseconds: 220),
       padding: const EdgeInsets.fromLTRB(2, 2, 2, 8),
       decoration: BoxDecoration(
-        color: highlight ? SafiColors.gold.withValues(alpha: 0.07) : Colors.transparent,
+        color: Colors.transparent,
         borderRadius: BorderRadius.circular(11),
-        border: Border.all(
-          color: highlight ? SafiColors.gold.withValues(alpha: 0.45) : Colors.transparent,
-        ),
+        border: Border.all(color: Colors.transparent),
       ),
       child: Row(
         children: <Widget>[
@@ -1174,7 +1256,11 @@ class _EmbedChoice extends StatelessWidget {
 }
 
 class _SubtitleSwitchRow extends StatelessWidget {
-  const _SubtitleSwitchRow({super.key, required this.on, required this.onChanged});
+  const _SubtitleSwitchRow({
+    super.key,
+    required this.on,
+    required this.onChanged,
+  });
 
   final bool on;
   final ValueChanged<bool> onChanged;
@@ -1238,9 +1324,13 @@ class _SubtitleChoice extends StatelessWidget {
         child: Row(
           children: [
             Icon(
-              selected ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded,
+              selected
+                  ? Icons.radio_button_checked_rounded
+                  : Icons.radio_button_off_rounded,
               size: 16,
-              color: selected ? SafiColors.gold : SafiColors.muted.withValues(alpha: 0.7),
+              color: selected
+                  ? SafiColors.gold
+                  : SafiColors.muted.withValues(alpha: 0.7),
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -1255,7 +1345,9 @@ class _SubtitleChoice extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                      color: selected ? SafiColors.gold : SafiColors.text.withValues(alpha: 0.85),
+                      color: selected
+                          ? SafiColors.gold
+                          : SafiColors.text.withValues(alpha: 0.85),
                     ),
                   ),
                   if (sub != null && sub!.isNotEmpty)
@@ -1265,7 +1357,10 @@ class _SubtitleChoice extends StatelessWidget {
                         sub!,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 10, color: SafiColors.muted),
+                        style: const TextStyle(
+                          fontSize: 10,
+                          color: SafiColors.muted,
+                        ),
                       ),
                     ),
                 ],
@@ -1278,7 +1373,6 @@ class _SubtitleChoice extends StatelessWidget {
   }
 }
 
-
 /// اللغات اللي بتتعرض في الشيت: أول `limit`، ومعاها الاختيار الحالي لو كان
 /// برّه الأول، عشان اللي اختار لغة مايلاقيهاش ضاعت.
 List<SubtitleTrack> _visibleTracks(
@@ -1289,6 +1383,7 @@ List<SubtitleTrack> _visibleTracks(
 }) {
   if (all || tracks.length <= limit) return tracks;
   final head = tracks.take(limit).toList();
-  if (chosen != null && !head.any((track) => track.code == chosen.code)) head.add(chosen);
+  if (chosen != null && !head.any((track) => track.code == chosen.code))
+    head.add(chosen);
   return head;
 }

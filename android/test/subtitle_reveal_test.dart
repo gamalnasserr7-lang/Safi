@@ -5,9 +5,10 @@ import 'package:safi_app/services/subtitles.dart';
 import 'package:safi_app/services/ytdlp_service.dart';
 import 'package:safi_app/widgets/format_sheet.dart';
 
-/// اختيار اللغة بيودّي على طول لسؤال «جنب الفيديو ولا جوّه الفيديو».
+/// «الترجمة جوّه الفيديو» مش معروضة: دمجها محتاج ffmpeg حقيقي، والاختيار
+/// اللي مش بينفّذ أسوأ من مفيش اختيار.
 void main() {
-  testWidgets('بعد اختيار اللغة، خيار جنب/جوّه الفيديو قابل للدوس', (tester) async {
+  testWidgets('بعد اختيار اللغة، مفيش اختيار «جوّه الفيديو» في الشيت', (tester) async {
     tester.view.physicalSize = const Size(390, 1400);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -59,21 +60,16 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
 
-    // يختار اللغة: الخيارين بيبانوا وبيبقوا قابلين للدوس على طول.
+    // يختار اللغة: اللغة بتتحدد، ومفيش صف «جنب/جوّه» على الشاشة.
     await tester.ensureVisible(find.text('الإنجليزية').first);
     await tester.pump();
     await tester.tap(find.text('الإنجليزية').first);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    // الخيارين موجودين وقابلين للدوس فعلًا (مش مستخبيين تحت شريط التنزيل).
-    expect(find.text('ملف جنب الفيديو').hitTestable(), findsOneWidget);
-    expect(find.text('جوّه الفيديو').hitTestable(), findsOneWidget);
-    await tester.tap(find.text('جوّه الفيديو'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    // الدوسة اشتغلت: الخيار اتفعّل (الاختيار بيفضل موجود).
-    expect(find.text('جوّه الفيديو'), findsOneWidget);
-    // نسيب تلميح اللمسة يخلص قبل نهاية الاختبار.
+    expect(find.text('جوّه الفيديو'), findsNothing);
+    expect(find.text('ملف جنب الفيديو'), findsNothing);
+    // الشيت لسه شغّال والاختيار اتحفظ.
+    expect(find.text('الإنجليزية').first, findsOneWidget);
     await tester.pump(const Duration(seconds: 2));
   });
 }

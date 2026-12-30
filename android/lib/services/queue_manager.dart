@@ -9,8 +9,10 @@ class QueueManager {
   QueueManager({required this.onStart, int limit = 1})
       : _limit = limit.clamp(minLimit, maxLimit);
 
-  /// أقل وأكتر عدد تنزيلات في نفس الوقت. اتنين هي سقف المحرك نفسه
-  /// (`MAX_PARALLEL_DOWNLOADS` في YtdlpPlugin): كل تنزيل فيه بايثون وffmpeg.
+  /// سقف ثابت جوه الطابور: اتنين في نفس الوقت. الرقم مش إعداد للمستخدم
+  /// ومفيش واجهة بتغيّره — هو نفس سقف المحرك (`MAX_PARALLEL_DOWNLOADS` في
+  /// YtdlpPlugin)، وكل تنزيل فيه بايثون وffmpeg، فأكتر من كده على جهاز
+  /// متوسط بيخلّي النظام يقتل التطبيق.
   static const int minLimit = 1;
   static const int maxLimit = 2;
 
@@ -20,8 +22,8 @@ class QueueManager {
   int _limit;
   int get limit => _limit;
 
-  /// تغيير الحد. الرقم بيتحصر بين ١ و٥، والقيمة الغريبة بتترجع للحد الأقصى
-  /// أو الأدنى زي ما هي.
+  /// تغيير الحد الداخلي (بيستخدمه الاختبار). الرقم بيتحصر بين ١ و٢،
+  /// والقيمة الغريبة بتترجع للحد الأقصى أو الأدنى زي ما هي.
   set limit(int value) => _limit = value.clamp(minLimit, maxLimit);
 
   int runningCount(List<DownloadItem> items) => items.where((item) => item.isActive).length;

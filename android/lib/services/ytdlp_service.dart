@@ -683,6 +683,56 @@ class YtdlpService {
     }
   }
 
+  /// نشر ملف نزّلناه بنفسنا (مسار سريع: فيسبوك/تيك توك) في مكتبة الجهاز.
+  Future<String?> publishFile({
+    required String path,
+    bool isAudio = false,
+  }) async {
+    if (_demo) return null;
+    try {
+      return await _channel.invokeMethod<String>(
+        'publishFile',
+        <String, dynamic>{'path': path, 'isAudio': isAudio},
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// دمج ملف ترجمة جوّه فيديو منزّل خلاص (mov_text). بيرجّع مسار الفيديو
+  /// لو الدمج نجح، وnull لو فشل — والأصل بيفضل سليم في الحالتين.
+  Future<Map<String, String>?> embedSidecar({
+    required String videoPath,
+    required String subtitlePath,
+    required String language,
+  }) async {
+    if (_demo) return null;
+    try {
+      final raw = await _channel.invokeMethod<dynamic>(
+        'embedSidecar',
+        <String, dynamic>{
+          'videoPath': videoPath,
+          'subtitlePath': subtitlePath,
+          'language': language,
+        },
+      );
+      if (raw is Map) {
+        return <String, String>{
+          'videoPath': '${raw['videoPath'] ?? ''}',
+          'videoStem': '${raw['videoStem'] ?? ''}',
+          'subtitlePath': '${raw['subtitlePath'] ?? ''}',
+        };
+      }
+      // توافق مع الرد القديم (مسار واحد) لو النسخة الأصلية هي اللي ردت.
+      if (raw is String && raw.isNotEmpty) {
+        return <String, String>{'videoPath': raw, 'videoStem': '', 'subtitlePath': ''};
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<String?> publishSubtitle({
     required String path,
     String mime = 'application/x-subrip',

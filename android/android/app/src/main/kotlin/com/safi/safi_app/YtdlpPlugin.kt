@@ -352,6 +352,8 @@ class YtdlpPlugin(
             "saveFolders" -> saveFoldersSafe(result)
             // ترجمة نزلت مع الفيديو: بنحطها جنب الملف في Movies/Safi.
             "publishSubtitle" -> publishSubtitle(call, result)
+            "embedSidecar" -> embedSidecar(call, result)
+            "publishFile" -> publishFile(call, result)
             "storage" -> storage(result)
             // Dart بيبلّغ الأثر بمعرّف المحاولة، عشان سطور الجافا والسطور
             // الأصلية تتجمع تحت نفس trace.
@@ -1414,14 +1416,10 @@ class YtdlpPlugin(
         // post-processor فشل) مايخليش المحرك يخرج بكود فشل بعد ما الفيديو
         // نزل. الحزام التاني إننا بننشر الملف اللي موجود برضه.
         request.addOption("--ignore-errors")
-        // الترجمة بلغة المصدر: بتتنزّل مع الفيديو، وبتتحط جوّاه بعد كده.
-        // لغات المصدر بس — طلب لغة مترجمة آليًا بيرد 429.
-        if (subtitleLang.isNotBlank()) {
-            request.addOption("--write-subs")
-            request.addOption("--write-auto-subs")
-            request.addOption("--sub-langs", subtitleLang)
-            request.addOption("--convert-subs", "srt")
-        }
+        // مفيش --write-subs هنا: طلب الترجمة من المحرك كان بيخلّيه يطلب
+        // لغة مترجمة آليًا (ar-en-GB) وياخد 429 على كل محاولة. الترجمة
+        // بقت من خدمة النص + الترجمة في التطبيق، والمحرك مابيسألش عنها.
+        // subtitleLang بقيت للتوافق بس، مش بتتحوّل لأي فلاج.
         request.addOption("-f", selector)
         if (merge) request.addOption("--merge-output-format", "mp4")
         request.addOption("-o", File(dir, "out.%(ext)s").absolutePath)
@@ -1592,18 +1590,295 @@ class YtdlpPlugin(
     ///
     /// بيرجّع true لو الفيديو الناتج جاهز. أي فشل بيرجّع false، وساعتها
     /// بننشر الفيديو زي ما هو — الترجمة الزيادة مش سبب لضيّاع تنزيل.
+    /// نشر ملف نزّلناه بمسار سريع (فيسبوك/تيك توك) في MediaStore.
+    private fun publishFile(call: MethodCall, result: MethodChannel.Result) {
+        val path = call.argument<String>("path") ?: ""
+        val isAudio = call.argument<Boolean>("isAudio") ?: false
+        if (path.isEmpty()) {
+            result.success(null)
+            return
+        }
+        Thread {
+            try {
+                val file = File(path)
+                if (!file.exists() || file.length() < 1024L) {
+                    result.success(null)
+                    return@Thread
+                }
+                result.success(MediaStoreSaver.publish(context, file, isAudio))
+            } catch (t: Throwable) {
+                lastProbeReport += "\npublish file failed: " + (t.message ?: "")
+                result.success(null)
+            }
+        }.start()
+    }
+
+    /// دمج ملف ترجمة جوّه فيديو منزّل خلاص. الأصل مابيتلمسش غير لما الملف
+    /// الجديد يبقى كامل، وفيه نسخة احتياطية بترجع لو أي خطوة فشلت.
+    private fun embedSidecar(call: MethodCall, result: MethodChannel.Result) {
+        val videoPath = call.argument<String>("videoPath") ?: ""
+        val subtitlePath = call.argument<String>("subtitlePath") ?: ""
+        val language = call.argument<String>("language") ?: "und"
+        if (videoPath.isEmpty() || subtitlePath.isEmpty()) {
+            result.success(null)
+            return
+        }
+        Thread {
+            try {
+                val video = File(videoPath)
+                val subtitle = File(subtitlePath)
+                if (!video.exists() || !subtitle.exists() || video.length() < 1024L) {
+                    result.success(null)
+                    return@Thread
+                }
+                // ١) الدمج في ملف مؤقت جوه مساحة التطبيق: الأصل مابيتلمسش.
+                val temp = File(context.cacheDir, "embed-" + System.currentTimeMillis() + "." + video.extension)
+                val ok = embedSubtitle(video, subtitle, temp, language)
+                if (!ok || !temp.exists() || temp.length() < 1024L) {
+                    temp.delete()
+                    result.success(null)
+                    return@Thread
+                }
+                // ٢) الكتابة فوق الملف المنشور عن طريق MediaStore، مش rename:
+                // أندرويد ١٥ بيرفض rename على ملف منشور في مجموعة.
+                // ملف منشور في MediaStore: مفيش كتابة فوقه. بننشر الملف
+                // المدموج كصف جديد، ونتأكد إنه موجود وحجمه مش صفر، وبعدها
+                // بس بنمسح الصف القديم. أي فشل قبل التأكيد بيسيب الفيديو
+                // الأصلي زي ما هو.
+                val published = try {
+                    MediaStoreSaver.publish(context, temp, false)
+                } catch (t: Throwable) {
+                    lastProbeReport += "\nembed publish failed: " + (t.message ?: "")
+                    ""
+                }
+                if (published.isNullOrEmpty()) {
+                    result.success(null)
+                    return@Thread
+                }
+                val newFile = File(published)
+                if (!newFile.exists() || newFile.length() < 1024L) {
+                    // الصف الجديد مش سليم: بنشيله وبنسيب الأصل والملف المؤقت.
+                    try {
+                        MediaDeleter.delete(context, published)
+                    } catch (_: Throwable) {
+                    }
+                    lastProbeReport += "\nembed new row empty"
+                    result.success(null)
+                    return@Thread
+                }
+                // الجديد اتأكد: دلوقتي بس بنمسح القديم والمؤقت.
+                try {
+                    MediaDeleter.delete(context, video.absolutePath)
+                } catch (t: Throwable) {
+                    lastProbeReport += "\nembed old row delete failed: " + (t.message ?: "")
+                }
+                temp.delete()
+                // ٢ب) الاسم النظيف: الصف القديم اتمسح خلاص، فتسمية الصف
+                // الجديد بنفس الاسم الأصلي مش هتتحول لـ«title (1)».
+                val newUri = mediaUriFor(newFile)
+                var finalVideo = newFile
+                if (newUri != null) {
+                    val renamedPath = renameRow(newUri, video.name)
+                    if (renamedPath != null && renamedPath.isNotEmpty()) {
+                        finalVideo = File(renamedPath)
+                    }
+                }
+                val finalStem = finalVideo.nameWithoutExtension
+                // الترجمة بتاخد نفس اسم الفيديو عشان أي مشغّل بيدوّر بالاسم
+                // (VLC) يلاقيها لوحده. فشل التسمية مش فشل دمج.
+                var finalSubtitle = subtitle
+                try {
+                    val subUri = mediaUriFor(
+                        subtitle,
+                        MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+                    )
+                    if (subUri != null) {
+                        val ext = subtitle.extension.ifEmpty { "srt" }
+                        val renamedSub = renameRow(subUri, finalStem + "." + ext)
+                        if (renamedSub != null && renamedSub.isNotEmpty()) {
+                            finalSubtitle = File(renamedSub)
+                        }
+                    }
+                } catch (t: Throwable) {
+                    lastProbeReport += "\nrename subtitle failed: " + (t.message ?: "")
+                }
+                // المسار النهائي والاسم بيرجعوا لدارت: صف المكتبة ومسار
+                // الترجمة لازم يمشوا مع الملف اللي عاش.
+                result.success(
+                    mapOf(
+                        "videoPath" to finalVideo.absolutePath,
+                        "videoStem" to finalStem,
+                        "subtitlePath" to finalSubtitle.absolutePath,
+                    ),
+                )
+                return@Thread
+                // ٣) ملف جوه مساحة التطبيق (مش منشور): البدل بالاسم آمن.
+                val inApp = video.absolutePath.startsWith(context.filesDir.absolutePath) ||
+                    video.absolutePath.startsWith(context.cacheDir.absolutePath) ||
+                    video.absolutePath.startsWith(context.getExternalFilesDir(null)?.absolutePath ?: "\u0000")
+                if (!inApp) {
+                    temp.delete()
+                    lastProbeReport += "\nembed skipped: scoped_storage"
+                    result.success(null)
+                    return@Thread
+                }
+                val backup = File(video.parentFile, video.name + ".orig")
+                if (backup.exists()) backup.delete()
+                if (!video.renameTo(backup)) {
+                    temp.delete()
+                    result.success(null)
+                    return@Thread
+                }
+                if (!temp.renameTo(video)) {
+                    backup.renameTo(video)
+                    temp.delete()
+                    result.success(null)
+                    return@Thread
+                }
+                backup.delete()
+                result.success(video.absolutePath)
+            } catch (t: Throwable) {
+                lastProbeReport += "\nembed sidecar failed: " + (t.message ?: "")
+                result.success(null)
+            }
+        }.start()
+    }
+
+    /// تعليم الصف IS_PENDING: الصف مش بيتشاف من التطبيقات التانية وهو نص
+    /// مكتوب.
+    private fun setRowPending(uri: Uri, pending: Int) {
+        try {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_PENDING, pending)
+            }
+            context.contentResolver.update(uri, values, null, null)
+        } catch (_: Throwable) {
+        }
+    }
+
+    /// حجم الصف اللي اتكتب فعلًا، من MediaStore نفسه.
+    private fun rowSize(uri: Uri): Long {
+        return try {
+            context.contentResolver.query(
+                uri,
+                arrayOf(MediaStore.MediaColumns.SIZE),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getLong(0) else -1L
+            } ?: -1L
+        } catch (_: Throwable) {
+            -1L
+        }
+    }
+
+    /// صف MediaStore اللي بيخص الملف ده، لو الملف منشور.
+    private fun mediaUriFor(
+        file: File,
+        collection: Uri = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+    ): Uri? {
+        return try {
+            context.contentResolver.query(
+                collection,
+                arrayOf(MediaStore.MediaColumns._ID),
+                MediaStore.MediaColumns.DATA + "=?",
+                arrayOf(file.absolutePath),
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val id = cursor.getLong(0)
+                    ContentUris.withAppendedId(collection, id)
+                } else {
+                    null
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+    }
+
+    /// مسار الملف الفعلي بعد أي إعادة تسمية عملها MediaStore.
+    private fun dataForUri(uri: Uri): String? {
+        return try {
+            context.contentResolver.query(
+                uri,
+                arrayOf(MediaStore.MediaColumns.DATA),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /// بيرجّع الصف لاسمه الأصلي بعد ما الصف القديم اتمسح، فمافيش «(1)».
+    /// فشل التسمية مش فشل دمج: الاسم بيتبلّغ في السطر والسطر بس.
+    private fun renameRow(uri: Uri, displayName: String): String? {
+        return try {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+            }
+            context.contentResolver.update(uri, values, null, null)
+            dataForUri(uri)
+        } catch (t: Throwable) {
+            lastProbeReport += "\nrename row failed: " + (t.message ?: "")
+            null
+        }
+    }
+
+    /// آخر سبب فشل للدمج: سطر SAFI_SUBTITLE_EMBED لازم يقول السبب مش «فشل».
+    private var lastEmbedError: String = "-"
+
+    /// غلاف بيقيس ويسجّل، والشغل نفسه في embedSubtitleRaw.
     private fun embedSubtitle(
         video: File,
         subtitle: File,
         output: File,
         language: String,
     ): Boolean {
-        val ffmpeg = ffmpegBinary() ?: return false
+        lastEmbedError = "-"
+        val ok = try {
+            embedSubtitleRaw(video, subtitle, output, language)
+        } catch (t: Throwable) {
+            lastEmbedError = t.message ?: "throw"
+            false
+        }
+        val err = lastEmbedError.take(60).ifEmpty { "-" }
+        val lang = language.ifEmpty { "-" }
+        val line = "SAFI_SUBTITLE_EMBED ok=" + (if (ok) "1" else "0") +
+            " lang=" + lang + " err=" + err
+        lastProbeReport += "\n" + line
+        PlayTraceNative.mark(
+            "SUBTITLE_EMBED",
+            mapOf("ok" to (if (ok) "1" else "0"), "lang" to lang, "err" to err),
+        )
+        return ok
+    }
+
+    private fun embedSubtitleRaw(
+        video: File,
+        subtitle: File,
+        output: File,
+        language: String,
+    ): Boolean {
+        val ffmpeg = ffmpegBinary()
+        if (ffmpeg == null) {
+            lastEmbedError = "no_ffmpeg"
+            return false
+        }
         // mov_text في mp4/mov بس. webm/mkv مالهمش مسار هنا: بننشر الفيديو
         // زي ما هو بدل ما نجري ffmpeg على خطأ مضمون.
         val ext = video.extension.lowercase()
-        if (ext != "mp4" && ext != "mov") return false
+        if (ext != "mp4" && ext != "mov") {
+            lastEmbedError = "container_" + ext
+            return false
+        }
         return try {
+            val logFile = File(context.cacheDir, "embed-" + System.currentTimeMillis() + ".log")
             val process = ProcessBuilder(
                 ffmpeg.absolutePath,
                 "-y",
@@ -1617,22 +1892,40 @@ class YtdlpPlugin(
                 "-c:a", "copy",
                 "-c:s", "mov_text",
                 "-metadata:s:s:0", "language=" + language,
+                // الترجمة الافتراضية: VLC وغيره بيفتحها بدل ما يسيبها مقفولة.
+                "-disposition:s:0", "default",
                 "-movflags", "+faststart",
                 output.absolutePath,
-            ).redirectErrorStream(true).start()
+            ).redirectErrorStream(true)
+                // المخرجات على ملف: قراءة readText() على نفس الثريد كانت
+                // بتسدّ قبل ما waitFor يوصل، فالمهلة عمرها ما كانت بتشتغل.
+                .redirectOutput(logFile)
+                .start()
             val log = try {
-                process.inputStream.bufferedReader().use { it.readText() }
+                if (logFile.exists()) logFile.readText() else ""
             } catch (_: Throwable) {
                 ""
             }
-            val code2 = process.waitFor()
+            // سقف زمني: من غير deadline الـffmpeg بيسدّ ثريد الشغل الوحيد.
+            val finished = process.waitFor(25, java.util.concurrent.TimeUnit.SECONDS)
+            if (!finished) {
+                process.destroyForcibly()
+                logFile.delete()
+                lastEmbedError = "timeout"
+                lastProbeReport += "\nembed subtitle timeout"
+                return false
+            }
+            logFile.delete()
+            val code2 = process.exitValue()
             val ok = code2 == 0 && output.exists() && output.length() > 1024L
             if (!ok) {
+                lastEmbedError = "exit_" + code2
                 lastProbeReport += "\nembed subtitle failed: exit=" + code2 +
                     " " + Redact.text(log).take(160)
             }
             ok
         } catch (t: Throwable) {
+            lastEmbedError = t.message ?: "throw"
             lastProbeReport += "\nembed subtitle failed: " + (t.message ?: "")
             false
         }

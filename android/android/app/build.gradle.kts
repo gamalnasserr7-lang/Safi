@@ -56,6 +56,12 @@ android {
             // وقت التشغيل، فالتنزيل كان بيفشل بـNoClassDefFoundError.
             isMinifyEnabled = false
             isShrinkResources = false
+            // القواعد موجودة من دلوقتي: يوم ما التصغير يتشغّل، media3
+            // وyt-dlp والإضافة بيفضلوا محفوظين بدل ما يفشلوا وقت التشغيل.
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             // التوقيع بمفتاح الـdebug مقصود في هذه النسخة: بيخلي الـAPK الناتج
             // قابل للتثبيت على أي جهاز مباشرة من GitHub Actions.
             // لما يبقى فيه مفتاح إصدار خاص، بنستبدل السطر ده بـsigningConfigs.release.

@@ -23,8 +23,6 @@ Widget _settings({
           folders: SaveFolders.fallback,
           wifiOnly: false,
           defaultQuality: '1080p',
-          concurrency: 2,
-          onConcurrency: (_) {},
           clipboardDetection: false,
           onClipboardDetection: (_) {},
                   onWifiOnly: (_) {},

@@ -20,6 +20,12 @@ class FormatOption {
     this.hasAudio = false,
     this.playUrl,
     this.codec = '',
+    this.itag = '',
+    this.mimeType = '',
+    this.codecs = '',
+    this.initRange = '',
+    this.indexRange = '',
+    this.bandwidth,
   });
 
   final String id;
@@ -45,6 +51,21 @@ class FormatOption {
   /// بينجح. الاختيار بقى بيفضّل H.264، والسطر في الأثر بيقول الكوديك.
   final String codec;
 
+  /// رقم الـitag الأصلي (136/140...) لو الصف جه من رد InnerTube.
+  final String itag;
+
+  /// نوع الوسائط كامل (video/mp4) وكوديكس الـDASH (avc1.64001f).
+  final String mimeType;
+  final String codecs;
+
+  /// نطاقات البايت اللي بتخلي رابط googlevideo التدريجي يتقرأ كـDASH من غير
+  /// تنزيل الملف كله: أول بايتات الموبف (init) وفهرس المقاطع (index).
+  final String initRange;
+  final String indexRange;
+
+  /// معدل البت بالبايت/ثانية.
+  final int? bandwidth;
+
   /// قراءة خيار جودة من حدث المحرك (تحديث القايمة بعد الفحص الأول).
   factory FormatOption.fromMap(Map<String, dynamic> map) => FormatOption(
         id: map['id'] as String? ?? '',
@@ -59,6 +80,12 @@ class FormatOption {
         hasAudio: map['hasAudio'] == true,
         playUrl: (map['playUrl'] as String?)?.isEmpty == true ? null : map['playUrl'] as String?,
         codec: (map['codec'] ?? map['vcodec'] ?? '').toString(),
+        itag: (map['itag'] ?? '').toString(),
+        mimeType: (map['mimeType'] ?? '').toString(),
+        codecs: (map['codecs'] ?? '').toString(),
+        initRange: (map['initRange'] ?? '').toString(),
+        indexRange: (map['indexRange'] ?? '').toString(),
+        bandwidth: (map['bandwidth'] as num?)?.toInt(),
       );
 }
 

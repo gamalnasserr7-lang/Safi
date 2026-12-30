@@ -708,6 +708,18 @@ class InnerTube {
   /// سياسة HLS في yt-dlp المحزوم: required=False، يعني مفيش توكن PO مطلوب
   /// على المسار ده.
   ///
+  /// مانيفست HLS من عميل معيّن: المشغّل بيشغّله زي يوتيوب (صورة وصوت
+  /// مع بعض، والجودة بتتظبط لوحدها) من غير أي تجهيز.
+  Future<EarlyStream?> hlsManifest(
+    String videoId, {
+    String? client,
+  }) => _hlsStream(
+    videoId,
+    visitor: _visitorData,
+    traceId: 'hls-${DateTime.now().millisecondsSinceEpoch}',
+    client: client,
+  );
+
   /// الشرط اللي بيحمي المسار الأساسي: أي فشل هنا (خطأ، مهلة، مفيش مانيفست)
   /// بيرجّع null، واللي بينادي بيسيب نتيجة android زي ما هي. مفيش استثناء
   /// بيطلع من هنا.
@@ -715,21 +727,23 @@ class InnerTube {
     String videoId, {
     String? visitor,
     required String traceId,
+    String? client,
   }) async {
+    final hlsClient = (client == null || client.isEmpty) ? _hlsClient : client;
     final trace = DiscoveryTrace.instance;
     final startedAt = DateTime.now();
     String elapsed() => '${DateTime.now().difference(startedAt).inMilliseconds}';
     var reason = 'absent';
     try {
       final body = jsonEncode(<String, Object?>{
-        'context': _context(_hlsClient, visitorData: visitor ?? _visitorData),
+        'context': _context(hlsClient, visitorData: visitor ?? _visitorData),
         'videoId': videoId,
         'contentCheckOk': true,
         'racyCheckOk': true,
       });
       final text = await _transport(InnerTubeCall(
         path: _playerPath,
-        client: _hlsClient,
+        client: hlsClient,
         body: body,
       )).timeout(timeout);
       final root = _decode(text);
@@ -739,7 +753,7 @@ class InnerTube {
       if (url.startsWith('http')) {
         trace.log('quality', 'QUALITY_HLS_ROUTE', fields: <String, String>{
           'stream': 'hls',
-          'client': _hlsClient,
+          'client': hlsClient,
           'ok': '1',
           'ms': elapsed(),
         }, traceId: traceId);
@@ -753,7 +767,7 @@ class InnerTube {
     }
     trace.log('quality', 'QUALITY_HLS_ROUTE', fields: <String, String>{
       'stream': 'hls',
-      'client': _hlsClient,
+      'client': hlsClient,
       'ok': '0',
       'reason': reason,
       'ms': elapsed(),
@@ -1212,8 +1226,25 @@ List<FormatOption> fastFormatsFrom(Object? streamingData) {
     final size = entry['contentLength'] is String
         ? int.tryParse(entry['contentLength'] as String)
         : (entry['contentLength'] is num ? (entry['contentLength'] as num).toInt() : null);
-    final mime = (entry['mimeType'] ?? '').toString().toLowerCase();
+    final rawMime = (entry['mimeType'] ?? '').toString();
+    final mime = rawMime.toLowerCase();
     final sub = mime.contains('webm') ? 'WEBM' : 'MP4';
+    // نطاقات البايت: من غيرها الرابط التدريجي مايتشغّلش كـDASH.
+    String range(Map? value) {
+      if (value is! Map) return '';
+      final start = (value['start'] ?? '').toString();
+      final end = (value['end'] ?? '').toString();
+      if (start.isEmpty || end.isEmpty) return '';
+      return '$start-$end';
+    }
+
+    final initRange = range(entry['initRange'] is Map ? entry['initRange'] as Map : null);
+    final indexRange = range(entry['indexRange'] is Map ? entry['indexRange'] as Map : null);
+    final mimeOnly = rawMime.split(';').first.trim();
+    final codecsMatch = RegExp('codecs="([^"]+)"').firstMatch(rawMime);
+    final bandwidth = entry['bitrate'] is num
+        ? (entry['bitrate'] as num).toInt()
+        : (entry['averageBitrate'] is num ? (entry['averageBitrate'] as num).toInt() : null);
     rows.add(
       FormatOption(
         // بادئة صريحة: الصف ده مش من المحرك ومفيش له formatId.
@@ -1231,6 +1262,12 @@ List<FormatOption> fastFormatsFrom(Object? streamingData) {
         hasAudio: audio,
         playUrl: url,
         codec: audio ? '' : codecFromMime(entry['mimeType']),
+        itag: itag,
+        mimeType: mimeOnly,
+        codecs: codecsMatch?.group(1) ?? '',
+        initRange: initRange,
+        indexRange: indexRange,
+        bandwidth: bandwidth,
       ),
     );
   }

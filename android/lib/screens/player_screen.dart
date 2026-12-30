@@ -37,6 +37,7 @@ class PlayTarget {
     this.quality,
     this.clientSet = '',
     this.codec = '',
+    this.httpHeaders = const <String, String>{},
   });
 
   final String url;
@@ -51,6 +52,9 @@ class PlayTarget {
   /// مجموعة عملاء يوتيوب اللي جابت الرابط ده. web أقل ثقة (بيطلب منه
   /// يوتيوب PO Token)، فبيتعامل كبديل في الاسترداد.
   final String clientSet;
+
+  /// هيدرات لازم تروح مع كل طلب على الرابط (تيك توك بيرد 403 من غيرها).
+  final Map<String, String> httpHeaders;
 }
 
 class PlayerScreen extends StatefulWidget {
@@ -63,6 +67,8 @@ class PlayerScreen extends StatefulWidget {
     this.isLocal = false,
     this.visitorData,
     this.resolveTarget,
+    this.onOrphanTarget,
+    this.httpHeaders = const <String, String>{},
     this.onCancelResolve,
     this.onRefreshStream,
     this.thumbnailUrl,
@@ -77,6 +83,12 @@ class PlayerScreen extends StatefulWidget {
   /// المشغّل بيفتح قبل ما الرابط يبقى جاهز: الشاشة بتظهر بالعنوان والصورة
   /// وحلقة انتظار، والدالة دي بترجّع اللي يتشغّل.
   final Future<PlayTarget?> Function()? resolveTarget;
+
+  /// الهدف وصل بعد ما الشاشة اتقفلت: الملف متسابش، بيتسلّم لمين يفتحه.
+  final void Function(PlayTarget target)? onOrphanTarget;
+
+  /// هيدرات التشغيل من المصدر السريع (فيسبوك/تيك توك).
+  final Map<String, String> httpHeaders;
 
   /// المستخدم خرج وهو لسه بيحل الرابط: الفحص الشغّال يتلغي.
   final VoidCallback? onCancelResolve;
@@ -142,6 +154,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
   List<SubtitleTrack> _resolvedSubtitles = const <SubtitleTrack>[];
   String? _resolvedQuality;
 
+  /// هيدرات جاية من الهدف نفسه (المصادر السريعة): بتروح مع طلبات المشغّل.
+  Map<String, String> _resolvedHeaders = const <String, String>{};
+
+  /// الهيدرات اللي بتتبعت مع طلبات الشبكة: من الودجت، أو من الهدف اللي وصل
+  /// بعد الحل (المصادر السريعة زي تيك توك).
+  Map<String, String> get _httpHeaders =>
+      widget.httpHeaders.isNotEmpty ? widget.httpHeaders : _resolvedHeaders;
+
   String get _playUrl => _resolvedUrl ?? widget.url;
   bool get _playIsLocal =>
       _resolvedUrl == null ? widget.isLocal : _resolvedLocal;
@@ -162,7 +182,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
       factory: () => _VideoHandle(
         _playIsLocal
             ? VideoPlayerController.file(File(_playUrl))
-            : VideoPlayerController.networkUrl(Uri.parse(_playUrl)),
+            : VideoPlayerController.networkUrl(
+            Uri.parse(_playUrl),
+            httpHeaders: _httpHeaders,
+          ),
       ),
       // رابط جديد لنفس الفيديو، ومشغّل جديد عليه. الرابط الموقّع عمره قصير،
       // وإعادة المحاولة على نفس الرابط الميت مش بتنفع.
@@ -175,7 +198,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   : alternativeClientsFor(_playClientSet),
             ),
       factoryForUrl: (url) =>
-          () => _VideoHandle(VideoPlayerController.networkUrl(Uri.parse(url))),
+          () => _VideoHandle(VideoPlayerController.networkUrl(
+          Uri.parse(url),
+          httpHeaders: _httpHeaders,
+        )),
       current: () => _handle,
       adopt: _adopt,
       isAlive: () => mounted,
@@ -217,7 +243,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
       print('DBG resolve threw $error');
       target = null;
     }
-    if (!mounted) return;
+    if (!mounted) {
+      // الشاشة اتقفلت والتجهيز كان لسه شغّال: الملف اتحضّر فعلًا، فبيتبعت
+      // لبره بدل ما يضيع.
+      final orphan = target;
+      if (orphan != null && orphan.isLocal) widget.onOrphanTarget?.call(orphan);
+      return;
+    }
     setState(() => _resolving = false);
     final resolved = target;
     if (resolved == null || resolved.url.trim().isEmpty) {
@@ -227,11 +259,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
       );
       return;
     }
+    PlayTrace.instance.log(
+      'PLAYER_TARGET_APPLIED',
+      fields: <String, String>{
+        'local': resolved.isLocal ? '1' : '0',
+        'file': resolved.url.split('/').last,
+      },
+    );
     setState(() {
       _resolvedUrl = resolved.url;
       _resolvedLocal = resolved.isLocal;
       _resolvedSubtitles = resolved.subtitles;
       _resolvedQuality = resolved.quality;
+      _resolvedHeaders = resolved.httpHeaders;
       _playClientSet = resolved.clientSet;
       _playCodec = resolved.codec;
     });
@@ -268,7 +308,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
     final controller = _playIsLocal
         ? VideoPlayerController.file(File(_playUrl))
-        : VideoPlayerController.networkUrl(Uri.parse(_playUrl));
+        : VideoPlayerController.networkUrl(
+            Uri.parse(_playUrl),
+            httpHeaders: _httpHeaders,
+          );
     _controller = controller;
     _handle = _VideoHandle(controller);
     try {

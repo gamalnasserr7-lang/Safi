@@ -13,8 +13,6 @@ SettingsScreen _settings() => SettingsScreen(
       folders: SaveFolders.fallback,
       wifiOnly: true,
       defaultQuality: '1080p',
-      concurrency: 1,
-      onConcurrency: (_) {},
       clipboardDetection: false,
       onClipboardDetection: (_) {},
       onWifiOnly: (_) {},

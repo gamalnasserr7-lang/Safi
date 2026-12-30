@@ -17,6 +17,8 @@ import 'screens/home_screen.dart';
 import 'screens/player_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/youtube_screen.dart';
+import 'services/dash_manifest.dart';
+import 'services/fast_sources.dart';
 import 'services/app_launcher.dart';
 import 'services/browser_policy.dart';
 import 'services/search_window.dart';
@@ -129,11 +131,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   final List<DownloadItem> _downloads = <DownloadItem>[];
 
   /// الطابور: بيحدد مين يبدأ ومين يستنى، وبيرتّب اللي في الانتظار.
-  late final QueueManager _queue = QueueManager(
-    onStart: _startQueued,
-    limit: _concurrency,
-  );
-  int _concurrency = 1;
+  /// الطابور بيشتغل بحد ثابت جوه نفسه (اتنين في نفس الوقت): مفيش إعداد
+  /// للمستخدم يغيّره، والرقم عنده مش رقم في الواجهة.
+  late final QueueManager _queue = QueueManager(onStart: _startQueued);
 
   bool _wifiOnly = true;
   // مفتوح افتراضيًا، وبيتقرأ من الإعدادات المحفوظة بعد كده.
@@ -268,8 +268,6 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         _defaultQuality = settings.defaultQuality;
         _wifiOnly = settings.wifiOnly;
         _clipboardDetection = settings.clipboardDetection;
-        _concurrency = settings.concurrency;
-        _queue.limit = settings.concurrency;
         _folders = folders;
         _appVersion = appVersion;
         _welcomePending = !welcomeDone;
@@ -396,7 +394,6 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         defaultQuality: _defaultQuality,
         wifiOnly: _wifiOnly,
         clipboardDetection: _clipboardDetection,
-        concurrency: _concurrency,
       ),
     );
   }
@@ -439,15 +436,6 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     _persistHistory();
   }
 
-  /// عدد التنزيلات في نفس الوقت: بيتحفظ، ولو الرقم زاد الطابور بيبدأ
-  /// العناصر اللي مستنية على طول.
-  void _setConcurrency(int value) {
-    setState(() => _concurrency = value);
-    _queue.limit = value;
-    _persistSettings();
-    _pumpQueue();
-  }
-
   /// بيتنادى من الطابور لما عنصر يبقى دوره. العنصر بيكون بقى `running`.
   ///
   /// لو العنصر ليه مجلد تنزيل مؤقت من محاولة قبل كده، بنكمّل منه بـ
@@ -481,6 +469,16 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     Map<String, dynamic> event,
   ) async {
     final track = item.subtitle;
+    // سطر واحد بيقول إن دالة الترجمة اشتغلت أصلًا وبأي تركة: قبل كده كان
+    // سكوتها ممكن يكون «ماتنادتش» أو «رجعت بدري»، ومفيش حاجة بتفرّق.
+    PlayTrace.instance.log(
+      'SUBTITLE_FETCH_BEGIN',
+      fields: <String, String>{
+        'track': track?.code ?? 'none',
+        'target': track?.translateTo ?? '',
+        'saved': item.subtitlePath == null ? '0' : '1',
+      },
+    );
     if (track == null || item.subtitlePath != null || item.subtitleEmbedded)
       return;
 
@@ -543,8 +541,75 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       },
     );
     if (fetched.status == TranscriptStatus.ok && fetched.vtt != null) {
-      // الملف بياخد لغة المصدر اللي جبناها فعلًا، مش اللغة المطلوبة: ترجمة
-      // عربي فاضية ماحدش بيستفيد منها، واسم ملف بيقول ar ونصه إنجليزي أسوأ.
+      final sourceCues = parseCues(fetched.vtt!);
+      final target = (track.translateTo ?? '').trim();
+      // الترجمة الحقيقية: نفس الفيديو بلغة الهدف من نفس الخدمة. التوقيتات
+      // بتاخد من المصدر زي ما هي والنص المترجم بس، عشان الترجمة الآلية
+      // أحيانًا بتقسّم السطور بشكل مختلف.
+      if (target.isNotEmpty &&
+          target.toLowerCase() != track.code.toLowerCase() &&
+          sourceCues.isNotEmpty) {
+        // خدمة النص مابتترجمش: طلب لغة مش موجودة بيرجّع نفس نص المصدر
+        // بنفس التوقيتات. الترجمة بتحصل هنا، والترتيب: Google الأول وبعده
+        // MyMemory، واللي يرجّع عربي فعلي هو اللي بيتحسب.
+        final translateStart = DateTime.now();
+        ({List<String> texts, String provider})? result;
+        try {
+          // سقف ٢٠ ثانية للمرحلة كلها: الترجمة الزايدة على كده بتخلي
+          // المستخدم مستني ملف ترجمة مش فيلم.
+          result = await _translateCues(
+            sourceCues,
+            target,
+            track.code,
+          ).timeout(const Duration(seconds: 20));
+        } on TimeoutException {
+          result = null;
+        }
+        final translateMs = DateTime.now()
+            .difference(translateStart)
+            .inMilliseconds;
+        final real = result != null && _looksLikeTarget(target, result.texts);
+        fallbackTrace.log(
+          'subtitle',
+          'SUBTITLE_TRANSLATE_END',
+          fields: <String, String>{
+            'target': target,
+            'provider': result?.provider ?? 'none',
+            'source_cues': '${sourceCues.length}',
+            'ms': '$translateMs',
+            'real': real ? '1' : '0',
+          },
+        );
+        if (real) {
+          final merged = <Cue>[
+            for (var i = 0; i < sourceCues.length; i++)
+              Cue(
+                start: sourceCues[i].start,
+                end: sourceCues[i].end,
+                text: result.texts[i],
+              ),
+          ];
+          final savedTarget = await _writeSubtitleCues(
+            item,
+            merged,
+            SubtitleTrack(
+              code: target,
+              name: track.name,
+              auto: track.auto,
+              url: track.url,
+            ),
+          );
+          _lastSubtitleProvider = result.provider;
+          if (savedTarget) {
+            await _embedSidecarIntoVideo(item, target);
+            if (!mounted) return;
+            return;
+          }
+          if (!mounted) return;
+        }
+      }
+      // مفيش ترجمة حقيقية: الملف بياخد لغة المصدر اللي جبناها فعلًا، مش
+      // اللغة المطلوبة — اسم ملف بيقول ar ونصه إنجليزي أسوأ من مفيش ملف.
       final actual = SubtitleTrack(
         code: track.code,
         name: track.name,
@@ -552,12 +617,14 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         url: track.url,
         filePath: track.filePath,
       );
-      final saved = await _writeSubtitleCues(
-        item,
-        parseCues(fetched.vtt!),
-        actual,
-      );
-      if (saved || !mounted) return;
+      final saved = await _writeSubtitleCues(item, sourceCues, actual);
+      if (saved) {
+        _lastSubtitleProvider = 'none';
+        await _embedSidecarIntoVideo(item, track.code);
+        if (!mounted) return;
+        return;
+      }
+      if (!mounted) return;
       _snack('الترجمة اتنزلت بس ماقدرتش أحطها جنب الفيديو.');
       return;
     }
@@ -574,6 +641,369 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     );
   }
 
+  /// هل النص فعلًا بلغة الهدف؟ عربي لازم يكون فيه حروف عربية في نص السطور
+  /// على الأقل، وإلا الملف اسمه ar ونصه إنجليزي.
+  bool _looksLikeTarget(String code, List<String> texts) {
+    if (!code.toLowerCase().startsWith('ar')) return true;
+    final arabic = RegExp(r'[\u0600-\u06FF]');
+    final hits = texts.where((text) => arabic.hasMatch(text)).length;
+    return hits * 2 >= texts.length;
+  }
+
+  /// تنزيل مباشر من مصدر سريع: HTTP عادي لملف في كاش التطبيق، وبعدين
+  /// نشره في المكتبة. أي رد غير 2xx أو فشل نشر بيرجّع العنصر للمحرك.
+  Future<void> _runFastDownload(DownloadItem item, FastSource fast) async {
+    final started = DateTime.now();
+    void trace(String event, Map<String, String> fields) =>
+        DiscoveryTrace.instance.log('quality', event, fields: fields);
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+    File? temp;
+    try {
+      if (mounted) {
+        setState(() {
+          item.phase = DownloadPhase.running;
+          item.percent = 0;
+          item.message = null;
+        });
+      }
+      final request = await client.getUrl(Uri.parse(fast.url)).timeout(
+        const Duration(seconds: 15),
+      );
+      request.followRedirects = true;
+      fast.headers.forEach(request.headers.set);
+      final response = await request.close().timeout(
+        const Duration(seconds: 20),
+      );
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        trace('FAST_DOWNLOAD', <String, String>{
+          'source': fast.kind,
+          'ok': '0',
+          'status': '${response.statusCode}',
+          'reason': 'http',
+        });
+        _fallBackToEngine(item);
+        return;
+      }
+      final total = response.contentLength;
+      temp = File(
+        '${Directory.systemTemp.path}/fast-${DateTime.now().microsecondsSinceEpoch}.mp4',
+      );
+      final sink = temp.openWrite();
+      var received = 0;
+      await for (final chunk in response) {
+        sink.add(chunk);
+        received += chunk.length;
+        if (mounted && total > 0) {
+          final percent = (received * 100 / total).clamp(0, 99).toDouble();
+          setState(() => item.percent = percent);
+        }
+      }
+      await sink.flush();
+      await sink.close();
+      final published = await _service.publishFile(path: temp.path);
+      if (published == null || published.isEmpty) {
+        trace('FAST_DOWNLOAD', <String, String>{
+          'source': fast.kind,
+          'ok': '0',
+          'ms': '${DateTime.now().difference(started).inMilliseconds}',
+          'reason': 'publish',
+        });
+        _fallBackToEngine(item);
+        return;
+      }
+      trace('FAST_DOWNLOAD', <String, String>{
+        'source': fast.kind,
+        'ok': '1',
+        'ms': '${DateTime.now().difference(started).inMilliseconds}',
+        'reason': 'direct',
+      });
+      if (!mounted) return;
+      setState(() {
+        item.phase = DownloadPhase.done;
+        item.percent = 100;
+        item.savedPath = published;
+        item.speedBytesPerSecond = null;
+        item.etaSeconds = null;
+      });
+      _persistHistory();
+      _pumpQueue();
+    } catch (error) {
+      trace('FAST_DOWNLOAD', <String, String>{
+        'source': fast.kind,
+        'ok': '0',
+        'ms': '${DateTime.now().difference(started).inMilliseconds}',
+        'reason': 'error',
+      });
+      _fallBackToEngine(item);
+    } finally {
+      client.close(force: true);
+      try {
+        if (temp != null && temp.existsSync()) temp.deleteSync();
+      } catch (_) {}
+    }
+  }
+
+  /// رجوع للمحرك بعد فشل التنزيل المباشر: العنصر بيرجع الطابور العادي.
+  void _fallBackToEngine(DownloadItem item) {
+    if (!mounted) return;
+    setState(() {
+      item.phase = DownloadPhase.queued;
+      item.percent = 0;
+    });
+    _pumpQueue();
+  }
+
+  /// آخر مصدر سريع نجح (فيسبوك/تيك توك): بيمشي معه هيدرات التشغيل.
+  FastSource? _lastFastSource;
+
+  /// آخر مزوّد ترجمة اشتغل في الجلسة: بيتكتب في سطر الدمج.
+  String? _lastSubtitleProvider;
+
+  /// بيحط ملف الترجمة جوّه الفيديو المنزّل (mov_text). لو فشل، الملف
+  /// الأصلي بيفضل زي ما هو والترجمة بتفضل جنبه — مفيش داعي نخسر فيديو
+  /// عشان دمج.
+  Future<void> _embedSidecarIntoVideo(DownloadItem item, String lang) async {
+    final sidecar = item.subtitlePath;
+    final video = item.savedPath;
+    if (sidecar == null || video == null || video.isEmpty) return;
+    final started = DateTime.now();
+    var err = '-';
+    Map<String, String>? result;
+    try {
+      result = await _service.embedSidecar(
+        videoPath: video,
+        subtitlePath: sidecar,
+        language: _iso3(lang),
+      );
+      if (result == null) err = 'embed_failed';
+    } catch (error) {
+      err = 'embed_failed';
+    }
+    PlayTrace.instance.log(
+      'SUBTITLE_EMBED',
+      fields: <String, String>{
+        'ok': result != null ? '1' : '0',
+        'lang': _iso3(lang),
+        'provider': _lastSubtitleProvider ?? 'none',
+        'ms': '${DateTime.now().difference(started).inMilliseconds}',
+        'err': err,
+      },
+    );
+    if (result != null && mounted) {
+      final newVideo = result['videoPath'] ?? '';
+      final newSubtitle = result['subtitlePath'] ?? '';
+      setState(() {
+        item.subtitleEmbedded = true;
+        // الدمج بينشر صف جديد ويمسح القديم: العنصر لازم يمسك الملف اللي
+        // عاش بالاسم النظيف، هو والترجمة اللي اتعادت تسميتها معاه.
+        if (newVideo.isNotEmpty && newVideo != video) item.savedPath = newVideo;
+        if (newSubtitle.isNotEmpty && newSubtitle != sidecar) {
+          item.subtitlePath = newSubtitle;
+        }
+      });
+      _persistHistory();
+    }
+  }
+
+  /// كود ISO 639-2 لسطر الأثر (نفس اللي بيتكتب في الميتاداتا).
+  String _iso3(String code) {
+    switch (code.toLowerCase().split('-').first) {
+      case 'ar':
+        return 'ara';
+      case 'en':
+        return 'eng';
+      case 'fr':
+        return 'fre';
+      case 'de':
+        return 'ger';
+      case 'es':
+        return 'spa';
+      case 'tr':
+        return 'tur';
+      case 'ru':
+        return 'rus';
+      case 'hi':
+        return 'hin';
+      case 'ur':
+        return 'urd';
+      case 'id':
+        return 'ind';
+      default:
+        return 'und';
+    }
+  }
+
+  /// ترجمة نصوص السطور: Google gtx الأول، MyMemory التاني. بيرجّع النصوص
+  /// واسم المزوّد، أو null لو مفيش مزوّد رجّع ترجمة كاملة.
+  Future<({List<String> texts, String provider})?> _translateCues(
+    List<Cue> cues,
+    String target,
+    String source,
+  ) async {
+    final texts = <String>[
+      for (final cue in cues) cue.text.replaceAll(RegExp(r'\s+'), ' ').trim(),
+    ];
+    if (texts.isEmpty) return null;
+    final sl = source.toLowerCase().split('-').first;
+    final tl = target.toLowerCase().split('-').first;
+    if (sl.isEmpty || tl.isEmpty || sl == tl) return null;
+    final google = await _googleTranslate(texts, sl, tl);
+    if (google != null) return (texts: google, provider: 'gtx');
+    final memory = await _myMemoryTranslate(texts, sl, tl);
+    if (memory != null) return (texts: memory, provider: 'mymemory');
+    return null;
+  }
+
+  /// Google gtx: بيرجّع النص في مقاطع؛ بنجمعها وبنقسّمها على السطور، ولو
+  /// عدد السطور مش مطابق بيرجّع null بدل ما يخبّط التوقيتات.
+  Future<List<String>?> _googleTranslate(
+    List<String> texts,
+    String sl,
+    String tl,
+  ) async {
+    final out = <String>[];
+    var index = 0;
+    while (index < texts.length) {
+      final chunk = <String>[];
+      var size = 0;
+      while (index < texts.length && size + texts[index].length < 1500) {
+        chunk.add(texts[index]);
+        size += texts[index].length + 1;
+        index++;
+      }
+      if (chunk.isEmpty) {
+        chunk.add(texts[index]);
+        index++;
+      }
+      final got = await _googleLines(chunk, sl, tl);
+      if (got == null) return null;
+      out.addAll(got);
+    }
+    return out.length == texts.length ? out : null;
+  }
+
+  /// بيرجّع سطور بعدد السطور اللي دخلت بالظبط. لو المزوّد دمج أو ضيّع سطر،
+  /// الدفعة بتتقسم نصين وتتعاد أصغر — عشان التوقيتات ماتزحلقش.
+  Future<List<String>?> _googleLines(
+    List<String> chunk,
+    String sl,
+    String tl,
+  ) async {
+    final got = await _googleChunk(chunk, sl, tl);
+    if (got != null) return got;
+    if (chunk.length <= 1) return null;
+    final mid = chunk.length ~/ 2;
+    final head = await _googleLines(chunk.sublist(0, mid), sl, tl);
+    if (head == null) return null;
+    final tail = await _googleLines(chunk.sublist(mid), sl, tl);
+    if (tail == null) return null;
+    return <String>[...head, ...tail];
+  }
+
+  Future<List<String>?> _googleChunk(
+    List<String> chunk,
+    String sl,
+    String tl,
+  ) async {
+    final client = HttpClient();
+    client.connectionTimeout = const Duration(seconds: 8);
+    try {
+      final uri = Uri.https('translate.googleapis.com', '/translate_a/single', {
+        'client': 'gtx',
+        'sl': sl,
+        'tl': tl,
+        'dt': 't',
+        'q': chunk.join('\n'),
+      });
+      final request = await client.getUrl(uri).timeout(
+        const Duration(seconds: 12),
+      );
+      final response = await request.close().timeout(
+        const Duration(seconds: 20),
+      );
+      final body = await response.transform(utf8.decoder).join();
+      if (response.statusCode != 200) return null;
+      // رد غير JSON معناه بلوك من جوجل، مش ترجمة.
+      final dynamic decoded = jsonDecode(body);
+      if (decoded is! List || decoded.isEmpty) return null;
+      final segments = decoded.first;
+      if (segments is! List) return null;
+      final joined = StringBuffer();
+      for (final segment in segments) {
+        if (segment is List && segment.isNotEmpty && segment.first is String) {
+          joined.write(segment.first as String);
+        }
+      }
+      final lines = joined.toString().split('\n');
+      if (lines.length != chunk.length) return null;
+      return lines;
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// MyMemory: سطر سطر، بحد أقصى ٥٠٠ حرف للطلب. أي رد حد استخدام أو
+  /// تحذير بيرجّع null (فشل، مش نجاح).
+  Future<List<String>?> _myMemoryTranslate(
+    List<String> texts,
+    String sl,
+    String tl,
+  ) async {
+    final out = <String>[];
+    final client = HttpClient();
+    client.connectionTimeout = const Duration(seconds: 8);
+    try {
+      for (var i = 0; i < texts.length; i++) {
+        final text = texts[i];
+        if (text.isEmpty) {
+          out.add(text);
+          continue;
+        }
+        final uri = Uri.https('api.mymemory.translated.net', '/get', {
+          // الحد الأقصى عند الخدمة ٥٠٠ حرف، وأي زيادة بترد QUERY LENGTH
+          // LIMIT EXCEEDED — فبنبعت ٤٠٠ كأقصى.
+          'q': text.length > 400 ? text.substring(0, 400) : text,
+          'langpair': '$sl|$tl',
+        });
+        final request = await client.getUrl(uri).timeout(
+          const Duration(seconds: 12),
+        );
+        final response = await request.close().timeout(
+          const Duration(seconds: 20),
+        );
+        final body = await response.transform(utf8.decoder).join();
+        if (response.statusCode != 200) return null;
+        final dynamic decoded = jsonDecode(body);
+        if (decoded is! Map) return null;
+        final status = decoded['responseStatus'];
+        if (status is num && status != 200) return null;
+        final data = decoded['responseData'];
+        if (data is! Map) return null;
+        final translated = data['translatedText'];
+        if (translated is! String || translated.trim().isEmpty) return null;
+        // رسايل الحد بتوصل جوه النص نفسه، مش كود خطأ.
+        final lower = translated.toLowerCase();
+        if (lower.contains('mymemory warning') ||
+            lower.contains('query length limit') ||
+            lower.contains('invalid') && lower.contains('language')) {
+          return null;
+        }
+        out.add(translated.trim());
+        // فاصل قصير: الخدمة المجانية بتحد الطلبات المتلزقة.
+        if (i % 5 == 4) {
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+        }
+      }
+      return out.length == texts.length ? out : null;
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   /// بيكتب الترجمة جنب الفيديو بصيغة srt. بيرجّع true لو اتحفظ.
   Future<bool> _writeSubtitleCues(
     DownloadItem item,
@@ -583,6 +1013,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     if (cues.isEmpty) return false;
     // اسم فريد لكل عملية: تنزيلين لنفس العنوان في نفس الوقت كانوا بيكتبوا
     // على نفس الملف المؤقت.
+    final saveStart = DateTime.now();
     final unique = '${DateTime.now().microsecondsSinceEpoch}-${item.id}';
     // اسم الملف بلغة الترجمة المطلوبة، مش لغة المصدر: المشغل بيدوّر على
     // «اسم الفيديو.en.srt»، ولو سمّيناه بلغة المصدر مش هيلاقيه.
@@ -599,11 +1030,33 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         videoName: _videoStem(item),
       );
       if (!mounted) return false;
-      if (saved == null || saved.isEmpty) return false;
+      final ok = saved != null && saved.isNotEmpty;
+      PlayTrace.instance.log(
+        'SUBTITLE_SAVE',
+        fields: <String, String>{
+          'ok': ok ? '1' : '0',
+          'lang': _iso3(track.code),
+          'ms': '${DateTime.now().difference(saveStart).inMilliseconds}',
+          'err': ok ? '-' : 'publish_failed',
+        },
+      );
+      if (!ok) return false;
       setState(() => item.subtitlePath = saved);
       _persistHistory();
       return true;
-    } catch (_) {
+    } catch (error) {
+      PlayTrace.instance.log(
+        'SUBTITLE_SAVE',
+        fields: <String, String>{
+          'ok': '0',
+          'lang': _iso3(track.code),
+          'ms': '${DateTime.now().difference(saveStart).inMilliseconds}',
+          'err': error.toString().substring(
+            0,
+            error.toString().length > 60 ? 60 : error.toString().length,
+          ),
+        },
+      );
       return false;
     } finally {
       try {
@@ -1034,6 +1487,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       if (!mounted) return;
       final navigator = Navigator.of(context);
       navigator.pop();
+      trace.log('PLAYER_PUSH_BEGIN', fields: <String, String>{'from': 'fallback'});
       await navigator.push(
         MaterialPageRoute<void>(
           builder: (_) => PlayerScreen(
@@ -1050,7 +1504,14 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     } on WatchPrepareError catch (error) {
       trace.log(
         'FALLBACK_END',
-        fields: <String, String>{'success': '0', 'error': 'prepare_failed'},
+        fields: <String, String>{
+          'success': '0',
+          'error': 'prepare_failed',
+          // نص الفشل نفسه، مش كود عام: «فشل» من غير سبب مش تشخيص.
+          'detail': error.message.length > 160
+              ? error.message.substring(0, 160)
+              : error.message,
+        },
       );
       if (!mounted) return;
       Navigator.of(context).pop();
@@ -1074,8 +1535,11 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     // مهمة واحدة لكل (فيديو + جودة): الشيت والكارد والمشغّل بيشاركوا نفس
     // المهمة. قبل كده كل واحد كان بيعمل مهمة لوحده، فسجل جهازه ورّى تلات
     // تجهيزات لنفس الفيديو على تلات ثريدات، وكل واحد بيفتح مشغّل.
-    final key =
-        '${_lastUrl.trim()}|${option.formatId ?? option.id}|${option.label}';
+    // مفتاح المهمة الفيديو نفسه، مش (فيديو + جودة + تسمية): طلبين لجودتين
+    // مختلفتين على نفس الفيديو كانوا بيفتحوا مهمتين على المحرك في نفس الوقت،
+    // وكل واحدة بتحمّل نسخة كاملة. دلوقتي الطلب التاني بيركب على نفس المهمة
+    // الجارية وبيستنى نفس النتيجة، فمحرك واحد بس بيشتغل للفيديو الواحد.
+    final key = _lastUrl.trim();
     final running = _watchGate.inFlight(key);
     if (running != null) return running;
     // سقف: محاولتين لكل فيديو في الجلسة. التالتة بترجع فشل نهائي بدل ما
@@ -1107,6 +1571,19 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       ),
     );
     _watchGate.track(key, future);
+    // نبضة كل ٥ ثواني طول التجهيز: بتفرّق بين «مستني المحرك» و«الخيط
+    // الرئيسي واقف». لو النبض اختفى من السجل والفجوة موجودة، يبقى فيه شغل
+    // تقيل على الـUI مش انتظار.
+    final tickStart = DateTime.now();
+    final ticker = Timer.periodic(const Duration(seconds: 5), (_) {
+      PlayTrace.instance.log(
+        'WATCH_TICK',
+        fields: <String, String>{
+          'elapsed': '${DateTime.now().difference(tickStart).inMilliseconds}',
+        },
+      );
+    });
+    unawaited(future.then((_) {}, onError: (_) {}).whenComplete(ticker.cancel));
     unawaited(_startWatchJob(option, completer, onProgress));
     return future;
   }
@@ -1822,6 +2299,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
           title: result.title,
           thumbnailUrl: result.thumbnailUrl,
           resolveTarget: () => _resolvePlayTarget(url),
+          // الشاشة اللي طلبت التجهيز اتقفلت قبل ما الملف يخلص: الملف
+          // بيتفتح في مشغّل جديد بدل ما يتساب من غير ما حد يشوفه.
+          onOrphanTarget: (target) => _openPreparedOrphan(target),
           onCancelResolve: () => unawaited(_service.cancelProbe()),
           onRefreshStream: ({String? preferClients}) =>
               _refreshStreamUrl(url, preferClients: preferClients),
@@ -1935,6 +2415,31 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// حل الرابط اللي المشغّل هيتشغّل عليه بعد ما شاشة المشغّل اتفتحت خلاص:
   /// الفحص الأول، وبعده ستريم مباشر لو موجود، وإلا نفس مسار التجهيز القديم
   /// (تنزيل + دمج) وبنرجّع الملف المحلي. مسار التنزيل نفسه ماتغيّرش.
+  /// فتح مشغّل على ملف اتجهّز بعد ما الشاشة اللي طلبته اتقفلت.
+  void _openPreparedOrphan(PlayTarget target) {
+    final nav = SafiApp.navigatorKey.currentState;
+    PlayTrace.instance.log(
+      'PLAYER_ORPHAN_OPEN',
+      fields: <String, String>{'local': target.isLocal ? '1' : '0'},
+    );
+    if (nav == null || !target.isLocal) return;
+    unawaited(
+      nav.push(
+        MaterialPageRoute<void>(
+          builder: (_) => PlayerScreen(
+            title: _media?.title ?? '',
+            url: target.url,
+            quality: target.quality ?? '',
+            subtitles: target.subtitles,
+            visitorData: _innerTube.visitorData,
+            isLocal: true,
+            isYouTube: _media != null && _isYouTubeSource(_media!),
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<PlayTarget?> _resolvePlayTarget(String url) async {
     // مسارين في نفس الوقت: استخراج المحرك (الجودات الكاملة) وInnerTube
     // (رابط تشغيل جاهز من نفس رد /player).
@@ -1946,6 +2451,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     final probeFuture = _probe(url);
     final videoId = youtubeVideoId(url);
     if (videoId != null) {
+      // مفيش نداء زيادة على عميل تاني بيدوّر على مانيفست: الرد اللي في إيدنا
+      // هو اللي بيحدد المسار. نداء سفاري زيادة كان بيضيّع الرد الحي ويرمي
+      // المستخدم في تجهيز ٣٥-١١٨ ثانية.
       final early = await _earlyStreamFor(videoId);
       if (early != null && mounted && url == _lastUrl.trim()) {
         PlayTrace.instance.log(
@@ -1955,6 +2463,14 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
             'format': 'early',
             'protocol': 'https',
             'ms': '0',
+          },
+        );
+        PlayTrace.instance.log(
+          'PLAYER_ROUTE',
+          fields: <String, String>{
+            'route': early.label.isEmpty ? 'hls' : 'progressive',
+            'video': early.label.isEmpty ? 'manifest' : 'muxed',
+            'audio': early.label.isEmpty ? 'manifest' : 'muxed',
           },
         );
         // المحرك بيكمّل: نتيجته بتحدّث الكارت وقايمة الجودات، وأخطاؤه مش
@@ -1972,12 +2488,80 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     }
     final media = await probeFuture;
     if (media == null || !mounted) return null;
+    // مصدر سريع: الرابط المباشر بيتشغّل زي ما هو، والهيدرات بتروح معاه.
+    if (media.source == 'facebook_fast' || media.source == 'tiktok_fast') {
+      final fast = _lastFastSource;
+      final direct = media.formats.isEmpty ? null : media.formats.first.playUrl;
+      if (fast != null && direct != null && direct.isNotEmpty) {
+        PlayTrace.instance.log(
+          'PLAYER_ROUTE',
+          fields: <String, String>{
+            'route': 'progressive',
+            'video': 'fast',
+            'audio': 'fast',
+            'source': media.source,
+          },
+        );
+        return PlayTarget(
+          direct,
+          subtitles: media.subtitles,
+          quality: 'MP4',
+          httpHeaders: fast.headers,
+        );
+      }
+    }
     final trace = PlayTrace.instance;
     trace.begin(videoHash: PlayTrace.hashVideo(url), source: media.source);
     trace.log('RESOLVE_BEGIN', fields: <String, String>{'from': 'result_tap'});
+    // مسار DASH محلي: مانيفست صغير على نفس الروابط المباشرة اللي في إيدنا،
+    // والمشغّل بيدمج الصورة والصوت بنفسه زي يوتيوب — من غير تجهيز ولا تنزيل.
+    final dash = dashPickFor(media.formats);
+    if (dash != null) {
+      final manifest = await writeDashManifest(dash, media.durationSeconds);
+      if (manifest != null && mounted) {
+        trace.log(
+          'PLAYER_ROUTE',
+          fields: <String, String>{
+            'route': 'dash',
+            'video': dash.video.itag,
+            'audio': dash.audio.itag,
+            'manifest': manifest.split('/').last,
+          },
+        );
+        return PlayTarget(
+          manifest,
+          isLocal: true,
+          subtitles: media.subtitles,
+          quality: dash.video.label,
+          clientSet: media.clientSet,
+        );
+      }
+      trace.log(
+        'PLAYER_ROUTE',
+        fields: <String, String>{
+          'route': 'dash',
+          'video': dash.video.itag,
+          'audio': dash.audio.itag,
+          'err': 'manifest_write_failed',
+        },
+      );
+    } else {
+      trace.log(
+        'PLAYER_ROUTE',
+        fields: <String, String>{'route': 'none', 'err': 'no_dash_pair'},
+      );
+    }
     final resolveStarted = DateTime.now();
     final route = playbackRouteFor(media.formats);
     final stream = route.stream;
+    trace.log(
+      'PLAYER_ROUTE',
+      fields: <String, String>{
+        'route': stream == null ? 'none' : 'progressive',
+        'video': stream?.formatId ?? '-',
+        'audio': stream?.formatId ?? '-',
+      },
+    );
     trace.log(
       'RESOLVE_END',
       fields: <String, String>{
@@ -2009,13 +2593,25 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     }
     final source = route.prepare;
     if (source == null) return null;
+    // مفيش رابط مباشر. المشغّل بيفتح على طول وبينتظر جوّاه، والمستخدم بيشوف
+    // سطر واحد بيقول إن النسخة بتتجهّز بدل شاشة ساكتة.
     trace.log(
       'FALLBACK_BEGIN',
-      fields: <String, String>{'reason': 'no_stream_url'},
+      fields: <String, String>{'reason': 'no_direct_url', 'mode': 'prepare'},
     );
+    if (mounted) {
+      _snack('مفيش تشغيل مباشر للفيديو ده. بنجهّز نسخة تشتغل من الجهاز.');
+    }
     try {
       final path = await prepareForWatch(source, (_) {});
       trace.log('FALLBACK_END', fields: <String, String>{'success': '1'});
+      trace.log(
+        'PLAY_TARGET_READY',
+        fields: <String, String>{
+          'local': '1',
+          'file': path.split('/').last,
+        },
+      );
       if (!mounted) return null;
       return PlayTarget(
         path,
@@ -2096,6 +2692,27 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     if (UrlValidator.looksLikePlaylist(url)) {
       await _openPlaylist(url);
       return null;
+    }
+    // فيسبوك وتيك توك: طلب واحد بيرجّع رابط MP4 مباشر. لو نجح، مفيش محرك
+    // خالص — لا فحص ولا استخراج ولا تنزيل بمساره.
+    if (isFacebookFastUrl(url) || isTikTokFastUrl(url)) {
+      final fast = await fastProbe(
+        url,
+        (event, fields) =>
+            DiscoveryTrace.instance.log('quality', event, fields: fields),
+      );
+      if (fast != null) {
+        if (!mounted) return null;
+        _lastFastSource = fast;
+        final info = fast.toMediaInfo();
+        setState(() {
+          _media = info;
+          _mediaNotifier.value = info;
+          _probing = false;
+          _error = null;
+        });
+        return info;
+      }
     }
     setState(() {
       _probing = true;
@@ -2444,6 +3061,13 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     // التنزيل اتحط في الطابور: البلوك المموّه مابقاش له لازمة، بيتقفل
     // فورًا. قبل كده كان بيفضل على الشاشة بعد ما المستخدم يختار جودة.
     _hidePrepareOverlay();
+    // مصدر سريع (فيسبوك/تيك توك): بننزّل الرابط المباشر بنفسنا وننشره،
+    // ومابنلمسش المحرك خالص. أي فشل بيرجّع العنصر للطابور العادي.
+    final fast = _lastFastSource;
+    if (fast != null && (item.url ?? '').trim() == _lastUrl.trim()) {
+      unawaited(_runFastDownload(item, fast));
+      return;
+    }
     // الطابور بيقرر: لو فيه مكان بيبدأ فورًا، وإلا بيفضل «في الانتظار».
     _pumpQueue();
   }
@@ -2977,6 +3601,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         // مابيتفتحش — الفيديو بيتحضّر ويتساب.
         onPlayPrepared: (path, label) async {
           if (!mounted) return;
+          PlayTrace.instance.log(
+            'PLAYER_PUSH_BEGIN',
+            fields: <String, String>{'from': 'sheet'},
+          );
           await Navigator.of(context).push(
             MaterialPageRoute<void>(
               builder: (_) => PlayerScreen(
@@ -3415,8 +4043,6 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         folders: _folders,
         wifiOnly: _wifiOnly,
         defaultQuality: _defaultQuality,
-        concurrency: _concurrency,
-        onConcurrency: _setConcurrency,
         onWifiOnly: (value) {
           setState(() => _wifiOnly = value);
           _persistSettings();

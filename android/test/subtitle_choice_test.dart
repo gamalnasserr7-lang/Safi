@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -189,6 +190,25 @@ void main() {
     await tester.pump();
     expect(find.text('ترجمة'), findsOneWidget);
 
+    // الملف لازم يكون موجود فعلًا: الصف مابقاش بيصدّق المسار لوحده.
+    final dir = Directory.systemTemp.createTempSync('safi-sub');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final saved = File('${dir.path}/v.ar.srt')..writeAsStringSync('1\n');
+    await tester.pumpWidget(MaterialApp(
+      home: Directionality(
+        textDirection: TextDirection.rtl,
+        child: Scaffold(
+          body: ListView(children: [
+            DownloadRow(item: make(path: saved.path, tracks: const [track]), onSubtitle: () {}),
+          ]),
+        ),
+      ),
+    ));
+    await tester.pump();
+    expect(find.text('ترجمة'), findsNothing);
+    expect(find.textContaining('الترجمة معاها'), findsOneWidget);
+
+    // ومسار من غير ملف: الزرار يرجع، والشيب مايبانش.
     await tester.pumpWidget(MaterialApp(
       home: Directionality(
         textDirection: TextDirection.rtl,
@@ -200,8 +220,8 @@ void main() {
       ),
     ));
     await tester.pump();
-    expect(find.text('ترجمة'), findsNothing);
-    expect(find.textContaining('الترجمة معاها'), findsOneWidget);
+    expect(find.text('ترجمة'), findsOneWidget);
+    expect(find.textContaining('الترجمة معاها'), findsNothing);
   });
 
   testWidgets('صف منزّل: فتح جوّه التطبيق، ومشغّل تاني كاختيار، ومكان الملف بصراحة', (tester) async {

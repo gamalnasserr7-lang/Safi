@@ -336,7 +336,10 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                           onMoveUp: widget.canMoveUp(item) ? () => widget.onMoveUp(item) : null,
                           onMoveDown: widget.canMoveDown(item) ? () => widget.onMoveDown(item) : null,
                           onDetails: () => _showDetails(item),
-                          onSubtitle: item.subtitlePath == null && item.subtitleTracks.isNotEmpty
+                          // الملف على القرص هو الدليل، مش المسار: صف
+                          // كان بيخفي الزرار ويقول «معاها» وملف مش موجود.
+                          onSubtitle: !item.subtitleOnDisk &&
+                                  item.subtitleTracks.isNotEmpty
                               ? () => widget.onSubtitle(item)
                               : null,
                         ),

@@ -266,10 +266,14 @@ class YtdlpPlugin(
         const val STAGING_MAX_AGE_MS = 24L * 60 * 60 * 1000
 
         /// الخيارات الإضافية المسموحة. أي مفتاح تاني بيتجاهل.
+        ///
+        /// فلاجز الترجمة رجعت هنا بعد ما اتأكدنا من جهازه إن مسار التطبيق
+        /// لوحده مابينزّلش ملف الترجمة: تنزيل كامل خلص ومفيش .srt على الجهاز.
+        /// المحرك هو اللي بينزّل الملف، و--ignore-errors هي اللي بتمنع 429
+        /// على الترجمة إنه يرمي الفيديو اللي نزل.
         val allowedExtraOptions = setOf(
             "--download-sections",
             "--force-keyframes-at-cuts",
-            // الترجمة: المحرك هو اللي بينزّل ملفها مع الفيديو.
             "--write-subs",
             "--write-auto-subs",
             "--sub-langs",
@@ -1385,6 +1389,10 @@ class YtdlpPlugin(
         merge: Boolean,
     ): File {
         val request = baseRequest(pageUrl)
+        // --ignore-errors: خطأ في أي خطوة تانية (ترجمة اتحددت على 429،
+        // post-processor فشل) مايخليش المحرك يخرج بكود فشل بعد ما الفيديو
+        // نزل. الحزام التاني إننا بننشر الملف اللي موجود برضه.
+        request.addOption("--ignore-errors")
         request.addOption("-f", selector)
         if (merge) request.addOption("--merge-output-format", "mp4")
         request.addOption("-o", File(dir, "out.%(ext)s").absolutePath)
@@ -1420,6 +1428,25 @@ class YtdlpPlugin(
         lastEngineExit = run.exitCode
         lastStage = "merged: engine exit " + run.exitCode
         if (stoppedJobs[jobId] != null) throw IllegalStateException("cancelled")
+        // الملف النهائي بس: مش جزء (out.f396.mp4)، مش مؤقت (.part/.ytdl)،
+        // ولازم امتداد نهائي. لو فيه أكتر من واحد، الأكبر هو المدموج.
+        val finalExts = setOf("mp4", "mkv", "webm", "m4a", "mp3")
+        val produced = dir.listFiles()
+            ?.filter { file ->
+                file.isFile &&
+                    file.name.startsWith("out.") &&
+                    file.extension.lowercase() in finalExts &&
+                    !Regex("^out\\.f\\d+\\.").containsMatchIn(file.name)
+            }
+            ?.maxByOrNull { it.length() }
+        if (produced != null && produced.length() > 32 * 1024) {
+            if (run.exitCode != 0) {
+                // الملف نزل: خطأ بعد التنزيل بيتسجل تحذير ومش بيرميه.
+                lastErrorText = "warning: " + run.err.takeLast(300)
+                lastProbeReport += "\nmerged: exit " + run.exitCode + " but the file is there"
+            }
+            return produced
+        }
         if (run.exitCode != 0) {
             val text = run.err.ifEmpty { run.out }.trim()
             if (DownloadFailure.isTokenBlocked(text)) {
@@ -1429,8 +1456,7 @@ class YtdlpPlugin(
                 text.take(300).ifEmpty { "المحرك خرج بكود " + run.exitCode }
             )
         }
-        return dir.listFiles()?.firstOrNull { it.isFile && it.name.startsWith("out.") }
-            ?: throw IllegalStateException("المحرك خلص من غير ملف.")
+        throw IllegalStateException("المحرك خلص من غير ملف.")
     }
 
     /// تنزيل مسار واحد على ملف، بتقدّم محوّل للمدى [from, to].
@@ -3005,6 +3031,10 @@ class YtdlpPlugin(
                     // من كده بيبدأ يضر (سيرفرات بتحدّ الاتصالات، واحتمال
                     // تقييد أعلى). ٤ هي اللي بنستقر عليها.
                     request.addOption("--concurrent-fragments", "4")
+                    // خطأ في خطوة تانية (ترجمة، صورة غلاف، post-processor)
+                    // مايخليش المحرك يخرج بكود فشل بعد ما الملف نزل. مع فحص
+                    // «الملف موجود» ده حزام تاني مستقل.
+                    request.addOption("--ignore-errors")
                     // تنزيل: مهل سخية. تبديل برج شبكة في نص التنزيل مش سبب
                     // لضيّاع الملف.
                     request.addOption("--socket-timeout", "15")
@@ -3123,9 +3153,22 @@ class YtdlpPlugin(
                     // Function3: (progress: Float, etaInSeconds: Long, line: String).
                     var lastNotified = -1
                     var mergeNotified = false
+                    var impersonationNoted = false
                     val response = try {
                     YoutubeDL.getInstance().execute(request, jobId) { progress, etaInSeconds, line ->
-                        if (line.isNotBlank()) note("engine> " + Redact.text(line))
+                        if (line.isNotBlank()) {
+                            // تحذير التمثيل بيتكرر في كل محاولة وملوش لازمة
+                            // في التقرير: بيتكتب مرة واحدة، وباقي التحذيرات
+                            // زي ما هي.
+                            if (line.contains("impersonate target", ignoreCase = true)) {
+                                if (!impersonationNoted) {
+                                    impersonationNoted = true
+                                    note("impersonation: no target available (warning only)")
+                                }
+                            } else {
+                                note("engine> " + Redact.text(line))
+                            }
+                        }
                         // الدمج بيحصل بعد التنزيل، والنسبة بتقف عند ١٠٠٪.
                         // بنقول للواجهة إنه بيدمج بدل ما تبان واقفة.
                         if (!mergeNotified &&
@@ -3272,6 +3315,27 @@ class YtdlpPlugin(
                 // يبقى ده جزء مش فيلم يتفرج عليه.
                 fun looksLikeStreamPiece(file: File): Boolean =
                     Regex("\\.f\\d+\\.[A-Za-z0-9]+$").containsMatchIn(file.name)
+                // ملف ميديا كامل نزل فعلًا؟ يبقى التنزيل نجح، وأي خطأ بعد
+                // التنزيل (ترجمة 429، دمج، تحذير) بيتسجل تحذير ومش بيرمي
+                // الشغل. قبل كده كان خطأ الترجمة بيضيّع الفيديو اللي نزل.
+                if (firstError != null) {
+                    // الملف النهائي بس: مش جزء (f396.mp4)، مش مؤقت، ولازم
+                    // امتداد نهائي. الأصلح هو الأكبر.
+                    val finalExts = setOf("mp4", "mkv", "webm", "m4a", "mp3")
+                    val done = mediaFiles(staging)
+                        .filter {
+                            !looksLikeStreamPiece(it) &&
+                                it.extension.lowercase() in finalExts &&
+                                it.length() > 32 * 1024
+                        }
+                        .maxByOrNull { it.length() }
+                    if (done != null) {
+                        note("output exists despite the engine error: " + done.name)
+                        lastStage = "download: published despite engine error"
+                        lastErrorText = "warning: " + (firstError?.message ?: "").take(300)
+                        firstError = null
+                    }
+                }
                 val staged = mediaFiles(staging)
                 val needsFallback = firstError != null ||
                     (mode != "audio" && (staged.size != 1 || looksLikeStreamPiece(staged.first())))

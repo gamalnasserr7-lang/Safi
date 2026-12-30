@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -100,15 +101,33 @@ void main() {
   });
 
   testWidgets('ترجمة اتحفظت: الشيب بيبان وزرار الترجمة بيختفي', (tester) async {
+    // الشيب بيتبع الملف نفسه: بنكتب ملف حقيقي، لأن الصف مابقاش بيصدّق
+    // المسار لوحده بعد ما قال «معاها» وملف مش موجود.
+    final dir = Directory.systemTemp.createTempSync('safi-lib');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final sub = File('${dir.path}/v.ar.srt')..writeAsStringSync('1\n');
     await _pumpLibrary(
       tester,
-      <DownloadItem>[_done(subtitlePath: 'Movies/Safi/v.ar.vtt')],
+      <DownloadItem>[_done(subtitlePath: sub.path)],
       onOpen: (_) {},
       onOpenExternal: (_) {},
     );
 
     expect(find.text('الترجمة معاها'), findsOneWidget);
     expect(find.text('ترجمة'), findsNothing);
+  });
+
+  testWidgets('مسار ترجمة مش موجود: الشيب مايبانش', (tester) async {
+    await _pumpLibrary(
+      tester,
+      <DownloadItem>[_done(subtitlePath: 'Movies/Safi/مش-موجود.ar.vtt')],
+      onOpen: (_) {},
+      onOpenExternal: (_) {},
+      onSubtitle: (_) {},
+    );
+
+    expect(find.text('الترجمة معاها'), findsNothing);
+    expect(find.text('ترجمة'), findsOneWidget);
   });
 
   testWidgets('من غير ترجمة محفوظة: زرار الترجمة بيظهر', (tester) async {

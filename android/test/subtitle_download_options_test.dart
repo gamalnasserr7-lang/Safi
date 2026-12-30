@@ -18,7 +18,7 @@ void main() {
     test('تركة عادية: بنسأل عن لغتها هي', () {
       const track = SubtitleTrack(code: 'ar', name: 'العربية', auto: true);
       final options = subtitleOptions(track);
-      expect(valueOf(options, '--sub-langs'), 'ar.*,ar');
+      expect(valueOf(options, '--sub-langs'), 'ar');
       expect(valueOf(options, '--convert-subs'), 'srt');
       expect(valueOf(options, '--sub-format'), 'srt/best');
       expect(options.any((option) => option.key == '--write-subs'), isTrue);
@@ -35,7 +35,7 @@ void main() {
       final english = source.translatedTo('en');
       expect(english, isNotNull);
       final options = subtitleOptions(english!);
-      expect(valueOf(options, '--sub-langs'), 'en.*,en');
+      expect(valueOf(options, '--sub-langs'), 'en');
       // الكود الأصلي موجود في التركة، لكنه مش اللي بيتبعت للمحرك.
       expect(english.code, 'ar');
       expect(english.translateTo, 'en');
@@ -43,7 +43,7 @@ void main() {
 
     test('تركة مترجمة بلغة فاضية بترجع للغة نفسها', () {
       const track = SubtitleTrack(code: 'de', name: 'الألمانية', translateTo: '  ');
-      expect(valueOf(subtitleOptions(track), '--sub-langs'), 'de.*,de');
+      expect(valueOf(subtitleOptions(track), '--sub-langs'), 'de');
     });
 
     test('اسم ملف الترجمة بيحمل لغة الترجمة وامتداد srt', () {

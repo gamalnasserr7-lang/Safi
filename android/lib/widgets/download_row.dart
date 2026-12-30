@@ -192,7 +192,9 @@ class DownloadRow extends StatelessWidget {
             ),
             // الترجمة اللي نزلت مع الملف: شيب صغير جنب حالة التنزيل، مش
             // ملزوق في آخر سطر طويل يتقص على شاشة ضيقة.
-            if (item.subtitlePath != null) ...[
+            // الملف لازم يكون موجود على القرص: الصف كان بيقول «الترجمة
+            // معاها» وملف الترجمة مش موجود أصلًا.
+            if (item.subtitleOnDisk) ...[
               const SizedBox(width: 5),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -450,9 +452,10 @@ class DownloadRow extends StatelessWidget {
             ),
           ],
           // ترجمة لملف نزل خلاص: بتظهر بس لما تكون فيه لغات معروفة ولسه
-          // مفيش ترجمة محفوظة، عشان مفيش زرار بيعمل حاجة فاضية.
+          // مفيش ترجمة محفوظة على القرص. المسار لوحده مش دليل — الصف كان
+          // بيخفي الزرار ويقول «معاها» والملف مش موجود.
           if (onSubtitle != null &&
-              item.subtitlePath == null &&
+              !item.subtitleOnDisk &&
               item.subtitleTracks.isNotEmpty) ...[
             const SizedBox(height: 8),
             _Small(

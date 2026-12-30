@@ -501,10 +501,15 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     // ١) المحرك: هو اللي نزّل الفيديو، فملف الترجمة اللي كتبه جنبه هو
     // الأول — أسرع ومش محتاج شبكة تانية.
     if (enginePath != null && enginePath.isNotEmpty) {
-      if (!mounted) return;
-      setState(() => item.subtitlePath = enginePath);
-      _persistHistory();
-      return;
+      // المحرك بيقول إنه كتب الملف: بنتأكد إنه على القرص فعلًا. طلب ترجمة
+      // اتحدد على 429 بيرجّع مسار من غير ملف، والصف كان بيقول «معاها».
+      final onDisk = await File(enginePath).exists();
+      if (onDisk) {
+        if (!mounted) return;
+        setState(() => item.subtitlePath = enginePath);
+        _persistHistory();
+        return;
+      }
     }
     if (outcome == 'move_failed') {
       if (mounted) _snack('الترجمة اتنزلت بس ماقدرتش أحطها جنب الفيديو.');
@@ -628,7 +633,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// بيجيب نصوص الترجمة من رابطها. بيرجّع null لو أي حاجة مش مظبوطة:
   /// رد مش 200، أو جسم فاضي (يوتيوب بيرد 200 بجسم فاضي لما الرابط ينتهي)،
   /// أو نص مش مفهوم.
-  Future<List<Cue>?> _fetchSubtitleCues(String url) async {
+  Future<List<Cue>?> _fetchSubtitleCues(
+    String url, {
+    Map<String, Object?>? diag,
+  }) async {
     final client = HttpClient();
     try {
       final request = await client.getUrl(Uri.parse(url));
@@ -642,16 +650,46 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       final response = await request.close().timeout(
         const Duration(seconds: 8),
       );
+      diag?['http'] = response.statusCode;
       if (response.statusCode != 200) return null;
       final raw = await response.transform(utf8.decoder).join();
+      diag?['bytes'] = raw.length;
       if (raw.trim().isEmpty) return null;
       final cues = parseCues(raw);
+      if (cues.isEmpty) diag?['err'] = 'no_cues';
       return cues.isEmpty ? null : cues;
-    } catch (_) {
+    } catch (error) {
+      diag?['err'] = error.runtimeType.toString();
       return null;
     } finally {
       client.close(force: true);
     }
+  }
+
+  /// سطر واحد للتقرير عن كل محاولة ترجمة، نجحت أو فشلت.
+  ///
+  /// من غيره التقرير بيقول «مفيش ترجمة» وإحنا بنخمّن تاني: السطر ده بيفرّق
+  /// بين رابط مش موجود، و429 من timedtext، وجسم فاضي، وفشل كتابة.
+  void _logSubtitleSave({
+    required SubtitleTrack track,
+    required String? url,
+    required Map<String, Object?> diag,
+    required String? dest,
+    required bool saved,
+  }) {
+    PlayTrace.instance.log(
+      'SAFI_SUBTITLE_SAVE',
+      fields: <String, String>{
+        'track': (track.translateTo ?? track.code),
+        'url': url == null ? 'missing' : 'present',
+        'fmt': 'vtt',
+        'http': '${diag['http'] ?? 0}',
+        'bytes': '${diag['bytes'] ?? 0}',
+        'dest': dest == null || dest.isEmpty ? '-' : dest,
+        'saved': saved ? '1' : '0',
+        'err': redactText('${diag['err'] ?? ''}', limit: 40),
+      },
+    );
   }
 
   /// ملف ترجمة جنب الفيديو من الرابط اللي جه مع الاستخراج.
@@ -669,13 +707,23 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     var resolved = track;
     var refreshed = false;
     for (var attempt = 0; attempt < 2; attempt++) {
+      final diag = <String, Object?>{'http': 0, 'bytes': 0, 'err': ''};
       final url = resolved.urlFor(fmt: 'vtt');
+      var saved = false;
       if (url != null && url.isNotEmpty) {
-        final cues = await _fetchSubtitleCues(url);
+        final cues = await _fetchSubtitleCues(url, diag: diag);
         if (cues != null) {
-          if (await _writeSubtitleCues(item, cues, resolved)) return true;
+          saved = await _writeSubtitleCues(item, cues, resolved);
         }
       }
+      _logSubtitleSave(
+        track: resolved,
+        url: url,
+        diag: diag,
+        dest: item.subtitlePath,
+        saved: saved,
+      );
+      if (saved) return true;
       if (refreshed) break;
       final fresh = await _freshSubtitleTrack(item);
       if (fresh == null) break;
@@ -2382,6 +2430,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     // العنصر بيتضاف في آخر القائمة، فترتيب القائمة هو ترتيب الطابور.
     setState(() => _downloads.add(item));
     _persistHistory();
+    // التنزيل اتحط في الطابور: البلوك المموّه مابقاش له لازمة، بيتقفل
+    // فورًا. قبل كده كان بيفضل على الشاشة بعد ما المستخدم يختار جودة.
+    _hidePrepareOverlay();
     // الطابور بيقرر: لو فيه مكان بيبدأ فورًا، وإلا بيفضل «في الانتظار».
     _pumpQueue();
   }

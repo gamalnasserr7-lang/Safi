@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import '../services/subtitles.dart';
 import '../services/title_clean.dart';
 
@@ -167,6 +169,11 @@ MediaInfo mergeCaptionsEvent(MediaInfo media, List<SubtitleTrack> eventTracks, {
 enum DownloadPhase { queued, running, paused, done, failed, cancelled }
 
 class DownloadItem {
+  /// الترجمة موجودة فعلًا على القرص؟ المسار لوحده مش دليل: الصف كان
+  /// بيقول «الترجمة معاها» وملف الترجمة مش موجود.
+  bool get subtitleOnDisk =>
+      subtitlePath != null && File(subtitlePath!).existsSync();
+
   DownloadItem({
     required this.id,
     required this.title,

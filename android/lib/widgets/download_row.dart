@@ -202,18 +202,21 @@ class DownloadRow extends StatelessWidget {
                   color: SafiColors.goldDim,
                   borderRadius: BorderRadius.circular(SafiRadius.chip),
                 ),
-                child: const Row(
+                child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(
+                    const Icon(
                       Icons.subtitles_outlined,
                       size: 10,
                       color: SafiColors.gold,
                     ),
-                    SizedBox(width: 3),
+                    const SizedBox(width: 3),
                     Text(
-                      'الترجمة معاها',
-                      style: TextStyle(
+                      // اللغة اللي في الملف فعلًا، مش اللي اتطلبت.
+                      item.subtitleLanguage.isEmpty
+                          ? 'الترجمة معاها'
+                          : 'ترجمة ${item.subtitleLanguage}',
+                      style: const TextStyle(
                         fontSize: 9.5,
                         fontWeight: FontWeight.w700,
                         color: SafiColors.gold,

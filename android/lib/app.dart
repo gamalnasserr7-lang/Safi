@@ -516,12 +516,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       return;
     }
 
-    // ٢) رابط الترجمة اللي جه مع الرد نفسه: أسرع وأدق من أي خدمة تانية.
-    // لو الرابط انتهى (403/410/فاضي) بنجيب واحد جديد من الفحص مرة واحدة.
-    if (await _saveSubtitleSidecar(item, quiet: true)) return;
-    if (!mounted) return;
-
-    // ٣) خدمة الترجمة الخارجية آخر احتياطي.
+    // ٢) خدمة النص الأول، مش الآخر: timedtext بيرد 429 على نفس الـIP اللي
+    // اتحدد، فكل محاولة عليه بتاكل الحد المسموح من غير ما تجيب حرف. المسار
+    // ده بيشتغل فعلًا على جهازه، فبيبقى هو الأول.
     final fallbackTrace = DiscoveryTrace.instance;
     fallbackTrace.begin(
       'subtitle',
@@ -546,15 +543,29 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       },
     );
     if (fetched.status == TranscriptStatus.ok && fetched.vtt != null) {
+      // الملف بياخد لغة المصدر اللي جبناها فعلًا، مش اللغة المطلوبة: ترجمة
+      // عربي فاضية ماحدش بيستفيد منها، واسم ملف بيقول ar ونصه إنجليزي أسوأ.
+      final actual = SubtitleTrack(
+        code: track.code,
+        name: track.name,
+        auto: track.auto,
+        url: track.url,
+        filePath: track.filePath,
+      );
       final saved = await _writeSubtitleCues(
         item,
         parseCues(fetched.vtt!),
-        track,
+        actual,
       );
       if (saved || !mounted) return;
       _snack('الترجمة اتنزلت بس ماقدرتش أحطها جنب الفيديو.');
       return;
     }
+
+    // ٣) رابط الترجمة اللي جه مع الرد: احتياطي لما خدمة النص ترفض.
+    // لو الرابط انتهى (403/410/فاضي) بنجيب واحد جديد من الفحص مرة واحدة.
+    if (await _saveSubtitleSidecar(item, quiet: true)) return;
+    if (!mounted) return;
 
     // ٤) ولا ده ولا ده: جملة مفهومة للمستخدم.
     if (!mounted) return;
@@ -2463,6 +2474,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         jobId: jobId,
         audio: item.isAudio,
         height: option.height,
+        // لغة المصدر بس: المترجمة آليًا بترد 429، والملف بيتحط جوّه الفيديو.
+        subtitleLang: item.subtitle?.code,
         pageUrl: item.url ??
             (item.videoId == null
                 ? null
@@ -2959,6 +2972,25 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         // صف من InnerTube: بيتشغّل على طول من رابطه (مفيش formatId للمحرك).
         // رابط صف سريع: مانفتحوش المشغّل غير لما نتأكد إنه بيتحرك.
         provePlayable: _provePlayable,
+        // التجهيز خلص: المشغّل بيتفتح على الملف اللي اتحضّر. قبل كده الشيت
+        // كان بينادي onPlayPrepared وهو مش متوصّل، فالتجهيز بينجح والمشغّل
+        // مابيتفتحش — الفيديو بيتحضّر ويتساب.
+        onPlayPrepared: (path, label) async {
+          if (!mounted) return;
+          await Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => PlayerScreen(
+                title: _media?.title ?? '',
+                url: path,
+                quality: label,
+                subtitles: _media?.subtitles ?? const <SubtitleTrack>[],
+                visitorData: _innerTube.visitorData,
+                isLocal: true,
+                isYouTube: _media != null && _isYouTubeSource(_media!),
+              ),
+            ),
+          );
+        },
         onPlayDirect: (url, label) async {
           if (!mounted) return;
           PlayTrace.instance.begin(

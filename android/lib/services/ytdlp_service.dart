@@ -323,6 +323,7 @@ class YtdlpService {
     bool audio = false,
     String? pageUrl,
     int? height,
+    String? subtitleLang,
   }) async {
     if (_demo) return 'demo-${DateTime.now().millisecondsSinceEpoch}';
     try {
@@ -336,6 +337,7 @@ class YtdlpService {
         // صفحة الفيديو: المحرك هو اللي بينزّل منها بنفسه.
         'pageUrl': pageUrl,
         'height': height,
+        'subtitleLang': subtitleLang,
       });
       if (path == null || path.trim().isEmpty) {
         throw const YtdlpUnavailable(

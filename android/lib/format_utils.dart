@@ -73,6 +73,31 @@ String? downloadedQualityLine({
 ///
 /// الاسم بيتنضّف من أي حرف يقدر يخرج الملف بره المجلد، واللغة بتتنضّف لنفس
 /// السبب. الاسم الطويل بيتقصّ عشان المسار الكامل يفضل معقول.
+/// لغة ملف الترجمة من اسمه: v.en.srt -> إنجليزي.
+///
+/// الاسم بيتكتب باللغة اللي اتجابت فعلًا، فالاسم هو الدليل اللي الشاشة
+/// بتقوله للمستخدم. ترجمة إنجليزي مكتوب عليها «عربي» أسوأ من مفيش ترجمة.
+String subtitleLanguageLabel(String? path) {
+  if (path == null || path.trim().isEmpty) return '';
+  final name = path.split('/').last;
+  final match =
+      RegExp(r'\.([a-z]{2,3})(?:-[A-Za-z]{2,4})?\.(?:srt|vtt)$').firstMatch(name);
+  final code = (match?.group(1) ?? '').toLowerCase();
+  return switch (code) {
+    'ar' => 'عربي',
+    'en' => 'إنجليزي',
+    'fr' => 'فرنسي',
+    'de' => 'ألماني',
+    'es' => 'إسباني',
+    'tr' => 'تركي',
+    'ru' => 'روسي',
+    'hi' => 'هندي',
+    'ur' => 'أردي',
+    'id' => 'إندونيسي',
+    _ => code,
+  };
+}
+
 String subtitleFileName(String title, String code) {
   final cleaned = title
       .replaceAll(RegExp(r'[\\/:*?"<>|\u0000-\u001F]'), ' ')

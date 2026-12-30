@@ -206,7 +206,7 @@ void main() {
     ));
     await tester.pump();
     expect(find.text('ترجمة'), findsNothing);
-    expect(find.textContaining('الترجمة معاها'), findsOneWidget);
+    expect(find.textContaining('ترجمة عربي'), findsOneWidget);
 
     // ومسار من غير ملف: الزرار يرجع، والشيب مايبانش.
     await tester.pumpWidget(MaterialApp(
@@ -221,7 +221,7 @@ void main() {
     ));
     await tester.pump();
     expect(find.text('ترجمة'), findsOneWidget);
-    expect(find.textContaining('الترجمة معاها'), findsNothing);
+    expect(find.textContaining('ترجمة عربي'), findsNothing);
   });
 
   testWidgets('صف منزّل: فتح جوّه التطبيق، ومشغّل تاني كاختيار، ومكان الملف بصراحة', (tester) async {

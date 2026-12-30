@@ -1252,10 +1252,30 @@ class YtdlpPlugin(
                     selector = selector,
                     dir = dir,
                     merge = !audioOnly,
+                    subtitleLang = call.argument<String>("subtitleLang") ?: "",
                 )
                 if (!audioOnly) {
                     val merged = File(dir, mergedName(title, quality))
-                    if (!produced.renameTo(merged)) produced.copyTo(merged, overwrite = true)
+                    val subtitle = subtitleBeside(dir)
+                    // الترجمة جوّه الفيديو لو فيه ملف ترجمة نزل معاه. لو
+                    // المزج فشل، الفيديو بيتنشر زي ما هو والملف الجنبي بيفضل.
+                    val embedded = subtitle != null &&
+                        embedSubtitle(
+                            video = produced,
+                            subtitle = subtitle,
+                            output = merged,
+                            language = iso6392(
+                                subtitle.name.split('.').let { parts ->
+                                    if (parts.size >= 3) parts[parts.size - 2] else ""
+                                },
+                            ),
+                        )
+                    if (!embedded) {
+                        if (!produced.renameTo(merged)) produced.copyTo(merged, overwrite = true)
+                    } else {
+                        // الملف الجنبي بيفضل: المستخدم يقدر يشيله أو يستخدمه.
+                        lastStage = "merged: subtitle embedded"
+                    }
                     lastStage = "merged: publish"
                     val published = MediaStoreSaver.publish(context, merged, isAudio = false)
                     // `files` مطلوبة: الواجهة بتاخد منها مسار الملف المحفوظ.
@@ -1387,12 +1407,21 @@ class YtdlpPlugin(
         selector: String,
         dir: File,
         merge: Boolean,
+        subtitleLang: String = "",
     ): File {
         val request = baseRequest(pageUrl)
         // --ignore-errors: خطأ في أي خطوة تانية (ترجمة اتحددت على 429،
         // post-processor فشل) مايخليش المحرك يخرج بكود فشل بعد ما الفيديو
         // نزل. الحزام التاني إننا بننشر الملف اللي موجود برضه.
         request.addOption("--ignore-errors")
+        // الترجمة بلغة المصدر: بتتنزّل مع الفيديو، وبتتحط جوّاه بعد كده.
+        // لغات المصدر بس — طلب لغة مترجمة آليًا بيرد 429.
+        if (subtitleLang.isNotBlank()) {
+            request.addOption("--write-subs")
+            request.addOption("--write-auto-subs")
+            request.addOption("--sub-langs", subtitleLang)
+            request.addOption("--convert-subs", "srt")
+        }
         request.addOption("-f", selector)
         if (merge) request.addOption("--merge-output-format", "mp4")
         request.addOption("-o", File(dir, "out.%(ext)s").absolutePath)
@@ -1555,6 +1584,79 @@ class YtdlpPlugin(
         // السبب بدل ما يجرب حاجة مابتعملش حاجة.
         directMuxers[jobId] = "none"
         return null
+    }
+
+    /// ملف ترجمة جوّه الفيديو نفسه: نسخ بدون إعادة ترميز، والترجمة بقت
+    /// mov_text بلغتها. المشغّل بتاع التطبيق وVLC ومشغّل النظام بيلاقوها
+    /// من غير ما يدوّروا على ملف جنبه.
+    ///
+    /// بيرجّع true لو الفيديو الناتج جاهز. أي فشل بيرجّع false، وساعتها
+    /// بننشر الفيديو زي ما هو — الترجمة الزيادة مش سبب لضيّاع تنزيل.
+    private fun embedSubtitle(
+        video: File,
+        subtitle: File,
+        output: File,
+        language: String,
+    ): Boolean {
+        val ffmpeg = ffmpegBinary() ?: return false
+        // mov_text في mp4/mov بس. webm/mkv مالهمش مسار هنا: بننشر الفيديو
+        // زي ما هو بدل ما نجري ffmpeg على خطأ مضمون.
+        val ext = video.extension.lowercase()
+        if (ext != "mp4" && ext != "mov") return false
+        return try {
+            val process = ProcessBuilder(
+                ffmpeg.absolutePath,
+                "-y",
+                "-i", video.absolutePath,
+                // الترجمة UTF-8: من غيرها العربي بيتلخبط على الطريق.
+                "-sub_charenc", "UTF-8",
+                "-i", subtitle.absolutePath,
+                "-map", "0",
+                "-map", "1:0",
+                "-c:v", "copy",
+                "-c:a", "copy",
+                "-c:s", "mov_text",
+                "-metadata:s:s:0", "language=" + language,
+                "-movflags", "+faststart",
+                output.absolutePath,
+            ).redirectErrorStream(true).start()
+            val log = try {
+                process.inputStream.bufferedReader().use { it.readText() }
+            } catch (_: Throwable) {
+                ""
+            }
+            val code2 = process.waitFor()
+            val ok = code2 == 0 && output.exists() && output.length() > 1024L
+            if (!ok) {
+                lastProbeReport += "\nembed subtitle failed: exit=" + code2 +
+                    " " + Redact.text(log).take(160)
+            }
+            ok
+        } catch (t: Throwable) {
+            lastProbeReport += "\nembed subtitle failed: " + (t.message ?: "")
+            false
+        }
+    }
+
+    /// ملف الترجمة اللي المحرك كتبه جنب الفيديو، لو موجود.
+    private fun subtitleBeside(dir: File): File? =
+        dir.listFiles()?.firstOrNull {
+            it.isFile && it.extension.lowercase() in setOf("srt", "vtt", "ass")
+        }
+
+    /// كود اللغة بصيغة ISO 639-2 اللي ffmpeg بيتوقعها في الميتاداتا.
+    private fun iso6392(code: String): String = when (code.lowercase().take(2)) {
+        "ar" -> "ara"
+        "en" -> "eng"
+        "fr" -> "fre"
+        "de" -> "ger"
+        "es" -> "spa"
+        "tr" -> "tur"
+        "ru" -> "rus"
+        "hi" -> "hin"
+        "ur" -> "urd"
+        "id" -> "ind"
+        else -> "und"
     }
 
     private fun mergeWithFfmpeg(video: File, audio: File, output: File) {

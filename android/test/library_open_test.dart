@@ -113,7 +113,7 @@ void main() {
       onOpenExternal: (_) {},
     );
 
-    expect(find.text('الترجمة معاها'), findsOneWidget);
+    expect(find.text('ترجمة عربي'), findsOneWidget);
     expect(find.text('ترجمة'), findsNothing);
   });
 

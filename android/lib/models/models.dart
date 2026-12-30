@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import '../format_utils.dart';
 import '../services/subtitles.dart';
 import '../services/title_clean.dart';
 
@@ -173,6 +174,9 @@ class DownloadItem {
   /// بيقول «الترجمة معاها» وملف الترجمة مش موجود.
   bool get subtitleOnDisk =>
       subtitlePath != null && File(subtitlePath!).existsSync();
+
+  /// لغة الترجمة المحفوظة، من اسم الملف نفسه.
+  String get subtitleLanguage => subtitleLanguageLabel(subtitlePath);
 
   DownloadItem({
     required this.id,

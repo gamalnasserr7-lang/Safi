@@ -683,6 +683,46 @@ class YtdlpService {
     }
   }
 
+  /// حرق الترجمة في الصورة: إعادة ترميز كاملة، فبترجع مرحلة الفشل لو فشلت.
+  Future<Map<String, String>?> burnSubtitles({
+    required String videoPath,
+    required String assText,
+    required String language,
+  }) async {
+    if (_demo) return null;
+    try {
+      final raw = await _channel.invokeMethod<dynamic>(
+        'burnSubtitles',
+        <String, dynamic>{
+          'videoPath': videoPath,
+          'assText': assText,
+          'language': language,
+        },
+      );
+      if (raw is Map) {
+        return <String, String>{
+          'ok': '${raw['ok'] ?? '0'}',
+          'err': '${raw['err'] ?? '-'}',
+          'detail': '${raw['detail'] ?? '-'}',
+          'videoPath': '${raw['videoPath'] ?? ''}',
+        };
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// إلغاء حرق شغّال.
+  Future<void> cancelBurn() async {
+    if (_demo) return;
+    try {
+      await _channel.invokeMethod<void>('cancelBurn');
+    } catch (_) {
+      // مفيش حرق شغّال: مفيش حاجة نعملها.
+    }
+  }
+
   /// نشر ملف نزّلناه بنفسنا (مسار سريع: فيسبوك/تيك توك) في مكتبة الجهاز.
   Future<String?> publishFile({
     required String path,

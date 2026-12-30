@@ -32,7 +32,7 @@ void main() {
                     folder: 'Safi',
                     folders: SaveFolders.fallback,
                     loading: loading,
-                    onStart: (option, extras, subtitle, {embedSubtitle = false}) {},
+                    onStart: (option, extras, subtitle, {embedSubtitle = false, hardSubtitle = false}) {},
                   ),
                   child: const Text('افتح'),
                 ),

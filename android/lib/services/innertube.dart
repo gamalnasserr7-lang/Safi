@@ -621,17 +621,9 @@ class InnerTube {
         // مفيش صوت؟ (فيديو بس، أو مفيش رابط خالص). ساعتها بس — ومش قبلها —
         // بنسأل عميل سفاري عن مانيفست HLS فيه صورة وصوت مع بعض. الرد ده
         // إضافة: أي فشل فيه بيرجّع نفس نتيجة android زي ما هي.
-        if (result.streamKind == 'videoOnly' || result.streamKind == '-') {
-          final hls = await _hlsStream(videoId, visitor: visitor ?? _visitorData, traceId: started);
-          if (hls != null) {
-            result = result.copyWith(
-              streamUrl: hls.url,
-              streamLabel: hls.label,
-              streamKind: hls.kind,
-              streamClient: _hlsClient,
-            );
-          }
-        }
+        // مفيش نداء سفاري زيادة للبحث عن مانيفست: كان بيكلّف ١٩٠-٨٤٠ ملّي
+        // في كل فتح، والرد بيرجع فاضي (no_streaming_data). المسار المباشر
+        // بقى DASH من نفس الرد (dash_manifest.dart).
         trace.log('quality', 'QUALITY_METADATA_READY', fields: <String, String>{
           'cache': 'miss',
           'client': client,

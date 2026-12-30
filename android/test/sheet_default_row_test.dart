@@ -81,6 +81,7 @@ void main() {
                       extras,
                       subtitle, {
                       embedSubtitle = false,
+                      hardSubtitle = false,
                     }) {},
                   ),
                   child: const Text('افتح'),

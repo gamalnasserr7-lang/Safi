@@ -232,6 +232,7 @@ class DownloadItem {
     this.videoId,
     this.embedSubtitle = false,
     this.subtitleEmbedded = false,
+    this.hardSubtitle = false,
     this.playUrl,
     this.audioUrl,
     this.friendlyMessage = false,
@@ -246,6 +247,10 @@ class DownloadItem {
   int? etaSeconds;
   String? message;
   final bool isDemo;
+
+  /// المستخدم طلب حرق الترجمة في الصورة (اختياري، افتراضيًا مقفول):
+  /// بتبقى جزء من البكسلات، فبتظهر في المعرض وواتساب.
+  final bool hardSubtitle;
 
   /// بيانات كافية لإعادة المحاولة بعد ما التطبيق يتقفل ويتفتح.
   final String? url;

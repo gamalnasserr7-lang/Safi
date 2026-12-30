@@ -34,6 +34,7 @@ Future<void> showFormatSheet({
     List<DownloadOption> extras,
     SubtitleTrack? subtitle, {
     bool embedSubtitle,
+    bool hardSubtitle,
   })
   onStart,
   bool preferAudio = false,
@@ -85,6 +86,9 @@ Future<void> showFormatSheet({
   // عنده فعلًا، وبتوصل مع الفحص نفسه أو مع حدث التحديث بعده.
   bool subtitleOn = false;
   SubtitleTrack? subtitleChoice;
+
+  /// حرق الترجمة في الصورة: افتراضيًا مقفول.
+  bool burnSubtitles = false;
   // لسه بندوّر على ترجمة؟ البلوك المموّه ظاهر في نص الشاشة لحد ما الإجابة
   // توصل، وبعدها بيقفل لوحده.
   bool checkingSubtitles = false;
@@ -813,13 +817,20 @@ Future<void> showFormatSheet({
                                         ),
                                       ),
                                     const SizedBox(height: 4),
-
-                                    // «الترجمة جوّه الفيديو» مش معروضة دلوقتي:
-                                    // دمج الترجمة في mp4 محتاج تحويل mov_text
-                                    // بـffmpeg، واللي على الجهاز مكتبة مش برنامج.
-                                    // اختيار مش بينفّذ أسوأ من مفيش اختيار، فالصف
-                                    // مايتعرضش لحد ما الدمج يبقى حقيقي. الكود
-                                    // اللي وراه زي ما هو.
+                                    // حرق الترجمة: اختياري ومقفول. مفتوح
+                                    // بيحوّل الترجمة لبكسلات الفيديو، فتظهر في
+                                    // المعرض وواتساب؛ مقفول بيسيبها ملف ناعم.
+                                    if (subtitleChoice != null)
+                                      _SubtitleChoice(
+                                        label: 'حرق الترجمة في الصورة',
+                                        sub: burnSubtitles
+                                            ? 'مفتوح: الترجمة تبقى جزء من الفيديو (أبطأ)'
+                                            : 'مقفول: ملف ترجمة منفصل',
+                                        selected: burnSubtitles,
+                                        onTap: () => setSheetState(
+                                          () => burnSubtitles = !burnSubtitles,
+                                        ),
+                                      ),
                                   ],
                                 _ExpandRow(
                                   open: trimOpen,
@@ -895,6 +906,10 @@ Future<void> showFormatSheet({
                                     // الاختيار مش معروض دلوقتي، فالقيمة false
                                     // دايمًا. الكود اللي بيقراها زي ما هو.
                                     embedSubtitle: false,
+                                    // حرق الترجمة: اختياري، وبيبان بس لما
+                                    // المستخدم يختار ترجمة مع التنزيل.
+                                    hardSubtitle:
+                                        burnSubtitles && subtitleChoice != null,
                                   );
                                 },
                         ),

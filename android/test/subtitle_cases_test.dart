@@ -55,7 +55,7 @@ Future<void> _openSheet(
                   mediaNotifier: notifier,
                   videoUrl: videoUrl,
                   transcriptApi: transcriptApi,
-                  onStart: (option, extras, subtitle, {embedSubtitle = false}) {},
+                  onStart: (option, extras, subtitle, {embedSubtitle = false, hardSubtitle = false}) {},
                 ),
                 child: const Text('افتح'),
               ),

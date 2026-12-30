@@ -75,6 +75,7 @@ void main() {
                       extras,
                       subtitle, {
                       embedSubtitle = false,
+                      hardSubtitle = false,
                     }) {},
                     onPlayDirect: (url, label) async => played.add(url),
                   ),
@@ -159,6 +160,7 @@ void main() {
                       extras,
                       subtitle, {
                       embedSubtitle = false,
+                      hardSubtitle = false,
                     }) {},
                     onPlayDirect: (url, label) async {},
                   ),

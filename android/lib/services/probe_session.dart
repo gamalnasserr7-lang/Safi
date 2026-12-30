@@ -45,9 +45,12 @@ class ProbeSession {
 
   bool _alive() => isCurrent?.call() ?? true;
 
-  /// بيبدأ المحرك فورًا، وبيستنى نتيجته. InnerTube بيشتغل في نفس الوقت.
+  /// InnerTube الأول، والمحرك بس لو InnerTube مقصر.
+  ///
+  /// قبل كده المحرك كان بيبدأ فورًا مع InnerTube، فـyt-dlp وQuickJS يفضلوا
+  /// شغّالين ٣٧-٢٥٦ ثانية لحد المهلة على نفس الجهاز، والواجهة والمشغّل
+  /// بيتلخبطوا. دلوقتي: لو رد InnerTube جه بصفوف ليها روابط، مفيش محرك.
   Future<MediaInfo?> run() async {
-    final engineFuture = engine(url);
     final fastFuture = videoId == null
         ? Future<InnerTubePlayer?>.value(null)
         : fast(videoId!);
@@ -57,9 +60,31 @@ class ProbeSession {
       // بيكمّل في الخلفية ويضيف اللي عنده.
       unawaited(nativeFuture.then(_applyNative).catchError((Object _) {}));
     }
-    // مفيش انتظار: لما InnerTube يرد، بياناته بتتطبق لو النتيجة لسه حالية.
-    unawaited(fastFuture.then(_applyFast).catchError((Object _) {}));
+    // بنستنى InnerTube شوية قصيرة: لو جه بجودات فيها روابط، المحرك مالوش
+    // لازمة أصلًا. الوقت ده أرخص بكتير من تشغيل yt-dlp على الفاضي.
+    if (videoId != null) {
+      InnerTubePlayer? fastPlayer;
+      try {
+        fastPlayer = await fastFuture.timeout(const Duration(milliseconds: 2500));
+      } catch (_) {
+        // فشل أو مهلة: المحرك هو اللي بيحدد النتيجة، وInnerTube بيكمّل
+        // في الخلفية لو لسه بيرد.
+        fastPlayer = null;
+        unawaited(fastFuture.then(_applyFast).catchError((Object _) {}));
+      }
+      if (fastPlayer != null) {
+        _applyFast(fastPlayer);
+        final rows = fastPlayer.fastFormats.where(
+          (row) => (row.playUrl ?? '').isNotEmpty,
+        );
+        if (rows.isNotEmpty) {
+          final current = _current;
+          if (current != null) return current;
+        }
+      }
+    }
 
+    final engineFuture = engine(url);
     final MediaInfo probed;
     try {
       probed = await engineFuture;

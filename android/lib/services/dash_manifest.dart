@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import '../models/models.dart';
@@ -5,10 +6,15 @@ import '../models/models.dart';
 /// فيديو وصوت اتجمعوا من نفس رد InnerTube، ومعاهم نطاقات البايت اللي
 /// بتخلي الرابط التدريجي يتقرأ كـDASH.
 class DashPick {
-  const DashPick({required this.video, required this.audio});
+  const DashPick({required this.videos, required this.audio});
 
-  final FormatOption video;
+  /// كل الجودات المتاحة بترتيب معدل البت: المشغّل بيختار بينها بنفسه
+  /// (ABR) بدل ما يتقفل على 720p.
+  final List<FormatOption> videos;
   final FormatOption audio;
+
+  /// أعلى جودة: بترسم الاسم اللي بيتعرض في المشغّل.
+  FormatOption get video => videos.last;
 }
 
 /// أول itag من القايمة، بشرط إنه MP4 وبكوديك H.264 ومعاه النطاقين.
@@ -25,17 +31,22 @@ bool _playableDash(FormatOption option) =>
 /// السبب في السقف: 720p هي اللي بتفتح في أقل من ثانيتين على شبكة الموبايل؛
 /// 1080p بتزود زمن أول إطار من غير فرق يستاهل عند المشاهدة السريعة.
 DashPick? dashPickFor(List<FormatOption> formats) {
-  FormatOption? video;
+  final videos = <FormatOption>[];
   for (final option in formats) {
     if (option.kind != FormatKind.video) continue;
     if (!_playableDash(option)) continue;
     final height = option.height ?? 0;
     if (height > 720) continue;
-    if (video == null || (option.height ?? 0) > (video.height ?? 0)) {
-      video = option;
-    }
+    videos.add(option);
   }
-  if (video == null) return null;
+  if (videos.isEmpty) return null;
+  // ABR محتاج ترتيب واضح: من الأقل معدل بت للأعلى.
+  videos.sort((a, b) {
+    final byBandwidth = (a.bandwidth ?? 0).compareTo(b.bandwidth ?? 0);
+    if (byBandwidth != 0) return byBandwidth;
+    // نفس معدل البت: الأصغر الأول، فالترتيب ثابت ومش عشوائي.
+    return (a.height ?? 0).compareTo(b.height ?? 0);
+  });
   FormatOption? audio;
   for (final option in formats) {
     if (option.kind != FormatKind.audio) continue;
@@ -51,7 +62,7 @@ DashPick? dashPickFor(List<FormatOption> formats) {
     audio ??= option;
   }
   if (audio == null) return null;
-  return DashPick(video: video, audio: audio);
+  return DashPick(videos: videos, audio: audio);
 }
 
 String _xml(String value) => value
@@ -67,8 +78,8 @@ String buildDashManifest({
   required int durationSeconds,
 }) {
   final seconds = durationSeconds <= 0 ? 1 : durationSeconds;
-  final video = pick.video;
   final audio = pick.audio;
+  final video = pick.video;
   String representation(FormatOption option, String id, {bool isVideo = false}) {
     final bandwidth = option.bandwidth ?? 1;
     final attrs = StringBuffer()
@@ -94,7 +105,7 @@ String buildDashManifest({
       'minBufferTime="PT2S">'
       '<Period>'
       '<AdaptationSet mimeType="${_xml(video.mimeType)}" segmentAlignment="true" startWithSAP="1">'
-      '${representation(video, 'safi-v', isVideo: true)}'
+      '${pick.videos.map((option) => representation(option, 'safi-v-${option.itag}', isVideo: true)).join()}'
       '</AdaptationSet>'
       '<AdaptationSet mimeType="${_xml(audio.mimeType)}" segmentAlignment="true" startWithSAP="1">'
       '${representation(audio, 'safi-a')}'
@@ -120,5 +131,56 @@ Future<String?> writeDashManifest(
     return file.path;
   } catch (_) {
     return null;
+  }
+}
+
+/// سيرفر محلي صغير بيقدّم المانيفست على 127.0.0.1.
+///
+/// ليه مش ملف؟ المشغّل بياخد هيدرات وUser-Agent مع الطلب لما يبقى HTTP،
+/// وده اللي بيخلّي روابط googlevideo ترجع 200 بدل 403 على أجهزة كتير.
+class DashManifestHost {
+  HttpServer? _server;
+  String? _url;
+
+  String? get url => _url;
+
+  Future<String?> start(String manifest) async {
+    await close();
+    try {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      _server = server;
+      unawaited(() async {
+        await for (final request in server) {
+          try {
+            request.response.headers.contentType = ContentType(
+              'application',
+              'dash+xml',
+              charset: 'utf-8',
+            );
+            request.response.write(manifest);
+            await request.response.close();
+          } catch (_) {
+            // طلب اتقطع: السيرفر بيفضل شغّال لباقي الطلبات.
+          }
+        }
+      }());
+      _url = 'http://127.0.0.1:${server.port}/safi.mpd';
+      return _url;
+    } catch (_) {
+      await close();
+      return null;
+    }
+  }
+
+  Future<void> close() async {
+    final server = _server;
+    _server = null;
+    _url = null;
+    if (server == null) return;
+    try {
+      await server.close(force: true);
+    } catch (_) {
+      // مقفول خلاص.
+    }
   }
 }

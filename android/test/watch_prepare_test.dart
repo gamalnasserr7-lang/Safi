@@ -59,7 +59,7 @@ void main() {
                     media: _videoOnly(),
                     folder: 'Movies/Safi',
                     folders: SaveFolders.fallback,
-                    onStart: (option, extras, subtitle, {embedSubtitle = false}) {},
+                    onStart: (option, extras, subtitle, {embedSubtitle = false, hardSubtitle = false}) {},
                     onPrepareWatch: (option, onProgress) async {
                       started.add(option);
                       onProgress(40);
@@ -99,7 +99,7 @@ void main() {
                     media: _videoOnly(),
                     folder: 'Movies/Safi',
                     folders: SaveFolders.fallback,
-                    onStart: (option, extras, subtitle, {embedSubtitle = false}) {},
+                    onStart: (option, extras, subtitle, {embedSubtitle = false, hardSubtitle = false}) {},
                   ),
                   child: const Text('open'),
                 ),

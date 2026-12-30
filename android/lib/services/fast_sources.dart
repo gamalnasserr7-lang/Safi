@@ -88,7 +88,7 @@ bool isTikTokFastUrl(String url) {
 
 /// فكّ الحروف المستشفة في JSON المضمّن في HTML: \/ و \u0025 وغيرهما.
 String unescapeJsonString(String raw) {
-  var out = raw.replaceAll(r'\/', '/');
+  var out = raw.replaceAll(r'\/', '/').replaceAll('&amp;', '&');
   out = out.replaceAllMapped(RegExp(r'\\u([0-9a-fA-F]{4})'), (match) {
     final code = int.tryParse(match.group(1)!, radix: 16);
     return code == null ? match.group(0)! : String.fromCharCode(code);
@@ -122,10 +122,15 @@ String? _metaContent(String html, String property) {
   final hd = _firstMatch(html, <String>[
     'browser_native_hd_url',
     'playable_url_quality_hd',
+    'progressive_url',
+    'hd_src',
+    'base_url',
   ]);
   final sd = _firstMatch(html, <String>[
     'browser_native_sd_url',
     'playable_url',
+    'sd_src',
+    'base_url',
   ]);
   return (hd: hd, sd: sd);
 }
@@ -216,29 +221,57 @@ class _Page {
 
 Future<_Page?> _fetch(String url, String userAgent) async {
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
+  final cookies = <String>[];
   try {
-    final request = await client
-        .getUrl(Uri.parse(url))
-        .timeout(const Duration(seconds: 4));
-    request.followRedirects = true;
-    request.maxRedirects = 5;
-    request.headers.set(HttpHeaders.userAgentHeader, userAgent);
-    request.headers.set(HttpHeaders.acceptHeader, 'text/html');
-    final response = await request.close().timeout(const Duration(seconds: 4));
-    if (response.statusCode < 200 || response.statusCode >= 400) return null;
-    final cookies = <String>[];
-    response.headers.forEach((name, values) {
-      if (name.toLowerCase() != 'set-cookie') return;
-      for (final value in values) {
-        cookies.add(value.split(';').first);
+    var target = Uri.parse(url);
+    // إعادة التوجيه بإيدينا: كل قفزة (vm.tiktok.com -> tiktok.com) بترجّع
+    // Set-Cookie، والكوكي اللي بيقع في القفزة الأولى هو اللي الـCDN بيطلبه.
+    for (var hop = 0; hop < 5; hop++) {
+      final request = await client
+          .getUrl(target)
+          .timeout(const Duration(seconds: 4));
+      request.followRedirects = false;
+      request.headers.set(HttpHeaders.userAgentHeader, userAgent);
+      request.headers.set(
+        HttpHeaders.acceptHeader,
+        'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      );
+      request.headers.set(HttpHeaders.acceptLanguageHeader, 'en-US,en;q=0.9');
+      request.headers.set('Sec-Fetch-Dest', 'document');
+      request.headers.set('Sec-Fetch-Mode', 'navigate');
+      request.headers.set('Sec-Fetch-Site', 'none');
+      request.headers.set('Sec-Fetch-User', '?1');
+      request.headers.set('Upgrade-Insecure-Requests', '1');
+      if (cookies.isNotEmpty) {
+        request.headers.set(HttpHeaders.cookieHeader, cookies.join('; '));
       }
-    });
-    final cookie = cookies.join('; ');
-    final body = await response
-        .transform(utf8.decoder)
-        .join()
-        .timeout(const Duration(seconds: 4));
-    return _Page(body, cookie.isEmpty ? null : cookie);
+      final response = await request.close().timeout(const Duration(seconds: 4));
+      response.headers.forEach((name, values) {
+        if (name.toLowerCase() != 'set-cookie') return;
+        for (final value in values) {
+          final pair = value.split(';').first.trim();
+          if (pair.isEmpty) continue;
+          final key = pair.split('=').first;
+          cookies.removeWhere((item) => item.split('=').first == key);
+          cookies.add(pair);
+        }
+      });
+      final location = response.headers.value(HttpHeaders.locationHeader);
+      final redirect = response.isRedirect && location != null;
+      if (redirect) {
+        // جسم القفزة بيتقرأ ويتقفل، والطلب الجاي على العنوان الجديد.
+        await response.drain<void>();
+        target = target.resolve(location);
+        continue;
+      }
+      if (response.statusCode < 200 || response.statusCode >= 400) return null;
+      final body = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(const Duration(seconds: 4));
+      return _Page(body, cookies.isEmpty ? null : cookies.join('; '));
+    }
+    return null;
   } catch (_) {
     return null;
   } finally {

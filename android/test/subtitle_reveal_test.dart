@@ -44,7 +44,7 @@ void main() {
                     media: media,
                     folder: 'Safi',
                     folders: SaveFolders.fallback,
-                    onStart: (option, extras, subtitle, {embedSubtitle = false}) {},
+                    onStart: (option, extras, subtitle, {embedSubtitle = false, hardSubtitle = false}) {},
                   ),
                   child: const Text('افتح'),
                 ),

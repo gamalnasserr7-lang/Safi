@@ -76,6 +76,7 @@ class HomeScreen extends StatelessWidget {
     List<DownloadOption> extras,
     SubtitleTrack? subtitle, {
     bool embedSubtitle,
+    bool hardSubtitle,
   })
   onStartDownload;
   final String folder;

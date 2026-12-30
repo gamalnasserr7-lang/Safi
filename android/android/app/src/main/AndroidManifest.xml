@@ -12,6 +12,7 @@
     <!-- فحص التحديث الدوري بيفضل مجدول بعد إعادة تشغيل الجهاز. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <application
+        android:networkSecurityConfig="@xml/network_security_config"
         android:label="Safi"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"

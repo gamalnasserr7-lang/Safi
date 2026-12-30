@@ -38,6 +38,7 @@ class PlayTarget {
     this.clientSet = '',
     this.codec = '',
     this.httpHeaders = const <String, String>{},
+    this.isDash = false,
   });
 
   final String url;
@@ -55,6 +56,9 @@ class PlayTarget {
 
   /// هيدرات لازم تروح مع كل طلب على الرابط (تيك توك بيرد 403 من غيرها).
   final Map<String, String> httpHeaders;
+
+  /// الرابط مانيفست DASH محلي: المشغّل لازم يعرف إنه DASH مش ملف.
+  final bool isDash;
 }
 
 class PlayerScreen extends StatefulWidget {
@@ -69,6 +73,7 @@ class PlayerScreen extends StatefulWidget {
     this.resolveTarget,
     this.onOrphanTarget,
     this.httpHeaders = const <String, String>{},
+    this.isDash = false,
     this.onCancelResolve,
     this.onRefreshStream,
     this.thumbnailUrl,
@@ -89,6 +94,9 @@ class PlayerScreen extends StatefulWidget {
 
   /// هيدرات التشغيل من المصدر السريع (فيسبوك/تيك توك).
   final Map<String, String> httpHeaders;
+
+  /// الرابط مانيفست DASH محلي: المشغّل يفتحه كـDASH مش كملف.
+  final bool isDash;
 
   /// المستخدم خرج وهو لسه بيحل الرابط: الفحص الشغّال يتلغي.
   final VoidCallback? onCancelResolve;
@@ -115,7 +123,8 @@ class PlayerScreen extends StatefulWidget {
   State<PlayerScreen> createState() => _PlayerScreenState();
 }
 
-class _PlayerScreenState extends State<PlayerScreen> {
+class _PlayerScreenState extends State<PlayerScreen>
+    with WidgetsBindingObserver {
   VideoPlayerController? _controller;
   String? _error;
   bool _ready = false;
@@ -159,6 +168,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// الهيدرات اللي بتتبعت مع طلبات الشبكة: من الودجت، أو من الهدف اللي وصل
   /// بعد الحل (المصادر السريعة زي تيك توك).
+  /// المشغّل بيفتح على مانيفست DASH محلي؟
+  bool get _playIsDash =>
+      widget.isDash || (_resolvedUrl != null && _resolvedDash);
+
+  bool _resolvedDash = false;
+
   Map<String, String> get _httpHeaders =>
       widget.httpHeaders.isNotEmpty ? widget.httpHeaders : _resolvedHeaders;
 
@@ -178,6 +193,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       DeviceOrientation.landscapeRight,
       DeviceOrientation.portraitUp,
     ]);
+    WidgetsBinding.instance.addObserver(this);
     _reconnector = ReconnectRunner(
       factory: () => _VideoHandle(
         _playIsLocal
@@ -185,6 +201,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             : VideoPlayerController.networkUrl(
             Uri.parse(_playUrl),
             httpHeaders: _httpHeaders,
+            formatHint: _playIsDash ? VideoFormat.dash : null,
           ),
       ),
       // رابط جديد لنفس الفيديو، ومشغّل جديد عليه. الرابط الموقّع عمره قصير،
@@ -201,6 +218,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           () => _VideoHandle(VideoPlayerController.networkUrl(
           Uri.parse(url),
           httpHeaders: _httpHeaders,
+            formatHint: _playIsDash ? VideoFormat.dash : null,
         )),
       current: () => _handle,
       adopt: _adopt,
@@ -271,6 +289,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _resolvedLocal = resolved.isLocal;
       _resolvedSubtitles = resolved.subtitles;
       _resolvedQuality = resolved.quality;
+      _resolvedDash = resolved.isDash;
+      _resolvedDash = resolved.isDash;
       _resolvedHeaders = resolved.httpHeaders;
       _playClientSet = resolved.clientSet;
       _playCodec = resolved.codec;
@@ -311,6 +331,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         : VideoPlayerController.networkUrl(
             Uri.parse(_playUrl),
             httpHeaders: _httpHeaders,
+            formatHint: _playIsDash ? VideoFormat.dash : null,
           );
     _controller = controller;
     _handle = _VideoHandle(controller);
@@ -702,7 +723,26 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   @override
+  /// التطبيق راح للخلفية: الصوت بيقف. من غير كده الفيديو بيكمّل شغّال
+  /// ورا شاشة مقفولة.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      final controller = _controller;
+      if (controller != null && controller.value.isPlaying) {
+        unawaited(controller.pause());
+        PlayTrace.instance.log(
+          'PLAYER_BACKGROUND_PAUSE',
+          fields: <String, String>{'state': state.name},
+        );
+      }
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     // أي محاولة إعادة اتصال شغّالة بقت قديمة: نسختها بتتخلص ومابتنزلش
     // على شاشة اتقفلت.
     _reconnector.invalidate();

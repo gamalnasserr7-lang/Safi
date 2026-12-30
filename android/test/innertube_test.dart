@@ -87,9 +87,10 @@ void _newTests() {
     expect(info, isNotNull);
     expect(info!.client, 'ANDROID_VR');
     // ترتيب عملاء الفحص: IOS الأول، وبعده ANDROID، وبعده ANDROID_VR.
-    // web_safari مش جزء من الترتيب: بييجي كإضافة للصوت بس لما الرد يبقى
-    // من غير ملف واحد بصوت وصورة، ورد ANDROID_VR هنا كده.
-    expect(clients, <String>['IOS', 'ANDROID', 'ANDROID_VR', 'WEB_SAFARI']);
+    // مفيش نداء WEB_SAFARI زيادة: البحث عن مانيفست HLS اتشال (كان بيكلّف
+    // ١٩٠-٨٤٠ ملّي في كل فتح وبيرجع فاضي)، والمسار المباشر بقى DASH من
+    // نفس الرد.
+    expect(clients, <String>['IOS', 'ANDROID', 'ANDROID_VR']);
   });
 
   test('الترتيب كامل: IOS, ANDROID, ANDROID_VR, وبعدهم IOS تاني', () async {
@@ -158,7 +159,7 @@ void _hlsRouteTests() {
   List<String> playerClients(List<String> calls) =>
       calls.where((client) => client != 'WEB').toList();
 
-  test('مفيش صوت من android: سفاري بيجيب HLS والرابط بيتنقل للنتيجة', () async {
+  test('مفيش صوت من android: مفيش نداء سفاري، والصفوف بتفضل للشيت', () async {
     final calls = <String>[];
     final tube = InnerTube(transport: (call) async {
       calls.add(call.client);
@@ -170,15 +171,11 @@ void _hlsRouteTests() {
     final info = await tube.player('vid123');
     expect(info, isNotNull);
     expect(info!.title, 'فيديو بصوت');
-    expect(info.streamKind, 'hls');
-    expect(info.streamClient, 'WEB_SAFARI');
-    expect(info.streamUrl, startsWith('https://manifest.googlevideo.com'));
-    // مفيش جودة معروفة للمانيفست: شارة المشغّل مابتعرضش تسمية.
-    expect(info.streamLabel, isEmpty);
-    // صفوف الجودات السريعة كانت بتتحسب وتضيع قبل كده.
+    // مفيش مانيفست HLS: النداء الزيادة اتشال، والتشغيل المباشر بيتم بالـDASH.
+    expect(info.streamKind, isNot('hls'));
+    // صفوف الجودات السريعة بتوصل للشيت زي ما هي.
     expect(info.fastFormats, isNotEmpty);
-    expect(info.fastFormats.where((row) => row.id.startsWith('fast-v-')), isNotEmpty);
-    expect(playerClients(calls), <String>['IOS', 'ANDROID', 'WEB_SAFARI']);
+    expect(playerClients(calls), <String>['IOS', 'ANDROID']);
   });
 
   test('سفاري من غير مانيفست: مفيش ستريم، والصفوف بتفضل للشيت', () async {

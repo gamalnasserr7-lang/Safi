@@ -50,7 +50,9 @@ void main() {
       _audio(),
     ]);
     expect(pick, isNotNull);
-    expect(pick!.video.itag, '136');
+    // ABR: كل الجودات اللي تحت 720p موجودة، مرتبة بمعدل البت.
+    expect(pick!.videos.map((v) => v.itag).toList(), <String>['134', '136']);
+    expect(pick.video.itag, '136');
     expect(pick.audio.itag, '140');
   });
 
@@ -73,7 +75,7 @@ void main() {
     expect(mpd, contains('<BaseURL>https://rr1---sn-x.googlevideo.com/videoplayback?itag=136&amp;x=1</BaseURL>'));
     expect(mpd, contains('indexRange="701-1200"'));
     expect(mpd, contains('<Initialization range="0-700"/>'));
-    expect(mpd, contains('id="safi-v"'));
+    expect(mpd, contains('id="safi-v-136"'));
     expect(mpd, contains('id="safi-a"'));
     expect(mpd, contains('mimeType="audio/mp4"'));
     // رابط خام بـ& غير مستشفي بيكسر XML.

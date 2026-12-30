@@ -56,7 +56,7 @@ Future<void> _open(WidgetTester tester, MediaInfo media) async {
               media: media,
               folder: 'Movies/Safi',
               folders: SaveFolders.fallback,
-              onStart: (option, extras, subtitle, {embedSubtitle = false}) {},
+              onStart: (option, extras, subtitle, {embedSubtitle = false, hardSubtitle = false}) {},
             ),
             child: const Text('open'),
           ),
@@ -69,15 +69,19 @@ Future<void> _open(WidgetTester tester, MediaInfo media) async {
 }
 
 void main() {
-  testWidgets('صف المشاهدة بيظهر لما فيه ستريم جواه صوت', (tester) async {
+  // صف «شاهد دلوقتي» اتشال من الشيت لما التشغيل المباشر بقى هو المسار
+  // (DASH من نفس رد InnerTube): مفيش صف بيوعد بتجهيز، والاختبار بقى
+  // بيتأكد إن الشيت بيعرض تنزيل بس — حتى لو الفيديو عنده ستريم مباشر.
+  testWidgets('الشيت مافيهوش صف مشاهدة حتى لو فيه ستريم جواه صوت',
+      (tester) async {
     tester.view.physicalSize = const Size(390, 1600);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
     await _open(tester, _media(progressive: true));
-    expect(find.textContaining('شاهد دلوقتي'), findsOneWidget);
-    // صف المشاهدة مابيشرحش حد: مفيش «بدون تنزيل» ولا أي كلام عن التنزيل.
+    expect(find.textContaining('شاهد دلوقتي'), findsNothing);
     expect(find.textContaining('بدون تنزيل'), findsNothing);
+    expect(find.textContaining('تنزيل'), findsWidgets);
   });
 
   testWidgets('مافيش زرار ميت لما مفيش ستريم جاهز', (tester) async {

@@ -1,7 +1,7 @@
 name: safi_app
 description: "صافي — واجهة تنزيل فيديو وصوت، بدون إعلانات ولا تتبع."
 publish_to: 'none'
-version: 1.0.0+120
+version: 1.0.0+140
 
 environment:
   sdk: ^3.9.0
@@ -32,6 +32,8 @@ flutter:
   # نص رخصة الخط بيترافق مع الخط جوّه الـAPK، مش في الريبو بس.
   assets:
     - assets/fonts/OFL.txt
+    # خط عربي للحرق في الصورة: ffmpeg بيدوّر عليه بالاسم جوه مجلد العمل.
+    - assets/fonts/NotoSansArabic-SemiBold.ttf
     # توقيع التطبيق: صورة واحدة فيها «Made by» والاسم، مقصوصة على الحبر
     # وبخلفية شفافة (الصورة الأصلية كانت JPEG بخلفية سوداء).
     - assets/images/credit_banner.png

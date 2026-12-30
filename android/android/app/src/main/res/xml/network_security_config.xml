@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- الـDASH المحلي بيتقرأ من 127.0.0.1، وأندرويد بيمنع HTTP العادي من غير
+     استثناء صريح. الاستثناء ده للوب-باك بس: باقي الشبكة زي ما هي. -->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+</network-security-config>

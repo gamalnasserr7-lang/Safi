@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:safi_app/format_utils.dart';
 import 'package:safi_app/models/models.dart';
+import 'package:safi_app/theme/app_theme.dart';
 import 'package:safi_app/services/subtitles.dart';
 import 'package:safi_app/services/ytdlp_service.dart';
 import 'package:safi_app/widgets/download_row.dart';
@@ -206,7 +207,7 @@ void main() {
     ));
     await tester.pump();
     expect(find.text('ترجمة'), findsNothing);
-    expect(find.textContaining('ترجمة عربي'), findsOneWidget);
+    expect(find.text('الترجمة · عربي'), findsOneWidget);
 
     // ومسار من غير ملف: الزرار يرجع، والشيب مايبانش.
     await tester.pumpWidget(MaterialApp(
@@ -221,7 +222,9 @@ void main() {
     ));
     await tester.pump();
     expect(find.text('ترجمة'), findsOneWidget);
-    expect(find.textContaining('ترجمة عربي'), findsNothing);
+    // لون سطر الترجمة نفسه: باهت = الملف مش على القرص.
+    final line = tester.widget<Text>(find.text('الترجمة · عربي'));
+    expect(line.style?.color, SafiColors.muted);
   });
 
   testWidgets('صف منزّل: فتح جوّه التطبيق، ومشغّل تاني كاختيار، ومكان الملف بصراحة', (tester) async {

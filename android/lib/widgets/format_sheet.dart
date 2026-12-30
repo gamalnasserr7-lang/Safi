@@ -86,8 +86,7 @@ Future<void> showFormatSheet({
   bool subtitleOn = false;
   SubtitleTrack? subtitleChoice;
 
-  /// حرق الترجمة في الصورة: افتراضيًا مقفول.
-  bool burnSubtitles = false;
+
   // لسه بندوّر على ترجمة؟ البلوك المموّه ظاهر في نص الشاشة لحد ما الإجابة
   // توصل، وبعدها بيقفل لوحده.
   bool checkingSubtitles = false;
@@ -737,18 +736,32 @@ Future<void> showFormatSheet({
                                         ),
                                       ),
                                     const SizedBox(height: 4),
-                                    // حرق الترجمة: اختياري ومقفول. مفتوح
-                                    // بيحوّل الترجمة لبكسلات الفيديو، فتظهر في
-                                    // المعرض وواتساب؛ مقفول بيسيبها ملف ناعم.
+                                    // الترجمة بتتحرق في الصورة وبتنزل كملف جنبه
+                                    // في نفس الوقت: مفيش اختيار يضيّع على
+                                    // المستخدم حاجة. اللي بيتغير بس إن
+                                    // الحرق بياخد وقت أطول.
                                     if (subtitleChoice != null)
-                                      _SubtitleChoice(
-                                        label: 'حرق الترجمة في الصورة',
-                                        sub: burnSubtitles
-                                            ? 'مفتوح: الترجمة تبقى جزء من الفيديو (أبطأ)'
-                                            : 'مقفول: ملف ترجمة منفصل',
-                                        selected: burnSubtitles,
-                                        onTap: () => setSheetState(
-                                          () => burnSubtitles = !burnSubtitles,
+                                      const Padding(
+                                        padding: EdgeInsets.fromLTRB(4, 2, 4, 0),
+                                        child: Text(
+                                          'الترجمة بتتحرق في الصورة (بتظهر في المعرض)، وملف الترجمة بينزل جنب الفيديو كمان.',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            height: 1.45,
+                                            color: SafiColors.muted,
+                                          ),
+                                        ),
+                                      ),
+                                    if (subtitleChoice != null && _longVideo(media))
+                                      const Padding(
+                                        padding: EdgeInsets.fromLTRB(4, 4, 4, 0),
+                                        child: Text(
+                                          'فيديو طويل: الحرق بيعيد ترميز الفيديو كله، فبياخد وقت أطول من التنزيل نفسه.',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            height: 1.45,
+                                            color: SafiColors.muted,
+                                          ),
                                         ),
                                       ),
                                   ],
@@ -826,10 +839,9 @@ Future<void> showFormatSheet({
                                     // الاختيار مش معروض دلوقتي، فالقيمة false
                                     // دايمًا. الكود اللي بيقراها زي ما هو.
                                     embedSubtitle: false,
-                                    // حرق الترجمة: اختياري، وبيبان بس لما
-                                    // المستخدم يختار ترجمة مع التنزيل.
-                                    hardSubtitle:
-                                        burnSubtitles && subtitleChoice != null,
+                                    // أي ترجمة مختارة بتتحرق في الصورة:
+                                    // مفيش مفتاح ولا اختيار.
+                                    hardSubtitle: subtitleChoice != null,
                                   );
                                 },
                         ),
@@ -1435,4 +1447,9 @@ List<SubtitleTrack> _visibleTracks(
   if (chosen != null && !head.any((track) => track.code == chosen.code))
     head.add(chosen);
   return head;
+}
+
+/// فيديو طويل: الحرق بيعيد ترميز كل الصورة، فالتكلفة بتكبر مع المدة.
+bool _longVideo(MediaInfo media) {
+  return media.durationSeconds >= 45 * 60;
 }

@@ -26,6 +26,8 @@ class DownloadRow extends StatelessWidget {
     this.onMoveDown,
     this.onDetails,
     this.onSubtitle,
+    this.onOpenSubtitle,
+    this.onOpenTranscript,
     this.onOpenExternal,
   });
 
@@ -54,6 +56,12 @@ class DownloadRow extends StatelessWidget {
   /// جلب ترجمة لملف نزل خلاص. بيظهر بس لما يكون فيه لغات متاحة ولسه
   /// مفيش ترجمة محفوظة مع الملف.
   final VoidCallback? onSubtitle;
+
+  /// فتح ملف الترجمة اللي نزل مع الفيديو وقراءة نصه.
+  final VoidCallback? onOpenSubtitle;
+
+  /// فتح النص الكامل (الترجمة + النص الأصلي) في شاشة قراءة.
+  final VoidCallback? onOpenTranscript;
 
   @override
   Widget build(BuildContext context) {
@@ -119,6 +127,13 @@ class DownloadRow extends StatelessWidget {
               ],
             ],
           ),
+          // ملف الترجمة اللي نزل مع الفيديو: سطر لوحده بيتقري بالدوس عليه.
+          // الصف بيتبني من `subtitlePath` المحفوظ، فبيفضل ظاهر بعد إعادة
+          // تشغيل التطبيق — ولو الملف مش موجود بنقول السبب بدل زرار ميت.
+          if ((item.subtitlePath ?? '').isNotEmpty) ...[
+            const SizedBox(height: 8),
+            _subtitleLine(),
+          ],
           if (active || done || item.isPaused) ...[
             const SizedBox(height: 11),
             if (item.merging && item.phase == DownloadPhase.running)
@@ -136,6 +151,11 @@ class DownloadRow extends StatelessWidget {
             const SizedBox(height: 10),
             _errorBox(context),
           ],
+          // «تم» بس فيه حاجة تتقال (الحرق ماحصلش): سطر هادي، مش صندوق خطأ.
+          if (done && (item.message ?? '').isNotEmpty) ...[
+            const SizedBox(height: 8),
+            _noteLine(),
+          ],
           const SizedBox(height: 11),
           _actions(failed: failed, active: active),
         ],
@@ -150,7 +170,10 @@ class DownloadRow extends StatelessWidget {
   }) {
     final (label, color) = switch (item.phase) {
       DownloadPhase.queued => ('في الانتظار', SafiColors.muted),
-      DownloadPhase.running => ('بينزل', SafiColors.gold),
+      // بينزل بجد ولا لسه بيبدأ؟ قبل كده كان بيقول «بينزل» و0% من غير
+      // سرعة، والمستخدم يقعد يستنى وهو مش عارف هو شغال ولا واقف.
+      DownloadPhase.running =>
+        item.starting ? ('بيبدأ', SafiColors.gold) : ('بينزل', SafiColors.gold),
       DownloadPhase.paused => ('متوقف', SafiColors.gold),
       DownloadPhase.done => ('تم', SafiColors.green),
       // فشل بجملة جاهزة (تنزيل مباشر): بنقول «فشل» وبنعرض الجملة، بدل ما
@@ -190,42 +213,6 @@ class DownloadRow extends StatelessWidget {
                 ),
               ),
             ),
-            // الترجمة اللي نزلت مع الملف: شيب صغير جنب حالة التنزيل، مش
-            // ملزوق في آخر سطر طويل يتقص على شاشة ضيقة.
-            // الملف لازم يكون موجود على القرص: الصف كان بيقول «الترجمة
-            // معاها» وملف الترجمة مش موجود أصلًا.
-            if (item.subtitleOnDisk) ...[
-              const SizedBox(width: 5),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: SafiColors.goldDim,
-                  borderRadius: BorderRadius.circular(SafiRadius.chip),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(
-                      Icons.subtitles_outlined,
-                      size: 10,
-                      color: SafiColors.gold,
-                    ),
-                    const SizedBox(width: 3),
-                    Text(
-                      // اللغة اللي في الملف فعلًا، مش اللي اتطلبت.
-                      item.subtitleLanguage.isEmpty
-                          ? 'الترجمة معاها'
-                          : 'ترجمة ${item.subtitleLanguage}',
-                      style: const TextStyle(
-                        fontSize: 9.5,
-                        fontWeight: FontWeight.w700,
-                        color: SafiColors.gold,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
             const SizedBox(width: 7),
             Expanded(
               child: Text(
@@ -306,6 +293,87 @@ class DownloadRow extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+
+  /// سطر الترجمة: الاسم واللغة، وبيدوس عليه المستخدم يقرا النص.
+  Widget _subtitleLine() {
+    final language = item.subtitleLanguage;
+    final onDisk = item.subtitleOnDisk;
+    return InkWell(
+      onTap: onOpenSubtitle,
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: Row(
+          children: [
+            Icon(
+              Icons.subtitles_outlined,
+              size: 14,
+              color: onDisk ? SafiColors.gold : SafiColors.muted,
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                language.isEmpty ? 'الترجمة' : 'الترجمة · $language',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: onDisk ? SafiColors.gold : SafiColors.muted,
+                ),
+              ),
+            ),
+            if (onDisk)
+              const Icon(
+                Icons.open_in_new_rounded,
+                size: 13,
+                color: SafiColors.gold,
+              ),
+            if ((item.transcriptPath ?? '').isNotEmpty) ...[
+              const SizedBox(width: 10),
+              InkWell(
+                onTap: onOpenTranscript,
+                borderRadius: BorderRadius.circular(8),
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  child: Text(
+                    'النص والترجمة',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: SafiColors.gold,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// سطر ملاحظة على صف خلص: بيقول إيه اللي حصل فعلًا (زي «الحرق ماحصلش»)
+  /// من غير ما يبقى شكله فشل.
+  Widget _noteLine() {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Icon(Icons.info_outline_rounded, size: 14, color: SafiColors.muted),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            item.message ?? '',
+            style: const TextStyle(
+              fontSize: 11,
+              height: 1.5,
+              color: SafiColors.muted,
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -509,6 +577,8 @@ class DownloadRow extends StatelessWidget {
       case DownloadPhase.paused:
         return 'متوقف عند ${item.percent.toStringAsFixed(0)}%، والتكميل بيكمّل من نفس النقطة.';
       case DownloadPhase.running:
+        // لسه مفيش رقم من المحرك: بنقول الحقيقة بدل «- -».
+        if (item.starting) return 'بنجهّز التنزيل…';
         // النت قطع: الصف بيفضل شغّال ومستني، مش فاشل. المحرك بيكمّل من نفس
         // النقطة أول ما الشبكة ترجع.
         if (item.waitingNetwork) return 'مستني الشبكة…';

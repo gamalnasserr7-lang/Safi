@@ -45,7 +45,6 @@ Future<void> _pump(
             onPickResult: (_) {},
             onDownloadResult: (_) {},
             onLoadMore: () {},
-            onOpenYoutube: () {},
           ),
         ),
       ),

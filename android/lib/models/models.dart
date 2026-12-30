@@ -228,6 +228,7 @@ class DownloadItem {
     this.extras = const <DownloadOption>[],
     this.subtitle,
     this.subtitlePath,
+    this.transcriptPath,
     this.subtitleTracks = const <SubtitleTrack>[],
     this.videoId,
     this.embedSubtitle = false,
@@ -236,6 +237,7 @@ class DownloadItem {
     this.playUrl,
     this.audioUrl,
     this.friendlyMessage = false,
+    this.tappedAt,
   });
 
   String id;
@@ -265,6 +267,20 @@ class DownloadItem {
   /// [message] جملة للمستخدم جاهزة (زي جمل فشل الدمج) مش نص خطأ خام.
   /// الكارت بيعرضها زي ما هي بدل ما يخبّيها ورا «متوقف».
   bool friendlyMessage;
+
+  /// العنصر خد مكانه في الطابور والمحرك لسه مابعتش أول حدث: الصف بيقول
+  /// «بيبدأ» بدل ما يدّعي إنه بينزل على 0% من غير سرعة.
+  bool starting = false;
+
+  /// لحظة الدوس على «تنزيل»: منها بنقيس لحد أول حدث تقدّم حقيقي.
+  final DateTime? tappedAt;
+
+  /// أول حدث جه من المحرك (مللي من الدوسة). `null` يعني لسه.
+  int? ackMs;
+
+  /// الترجمة اتعملت خلاص للعنصر ده (جلب + حفظ + حرق أو ملف جنبه):
+  /// العنصر الواحد بيعملها مرة واحدة، مش مرتين.
+  bool subtitleDone = false;
 
   /// معرّف يوتيوب (١١ حرف): بيفضل مع العنصر عشان الترجمة تقدر تجيب رابط
   /// جديد لو الرابط المحفوظ انتهى (403/410) وهو في الطابور.
@@ -298,6 +314,10 @@ class DownloadItem {
 
   /// مسار ملف الترجمة بعد ما اتحفظ جنب الفيديو.
   String? subtitlePath;
+
+  /// ملف النص الكامل (`.txt`) اللي اتحفظ في Documents/Safi: مساره أو
+  /// الـcontent URI بتاعه. بيتحفظ مع التنزيل، فبيظهر بعد إعادة التشغيل.
+  String? transcriptPath;
 
   /// كل الترجمات اللي كانت متاحة للفيديو وقت التنزيل. بتتحفظ عشان تقدر
   /// تضيف ترجمة لملف نزل خلاص من غير ما تفحص الرابط تاني.
@@ -382,6 +402,7 @@ class DownloadItem {
         'audioUrl': audioUrl,
         'embedSubtitle': embedSubtitle,
         'subtitlePath': subtitlePath,
+        'transcriptPath': transcriptPath,
         'subtitleTracks': subtitleTracks
             .map((track) => <String, dynamic>{
                   'code': track.code,
@@ -466,6 +487,8 @@ class DownloadItem {
       playUrl: json['playUrl'] is String ? json['playUrl'] as String : null,
       audioUrl: json['audioUrl'] is String ? json['audioUrl'] as String : null,
       subtitlePath: json['subtitlePath'] is String ? json['subtitlePath'] as String : null,
+      transcriptPath:
+          json['transcriptPath'] is String ? json['transcriptPath'] as String : null,
       subtitleTracks: _tracksFromJson(json),
       stagingKey: json['stagingKey'] is String ? json['stagingKey'] as String : null,
       extras: json['extras'] is List
@@ -679,32 +702,6 @@ class AppSettings {
       revision: AppSettings.currentRevision,
     );
   }
-}
-
-/// قناة أو قائمة تشغيل اتفتحت قبل كده، بتظهر في «قنوات اتفتحت قريبًا».
-class RecentChannel {
-  const RecentChannel({required this.title, required this.url});
-
-  final String title;
-  final String url;
-
-  Map<String, dynamic> toJson() => <String, dynamic>{'title': title, 'url': url};
-
-  /// قراءة متسامحة: أي عنصر ناقص أو نوعه غلط بيترجع null ويتشال.
-  static RecentChannel? fromJson(Object? raw) {
-    if (raw is! Map) return null;
-    final title = raw['title'];
-    final url = raw['url'];
-    if (url is! String || url.trim().isEmpty) return null;
-    final name = title is String && title.trim().isNotEmpty ? title.trim() : 'قناة';
-    return RecentChannel(title: name, url: url.trim());
-  }
-
-  @override
-  bool operator ==(Object other) => other is RecentChannel && other.url == url;
-
-  @override
-  int get hashCode => url.hashCode;
 }
 
 /// محاولة تنزيل فاشلة، محفوظة لصفحة الأدمن.

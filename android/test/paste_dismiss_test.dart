@@ -3,13 +3,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:safi_app/app.dart';
-import 'package:safi_app/models/models.dart';
-import 'package:safi_app/screens/youtube_screen.dart';
 
-/// اللصق/المشاركة بتبدأ من الأول: شاشة يوتيوب المفتوحة بتتقفل، والرابط
-/// الجديد بياخد المكان.
+/// اللصق/المشاركة بتبدأ من الأول: أي شاشة مفتوحة فوق التطبيق بتتقفل،
+/// والرابط الجديد بياخد المكان وبيبدأ الفحص اللي بيفتح شيت الجودة.
 void main() {
-  testWidgets('مشاركة رابط وشاشة يوتيوب مفتوحة: الشاشة بتتقفل والرابط بيتحط',
+  testWidgets('مشاركة رابط وشاشة مفتوحة: الشاشة بتتقفل والرابط بيتحط',
       (tester) async {
     tester.view.physicalSize = const Size(390, 900);
     tester.view.devicePixelRatio = 1.0;
@@ -17,8 +15,15 @@ void main() {
 
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final probed = <String>[];
     for (final name in <String>['safi/ytdlp', 'safi/ytdlp/progress', 'safi/share', 'safi/admin']) {
-      messenger.setMockMethodCallHandler(MethodChannel(name), (call) async => null);
+      messenger.setMockMethodCallHandler(MethodChannel(name), (call) async {
+        if (name == 'safi/ytdlp' && call.method == 'probe') {
+          final args = call.arguments as Map?;
+          probed.add('${args?['url']}');
+        }
+        return null;
+      });
     }
     addTearDown(() {
       for (final name in <String>['safi/ytdlp', 'safi/ytdlp/progress', 'safi/share', 'safi/admin']) {
@@ -32,24 +37,16 @@ void main() {
     await tester.tap(find.text('يلا نبدأ'));
     await tester.pumpAndSettle();
 
-    // نفتح شاشة يوتيوب من الـNavigator نفسه: كارت اليوتيوب اتشال من الرئيسية،
-    // والاختبار هنا بيخص إغلاق أي شاشة مفتوحة لما رابط يتشارك.
+    // شاشة مفتوحة فوق الرئيسية، زي أي شاشة المستخدم بيقفلها بنفسه.
     final nav = SafiApp.navigatorKey.currentState;
     expect(nav, isNotNull);
     nav!.push(
       MaterialPageRoute<void>(
-        builder: (_) => YoutubeScreen(
-          fetchPlaylist: (url, limit) async =>
-              const PlaylistInfo(title: '', items: <PlaylistItem>[]),
-          searchVideos: (query, limit) async => const <SearchResult>[],
-          onDownload: (items) async => const <DownloadItem>[],
-          batch: const <DownloadItem>[],
-          tick: ValueNotifier<int>(0),
-        ),
+        builder: (_) => const Scaffold(body: Text('شاشة قديمة')),
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.byType(YoutubeScreen), findsOneWidget);
+    expect(find.text('شاشة قديمة'), findsOneWidget);
 
     // مشاركة رابط من تطبيق تاني والتطبيق شغّال.
     await messenger.handlePlatformMessage(
@@ -62,11 +59,13 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
     }
 
-    // الشاشة القديمة اتقفلت خلاص، والرابط بقى هو اللي في شريط البحث.
-    expect(find.byType(YoutubeScreen), findsNothing);
+    // الشاشة القديمة اتقفلت خلاص، والرابط بقى هو اللي في شريط البحث،
+    // والفحص بدأ على الرابط المشترك.
+    expect(find.text('شاشة قديمة'), findsNothing);
     final field = tester.widgetList<EditableText>(find.byType(EditableText))
         .map((e) => e.controller.text)
         .join(' | ');
     expect(field, contains('https://youtu.be/nq6kaMYdJhQ'));
+    expect(probed.join(' | '), contains('nq6kaMYdJhQ'));
   });
 }

@@ -17,6 +17,8 @@ class DownloadsScreen extends StatefulWidget {
     required this.onRetry,
     required this.onOpen,
     required this.onOpenExternal,
+    required this.onOpenSubtitle,
+    required this.onOpenTranscript,
     required this.onShare,
     required this.onOpenFolder,
     required this.onPause,
@@ -37,6 +39,12 @@ class DownloadsScreen extends StatefulWidget {
 
   /// فتح الملف في مشغّل تاني على الجهاز (اختيار صريح).
   final ValueChanged<DownloadItem> onOpenExternal;
+
+  /// فتح ملف الترجمة اللي نزل مع الفيديو.
+  final ValueChanged<DownloadItem> onOpenSubtitle;
+
+  /// فتح النص الكامل (الترجمة + الأصل) في شاشة قراءة.
+  final ValueChanged<DownloadItem> onOpenTranscript;
   final ValueChanged<DownloadItem> onShare;
   final ValueChanged<DownloadItem> onOpenFolder;
   final ValueChanged<DownloadItem> onPause;
@@ -329,6 +337,8 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                           onRetry: () => widget.onRetry(item),
                           onOpen: () => widget.onOpen(item),
                           onOpenExternal: () => widget.onOpenExternal(item),
+                          onOpenSubtitle: () => widget.onOpenSubtitle(item),
+                          onOpenTranscript: () => widget.onOpenTranscript(item),
                           onShare: () => widget.onShare(item),
                           onOpenFolder: () => widget.onOpenFolder(item),
                           onPause: () => widget.onPause(item),

@@ -57,7 +57,6 @@ class HomeScreen extends StatelessWidget {
     this.loadingMore = false,
     this.resultsDone = false,
     this.busyResultId,
-    required this.onOpenYoutube,
     this.onPlayMedia,
     this.onPrepareWatch,
     this.onRetryError,
@@ -134,7 +133,6 @@ class HomeScreen extends StatelessWidget {
   final String? busyResultId;
 
   /// بيفتح تاب يوتيوب: سرد قناة أو قائمة تشغيل، اختيار فيديوهات، وتنزيلهم.
-  final VoidCallback onOpenYoutube;
 
   /// تشغيل الفيديو على طول من كارت الفيديو (من غير شيت جودة).
   final VoidCallback? onPlayMedia;

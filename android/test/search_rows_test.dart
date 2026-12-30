@@ -32,8 +32,13 @@ void main() {
     await tester.pump();
 
     final image = tester.widget<Image>(find.byType(Image).first);
-    final provider = image.image as NetworkImage;
-    expect(provider.url, _result.thumbnailUrl);
+    // الصورة بقت بتتفكّ بحجم معروض (ResizeImage حوالين NetworkImage)،
+    // والمهم إن الرابط نفسه هو رابط النتيجة.
+    final provider = image.image;
+    final network = provider is ResizeImage
+        ? provider.imageProvider as NetworkImage
+        : provider as NetworkImage;
+    expect(network.url, _result.thumbnailUrl);
     expect(find.byIcon(Icons.movie_outlined), findsOneWidget);
   });
 

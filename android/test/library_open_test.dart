@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:safi_app/models/models.dart';
+import 'package:safi_app/theme/app_theme.dart';
 import 'package:safi_app/screens/downloads_screen.dart';
 import 'package:safi_app/services/subtitles.dart';
 import 'package:safi_app/services/ytdlp_service.dart';
@@ -43,6 +44,8 @@ Future<void> _pumpLibrary(WidgetTester tester, List<DownloadItem> items,
             onRetry: (_) {},
             onOpen: onOpen,
             onOpenExternal: onOpenExternal,
+            onOpenSubtitle: (_) {},
+            onOpenTranscript: (_) {},
             onShare: (_) {},
             onOpenFolder: (_) {},
             onPause: (_) {},
@@ -113,11 +116,11 @@ void main() {
       onOpenExternal: (_) {},
     );
 
-    expect(find.text('ترجمة عربي'), findsOneWidget);
+    expect(find.text('الترجمة · عربي'), findsOneWidget);
     expect(find.text('ترجمة'), findsNothing);
   });
 
-  testWidgets('مسار ترجمة مش موجود: الشيب مايبانش', (tester) async {
+  testWidgets('مسار ترجمة مش موجود: السطر بيبان باهت من غير فتح', (tester) async {
     await _pumpLibrary(
       tester,
       <DownloadItem>[_done(subtitlePath: 'Movies/Safi/مش-موجود.ar.vtt')],
@@ -126,7 +129,13 @@ void main() {
       onSubtitle: (_) {},
     );
 
-    expect(find.text('الترجمة معاها'), findsNothing);
+    // الصف بيفضل يقول إن فيه ترجمة مسجّلة، بس من غير علامة فتح: الملف
+    // نفسه مش على الجهاز، والدوس بيقول السبب.
+    expect(find.text('الترجمة · عربي'), findsOneWidget);
+    // أيقونة الترجمة باهتة = الملف مش موجود، مش ذهبية زي اللي على القرص.
+    // لون سطر الترجمة نفسه: باهت = الملف مش على القرص.
+    final line = tester.widget<Text>(find.text('الترجمة · عربي'));
+    expect(line.style?.color, SafiColors.muted);
     expect(find.text('ترجمة'), findsOneWidget);
   });
 
@@ -135,6 +144,6 @@ void main() {
         onOpen: (_) {}, onOpenExternal: (_) {}, onSubtitle: (_) {});
 
     expect(find.text('ترجمة'), findsOneWidget);
-    expect(find.text('الترجمة معاها'), findsNothing);
+    expect(find.text('الترجمة'), findsNothing);
   });
 }

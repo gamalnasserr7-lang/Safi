@@ -344,6 +344,9 @@ class YtdlpPlugin(
             "shareText" -> shareText(call, result)
             "engine" -> engine(result)
             "engineVersion" -> engineVersion(result)
+            // تسخين المحرك: python + ffmpeg بيتجهزوا قبل ما المستخدم يدوس
+            // تنزيل، عشان أول حدث تقدّم ييجي بدري بدل صف واقف على 0%.
+            "warmup" -> warmup(result)
             "updateEngine" -> updateEngine(result)
             "deviceInfo" -> deviceInfo(result)
             "appInfo" -> appInfo(result)
@@ -354,6 +357,13 @@ class YtdlpPlugin(
             "publishSubtitle" -> publishSubtitle(call, result)
             "embedSidecar" -> embedSidecar(call, result)
             "publishFile" -> publishFile(call, result)
+            // نص الترجمة الكامل كملف .txt في Documents/Safi، مش في مجلد
+            // الفيديو: ده مستند بيتقرا، مش وسائط.
+            "publishText" -> publishText(call, result)
+            // فتح ملف نصي بمساره أو بالـcontent URI اللي رجع من publishText.
+            "openTextFile" -> openTextFile(call, result)
+            // قراءة ملف نصي (مسار عادي أو content URI) للقارئ جوّه التطبيق.
+            "readTextFile" -> readTextFile(call, result)
             "burnSubtitles" -> burnSubtitles(call, result)
             "extractAudio" -> extractAudio(call, result)
             "cancelBurn" -> { hardSubCancelled = true; result.success(null) }
@@ -485,11 +495,57 @@ class YtdlpPlugin(
     /// الأصلية للتطبيق (اللي جاي من jni في الـAAR).
     ///
     /// وبنضمن إنه قابل للتنفيذ: بعض الأجهزة بتفكّ المكتبات بصلاحية قراءة بس.
+    /// الملف التنفيذي الوحيد اللي أندرويد بيسمح بتشغيله: اللي جوه
+    /// `nativeLibraryDir`. أندرويد ١٠+ مع targetSdk ٢٩+ بيمنع `execve` على
+    /// أي ملف تحت `/data/user/0/...` (SELinux W^X)، فالنسخة اللي تحت
+    /// `packages/ffmpeg/usr/bin` بتفشل بـ EACCES في حدود ٥٠ مللي — وده
+    /// بالظبط اللي كان بيوقّع الحرق والدمج. مكتبة youtubedl-android نفسها
+    /// بتنجح لأنها بتشغّل الملف اللي في مجلد المكتبات الأصلية.
+    private fun ffmpegExecutable(): File? {
+        val native = try {
+            File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so")
+        } catch (_: Throwable) {
+            null
+        }
+        if (native != null) {
+            try {
+                if (native.isFile && native.length() > 0L &&
+                    (native.canExecute() || native.setExecutable(true))
+                ) {
+                    return native
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        return ffmpegBinary()
+    }
+
+    /// مسار المكتبات لـffmpeg: مجلد `usr/lib` بتاع المكتبة + مجلد المكتبات
+    /// الأصلية، لأن الملف التنفيذي محتاج الاتنين.
+    private fun ffmpegLibraryPath(): String {
+        val parts = ArrayList<String>(2)
+        try {
+            val usrLib = File(
+                File(File(context.noBackupFilesDir, "youtubedl-android"), "packages/ffmpeg"),
+                "usr/lib",
+            )
+            if (usrLib.isDirectory) parts.add(usrLib.absolutePath)
+        } catch (_: Throwable) {
+        }
+        try {
+            parts.add(context.applicationInfo.nativeLibraryDir)
+        } catch (_: Throwable) {
+        }
+        return parts.joinToString(":")
+    }
+
     private fun ffmpegBinary(): File? {
         val candidates = ArrayList<File>(4)
-        // المسار اللي المكتبة بتسلّمه للمحرك الأول: هو اللي بيفرق فعلًا.
-        candidates.add(libraryFfmpegPath())
+        // الملف التنفيذي في nativeLibraryDir الأول: أندرويد بيمنع تنفيذ أي
+        // ملف من مساحة التطبيق (W^X)، فمسار المكتبة تحت no_backup بيتفتح
+        // للقراءة بس ومابيتنفذش، حتى لو canExecute قال آه.
         candidates.add(File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so"))
+        candidates.add(libraryFfmpegPath())
         val packages = File(File(context.noBackupFilesDir, "youtubedl-android"), "packages")
         val ffmpegDir = File(packages, "ffmpeg")
         // مسار المكتبة الحديث + مسار قديم فكّ تنفيذي في usr/bin.
@@ -510,6 +566,86 @@ class YtdlpPlugin(
         }
         return null
     }
+
+    /// مرشّحو ffmpeg للتنفيذ من عندنا، مرتّبين: الملف اللي في
+    /// `nativeLibraryDir` هو الوحيد اللي أندرويد بيسمح بتشغيله من مساحة
+    /// التطبيق (منع W^X على أندرويد ١٠+). مسار المكتبة تحت `no_backup`
+    /// موجود و`canExecute` بيرجّع true عليه، لكن `exec` بيفشل عليه بـ
+    /// EACCES — وده اللي كان بيوقّع الحرق والدمج مع إن ffmpeg شغّال جوه
+    /// المحرك. فبنحاول كل المرشّحين بالترتيب بدل ما نصدّق أول واحد.
+    private fun ffmpegCandidates(): List<File> {
+        val out = ArrayList<File>(4)
+        ffmpegExecutable()?.let { out.add(it) }
+        try {
+            out.add(File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so"))
+        } catch (_: Throwable) {
+        }
+        val packages = File(File(context.noBackupFilesDir, "youtubedl-android"), "packages")
+        val ffmpegDir = File(packages, "ffmpeg")
+        out.add(File(ffmpegDir, "ffmpeg"))
+        try {
+            File(ffmpegDir, "usr/bin").listFiles()?.sortedBy { it.name }?.let { out.addAll(it) }
+        } catch (_: Throwable) {
+        }
+        return out.filter { file ->
+            try {
+                file.isFile && file.length() > 0L && (file.canExecute() || file.setExecutable(true))
+            } catch (_: Throwable) {
+                false
+            }
+        }
+    }
+
+    /// وصف كامل للاستثناء مع سلسلة أسبابه: الرسالة المقطوعة كانت بتخفي
+    /// السبب الحقيقي (Permission denied / No such file / error=13).
+    private fun describeThrowable(t: Throwable): String {
+        val parts = ArrayList<String>(4)
+        var current: Throwable? = t
+        var depth = 0
+        while (current != null && depth < 4) {
+            val message = current.message ?: "-"
+            parts.add(current.javaClass.simpleName + ": " + message)
+            val next = current.cause
+            current = if (next === current) null else next
+            depth++
+        }
+        return parts.joinToString(" <- ").take(500)
+    }
+
+    private class FfmpegRun(val process: Process?, val error: String)
+
+    /// بيشغّل ffmpeg من أول مرشّح يقبل التنفيذ. مفيش `directory()` خالص:
+    /// كل مسار بيتبعت مطلق، عشان `ProcessBuilder.directory` كان بيخلّي
+    /// التنفيذ يفشل على أندرويد.
+    private fun startFfmpeg(
+        args: List<String>,
+        logFile: File,
+        env: Map<String, String> = emptyMap(),
+    ): FfmpegRun {
+        val failures = StringBuilder()
+        val candidates = ffmpegCandidates()
+        if (candidates.isEmpty()) return FfmpegRun(null, "no_ffmpeg_binary")
+        for (candidate in candidates) {
+            try {
+                val builder = ProcessBuilder(listOf(candidate.absolutePath) + args)
+                    .redirectErrorStream(true)
+                    .redirectOutput(logFile)
+                builder.environment()["LD_LIBRARY_PATH"] = ffmpegLibraryPath()
+                for ((key, value) in env) builder.environment()[key] = value
+                return FfmpegRun(builder.start(), "")
+            } catch (t: Throwable) {
+                if (failures.isNotEmpty()) failures.append(" | ")
+                failures.append(candidate.absolutePath).append(" → ").append(describeThrowable(t))
+            }
+        }
+        return FfmpegRun(null, failures.toString().take(500))
+    }
+
+    /// مسار جوّه فلتر ffmpeg: النقطتين والشرطة المايلة بيقسموا الخيارات.
+    private fun filterPath(file: File): String = file.absolutePath
+        .replace("\\", "\\\\")
+        .replace(":", "\\:")
+        .replace("'", "\\'")
 
     /// المسار اللي المكتبة بتحط عليه `--ffmpeg-location`: لازم يكون فيه
     /// ملف تنفيذي اسمه `ffmpeg`.
@@ -549,12 +685,11 @@ class YtdlpPlugin(
     private fun muxSubtitleInto(video: File, subtitle: File): File? {
         val ext = video.extension.lowercase()
         if (ext != "mp4" && ext != "mkv") return null
-        val binary = ffmpegBinary() ?: return null
+        if (ffmpegExecutable() == null) return null
         val temp = File(video.parentFile, video.nameWithoutExtension + ".mux." + ext)
         if (temp.exists()) temp.delete()
         val subtitleCodec = if (ext == "mp4") "mov_text" else "srt"
         val command = listOf(
-            binary.absolutePath,
             "-y",
             "-loglevel", "error",
             "-i", video.absolutePath,
@@ -566,8 +701,16 @@ class YtdlpPlugin(
             "-c:s", subtitleCodec,
             temp.absolutePath,
         )
+        val muxLog = File(context.cacheDir, "mux-" + System.currentTimeMillis() + ".log")
         return try {
-            val process = ProcessBuilder(command).redirectErrorStream(true).start()
+            val started = startFfmpeg(command, muxLog)
+            val process = started.process
+            if (process == null) {
+                lastProbeReport += "\nmux exec failed: " + started.error
+                muxLog.delete()
+                temp.delete()
+                return null
+            }
             val finished = process.waitFor(25, java.util.concurrent.TimeUnit.SECONDS)
             if (!finished) {
                 process.destroyForcibly()
@@ -653,6 +796,125 @@ class YtdlpPlugin(
     }
 
     /// فتح الملف اللي خلص في تطبيق المشاهدة أو الموسيقى.
+    /// نص كامل كملف `text/plain` في `Documents/Safi/<stem>.txt`.
+    ///
+    /// بيرجّع الـcontent URI كسلسلة، أو "" لو فشل. الفشل هنا مابيوقفش أي
+    /// حاجة: الفيديو والترجمة اتحفظوا خلاص.
+    private fun publishText(call: MethodCall, result: MethodChannel.Result) {
+        val name = call.argument<String>("name") ?: "safi-transcript.txt"
+        val text = call.argument<String>("text") ?: ""
+        if (text.isBlank()) {
+            result.success("")
+            return
+        }
+        worker.execute {
+            var uri: Uri? = null
+            try {
+                val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                } else {
+                    MediaStore.Files.getContentUri("external")
+                }
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                    put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        put(
+                            MediaStore.MediaColumns.RELATIVE_PATH,
+                            Environment.DIRECTORY_DOCUMENTS + "/Safi",
+                        )
+                        put(MediaStore.MediaColumns.IS_PENDING, 1)
+                    }
+                }
+                uri = context.contentResolver.insert(collection, values)
+                if (uri == null) {
+                    mainHandler.post { result.success("") }
+                    return@execute
+                }
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(text.toByteArray(Charsets.UTF_8))
+                    out.flush()
+                } ?: run {
+                    mainHandler.post { result.success("") }
+                    return@execute
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val done = ContentValues().apply {
+                        put(MediaStore.MediaColumns.IS_PENDING, 0)
+                    }
+                    context.contentResolver.update(uri, done, null, null)
+                }
+                mainHandler.post { result.success(uri.toString()) }
+            } catch (t: Throwable) {
+                lastProbeReport += "\npublishText failed: " + describeThrowable(t)
+                try {
+                    uri?.let { context.contentResolver.delete(it, null, null) }
+                } catch (_: Throwable) {
+                }
+                mainHandler.post { result.success("") }
+            }
+        }
+    }
+
+    /// قراءة ملف نصي: مسار عادي أو content URI من MediaStore. بيرجّع النص،
+    /// أو "" لو الملف مش موجود/مش مقروء.
+    private fun readTextFile(call: MethodCall, result: MethodChannel.Result) {
+        val target = call.argument<String>("path") ?: ""
+        if (target.isEmpty()) {
+            result.success("")
+            return
+        }
+        worker.execute {
+            val text = try {
+                if (target.startsWith("content://")) {
+                    context.contentResolver.openInputStream(Uri.parse(target))
+                        ?.bufferedReader(Charsets.UTF_8)
+                        ?.use { it.readText() }
+                        ?: ""
+                } else {
+                    val file = File(target)
+                    if (file.isFile && file.canRead()) {
+                        file.readText(Charsets.UTF_8)
+                    } else {
+                        ""
+                    }
+                }
+            } catch (t: Throwable) {
+                ""
+            }
+            mainHandler.post { result.success(text) }
+        }
+    }
+
+    /// فتح ملف نصي: بالـcontent URI اللي رجع من `publishText` أو بمسار عادي.
+    private fun openTextFile(call: MethodCall, result: MethodChannel.Result) {
+        val target = call.argument<String>("path") ?: ""
+        if (target.isEmpty()) {
+            result.success(false)
+            return
+        }
+        val uri = try {
+            if (target.startsWith("content://")) Uri.parse(target) else resolveMediaUri(target, false)
+        } catch (t: Throwable) {
+            null
+        }
+        if (uri == null) {
+            result.success(false)
+            return
+        }
+        try {
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "text/plain")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            result.success(true)
+        } catch (t: Throwable) {
+            result.success(false)
+        }
+    }
+
     private fun openFile(call: MethodCall, result: MethodChannel.Result) {
         val path = call.argument<String>("path")
         val isAudio = call.argument<Boolean>("isAudio") ?: false
@@ -1000,6 +1262,21 @@ class YtdlpPlugin(
                 )
             }
             mainHandler.post { result.success(payload) }
+        }
+    }
+
+    /// تجهيز المحرك في الخلفية: نفس `ensureInit` اللي التنزيل بينداها، بس
+    /// من غير أي شغل شبكة. النتيجة مش مهمة — المهم إن الوقت عدّى.
+    private fun warmup(result: MethodChannel.Result) {
+        worker.execute {
+            val ok = try {
+                ensureInit()
+                true
+            } catch (t: Throwable) {
+                CrashLog.record(context, "warmup", t)
+                false
+            }
+            mainHandler.post { result.success(ok) }
         }
     }
 
@@ -1617,30 +1894,47 @@ class YtdlpPlugin(
                 val input = File(work, "in." + staged.file.extension.ifEmpty { "mp4" })
                 staged.file.copyTo(input, overwrite = true)
                 staged.copy?.delete()
-                val ffmpeg = ffmpegBinary()
-                if (ffmpeg == null) {
+                if (ffmpegExecutable() == null) {
                     result.success(mapOf("ok" to "0", "err" to "no_ffmpeg", "path" to ""))
                     return@execute
                 }
                 // نسخ بلا إعادة ترميز لما الصيغة تسمح، وإلا mp3.
                 val m4a = File(work, "out.m4a")
                 var ok = runFfmpeg(
-                    ffmpeg,
                     work,
-                    listOf("-y", "-i", input.name, "-vn", "-c:a", "copy", m4a.name),
+                    listOf(
+                        "-y",
+                        "-i", input.absolutePath,
+                        "-vn",
+                        "-c:a", "copy",
+                        m4a.absolutePath,
+                    ),
                 )
                 var output = m4a
                 if (!ok || !m4a.exists() || m4a.length() < 1024L) {
                     val mp3 = File(work, "out.mp3")
                     ok = runFfmpeg(
-                        ffmpeg,
                         work,
-                        listOf("-y", "-i", input.name, "-vn", "-c:a", "libmp3lame", "-q:a", "4", mp3.name),
+                        listOf(
+                            "-y",
+                            "-i", input.absolutePath,
+                            "-vn",
+                            "-c:a", "libmp3lame",
+                            "-q:a", "4",
+                            mp3.absolutePath,
+                        ),
                     )
                     output = mp3
                 }
                 if (!ok || !output.exists() || output.length() < 1024L) {
-                    result.success(mapOf("ok" to "0", "err" to "ffmpeg_failed", "path" to ""))
+                    result.success(
+                        mapOf(
+                            "ok" to "0",
+                            "err" to "ffmpeg_failed",
+                            "detail" to lastAudioError,
+                            "path" to "",
+                        ),
+                    )
                     return@execute
                 }
                 val named = File(work, name + "." + output.extension)
@@ -1668,25 +1962,33 @@ class YtdlpPlugin(
         }
     }
 
-    /// ffmpeg في مجلد عمل بأسماء بسيطة، بمهلة ٢٥ ثانية.
-    private fun runFfmpeg(ffmpeg: File, work: File, args: List<String>): Boolean {
+    /// آخر سبب فشل من ffmpeg الصوت، بيتبعت في الرد بدل كلمة عامة.
+    @Volatile
+    private var lastAudioError: String = "-"
+
+    /// ffmpeg بمهلة ٢٥ ثانية، بنفس مسار التشغيل المشترك: مفيش مجلد عمل،
+    /// وكل المسارات مطلقة.
+    private fun runFfmpeg(work: File, args: List<String>): Boolean {
         val logFile = File(work, "ffmpeg-audio.log")
+        val run = startFfmpeg(args, logFile)
+        val process = run.process
+        if (process == null) {
+            lastAudioError = run.error
+            logFile.delete()
+            return false
+        }
         return try {
-            val process = ProcessBuilder(listOf(ffmpeg.absolutePath) + args)
-                .directory(work)
-                .redirectErrorStream(true)
-                .redirectOutput(logFile)
-                .apply {
-                    environment()["LD_LIBRARY_PATH"] = ffmpeg.parentFile?.absolutePath ?: ""
-                }
-                .start()
             val finished = process.waitFor(25, java.util.concurrent.TimeUnit.SECONDS)
             if (!finished) {
                 process.destroyForcibly()
-                return false
+                false
+            } else {
+                val ok = process.exitValue() == 0
+                if (!ok) lastAudioError = lastMeaningfulLine(readTextOrEmpty(logFile))
+                ok
             }
-            process.exitValue() == 0
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            lastAudioError = describeThrowable(t)
             false
         } finally {
             logFile.delete()
@@ -1710,14 +2012,14 @@ class YtdlpPlugin(
                     "ok" to (if (ok) "1" else "0"),
                     "lang" to language,
                     "err" to stage,
-                    "detail" to detail.take(120),
+                    "detail" to detail.take(300),
                 ),
             )
             result.success(
                 mapOf(
                     "ok" to (if (ok) "1" else "0"),
                     "err" to stage,
-                    "detail" to detail.take(160),
+                    "detail" to detail.take(400),
                     "videoPath" to path,
                 ),
             )
@@ -1782,28 +2084,35 @@ class YtdlpPlugin(
                     return@execute
                 }
                 val logFile = File(work, "ffmpeg.log")
-                val process = ProcessBuilder(
-                    ffmpeg.absolutePath,
-                    "-y",
-                    "-i", "in." + input.extension,
-                    "-vf", "ass=sub.ass:fontsdir=.",
-                    "-c:v", "libx264",
-                    "-preset", "veryfast",
-                    "-crf", "23",
-                    "-pix_fmt", "yuv420p",
-                    "-c:a", "copy",
-                    "-movflags", "+faststart",
-                    "out.mp4",
-                ).directory(work)
-                    .redirectErrorStream(true)
-                    .redirectOutput(logFile)
-                    .apply {
-                        // fontconfig + مكتبات ffmpeg: الاتنين لازم يبقوا في البيئة.
-                        environment()["FONTCONFIG_FILE"] = fontsConf.absolutePath
-                        environment()["LD_LIBRARY_PATH"] =
-                            ffmpeg.parentFile?.absolutePath ?: ""
-                    }
-                    .start()
+                val outFile = File(work, "out.mp4")
+                val ffmpegDir = ffmpeg.parentFile?.absolutePath ?: ""
+                // كل مسار مطلق: مفيش اعتماد على مجلد العمل، والفلتر بياخد
+                // مسار ملف ass ومجلد الخطوط كاملين.
+                val run = startFfmpeg(
+                    listOf(
+                        "-y",
+                        "-i", input.absolutePath,
+                        "-vf",
+                        "ass=" + filterPath(ass) + ":fontsdir=" + filterPath(work),
+                        "-c:v", "libx264",
+                        "-preset", "veryfast",
+                        "-crf", "23",
+                        "-pix_fmt", "yuv420p",
+                        "-c:a", "copy",
+                        "-movflags", "+faststart",
+                        outFile.absolutePath,
+                    ),
+                    logFile,
+                    mapOf(
+                        "FONTCONFIG_FILE" to fontsConf.absolutePath,
+                        "LD_LIBRARY_PATH" to ffmpegDir,
+                    ),
+                )
+                val process = run.process
+                if (process == null) {
+                    done(false, "ffmpeg_exec", run.error)
+                    return@execute
+                }
                 val deadline = System.currentTimeMillis() + 300_000L
                 var finished = false
                 while (System.currentTimeMillis() < deadline) {
@@ -1820,7 +2129,7 @@ class YtdlpPlugin(
                     return@execute
                 }
                 val code = process.exitValue()
-                val out = File(work, "out.mp4")
+                val out = outFile
                 if (code != 0 || !out.exists() || out.length() < 1024L) {
                     done(false, "ffmpeg_exit_" + code, lastMeaningfulLine(readTextOrEmpty(logFile)))
                     return@execute
@@ -1856,7 +2165,7 @@ class YtdlpPlugin(
                 }
                 done(true, "-", finalVideo.name, finalVideo.absolutePath)
             } catch (t: Throwable) {
-                done(false, "exception", t.message ?: t.javaClass.simpleName)
+                done(false, "exception", describeThrowable(t))
             } finally {
                 try {
                     work.deleteRecursively()
@@ -1905,13 +2214,13 @@ class YtdlpPlugin(
         fun fail(stage: String, detail: String) {
             PlayTraceNative.mark(
                 "SUBTITLE_EMBED",
-                mapOf("ok" to "0", "lang" to language, "err" to stage, "detail" to detail.take(120)),
+                mapOf("ok" to "0", "lang" to language, "err" to stage, "detail" to detail.take(300)),
             )
             result.success(
                 mapOf(
                     "ok" to "0",
                     "err" to stage,
-                    "detail" to detail.take(160),
+                    "detail" to detail.take(400),
                     "videoPath" to "",
                     "videoStem" to "",
                     "subtitlePath" to "",
@@ -2037,7 +2346,7 @@ class YtdlpPlugin(
                     ),
                 )
             } catch (t: Throwable) {
-                fail("exception", t.message ?: t.javaClass.simpleName)
+                fail("exception", describeThrowable(t))
             } finally {
                 videoCopy?.delete()
                 subCopy?.delete()
@@ -2118,26 +2427,35 @@ class YtdlpPlugin(
         }
         val logFile = File(context.cacheDir, "embed-" + System.currentTimeMillis() + ".log")
         return try {
-            val process = ProcessBuilder(
-                ffmpeg.absolutePath,
-                "-y",
-                "-i", video.absolutePath,
-                // -sub_charenc قبل مدخل الترجمة: هو خيار للمدخل اللي بعده.
-                "-sub_charenc", "UTF-8",
-                "-i", subtitle.absolutePath,
-                "-map", "0:v",
-                "-map", "0:a?",
-                "-map", "1:0",
-                "-c:v", "copy",
-                "-c:a", "copy",
-                "-c:s", "mov_text",
-                "-metadata:s:s:0", "language=" + language,
-                "-disposition:s:0", "default",
-                "-movflags", "+faststart",
-                output.absolutePath,
-            ).redirectErrorStream(true)
-                .redirectOutput(logFile)
-                .start()
+            val run = startFfmpeg(
+                listOf(
+                    "-y",
+                    "-i", video.absolutePath,
+                    // -sub_charenc قبل مدخل الترجمة: هو خيار للمدخل اللي بعده.
+                    "-sub_charenc", "UTF-8",
+                    "-i", subtitle.absolutePath,
+                    "-map", "0:v",
+                    "-map", "0:a?",
+                    "-map", "1:0",
+                    "-c:v", "copy",
+                    "-c:a", "copy",
+                    "-c:s", "mov_text",
+                    "-metadata:s:s:0", "language=" + language,
+                    "-disposition:s:0", "default",
+                    "-movflags", "+faststart",
+                    output.absolutePath,
+                ),
+                logFile,
+                mapOf("LD_LIBRARY_PATH" to (ffmpeg.parentFile?.absolutePath ?: "")),
+            )
+            val process = run.process
+            if (process == null) {
+                lastEmbedStage = "ffmpeg_exec"
+                lastEmbedDetail = run.error
+                logFile.delete()
+                output.delete()
+                return false
+            }
             val finished = process.waitFor(25, java.util.concurrent.TimeUnit.SECONDS)
             val log = try {
                 if (logFile.exists()) logFile.readText() else ""
@@ -2162,7 +2480,7 @@ class YtdlpPlugin(
             true
         } catch (t: Throwable) {
             lastEmbedStage = "ffmpeg_throw"
-            lastEmbedDetail = t.message ?: t.javaClass.simpleName
+            lastEmbedDetail = describeThrowable(t)
             output.delete()
             false
         }
@@ -2261,23 +2579,29 @@ class YtdlpPlugin(
     }
 
     private fun mergeWithFfmpeg(video: File, audio: File, output: File) {
-        val ffmpeg = ffmpegBinary() ?: throw MergeFailedException("ffmpeg مش جاهز")
-        val process = ProcessBuilder(
-            ffmpeg.absolutePath,
-            "-y",
-            "-i", video.absolutePath,
-            "-i", audio.absolutePath,
-            "-map", "0:v:0",
-            "-map", "1:a:0",
-            "-c", "copy",
-            "-movflags", "+faststart",
-            output.absolutePath,
-        ).redirectErrorStream(true).start()
+        if (ffmpegExecutable() == null) throw MergeFailedException("ffmpeg مش جاهز")
+        val mergeLog = File(context.cacheDir, "merge-" + System.currentTimeMillis() + ".log")
+        val started = startFfmpeg(
+            listOf(
+                "-y",
+                "-i", video.absolutePath,
+                "-i", audio.absolutePath,
+                "-map", "0:v:0",
+                "-map", "1:a:0",
+                "-c", "copy",
+                "-movflags", "+faststart",
+                output.absolutePath,
+            ),
+            mergeLog,
+        )
+        val process = started.process
+            ?: throw MergeFailedException("ffmpeg exec: " + started.error)
         val log = try {
             process.inputStream.bufferedReader().use { it.readText() }
         } catch (_: Throwable) {
             ""
         }
+        mergeLog.delete()
         val code = process.waitFor()
         if (code != 0 || !output.exists() || output.length() < 1024L) {
             throw MergeFailedException("ffmpeg exit=$code " + Redact.text(log).take(160))

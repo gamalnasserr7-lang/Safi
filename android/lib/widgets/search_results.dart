@@ -61,7 +61,12 @@ class SearchResultsList extends StatelessWidget {
           ),
         ),
         for (final result in results)
-          _ResultRow(
+          // كل صف في طبقة رسم لوحده: السكرول بيحرّك الطبقات بدل ما يعيد
+          // رسم الصور والنصوص كلها في كل فريم. والمفتاح بيثبّت العنصر عشان
+          // إعادة البناء ماتعملش resolve جديد للصورة.
+          RepaintBoundary(
+            key: ValueKey<String>('result-${result.id}'),
+            child: _ResultRow(
             result: result,
             busy: busyId == result.id,
             selected: selectedIds.contains(result.id),
@@ -71,6 +76,7 @@ class SearchResultsList extends StatelessWidget {
                 : onPick(result),
             onLongPress: () => onEnterSelection?.call(result),
             onDownload: () => onDownload(result),
+            ),
           ),
         _LoadMoreFooter(
           onLoadMore: onLoadMore,
@@ -226,6 +232,12 @@ class _ResultRow extends StatelessWidget {
                       Image.network(
                         result.thumbnailUrl,
                         fit: BoxFit.cover,
+                        // الصورة بتتعرض في ١١٢×٦٤: فكّها بحجم أكبر منها
+                        // بكتير كان بياكل ذاكرة ويكلّف وقت في السكرول.
+                        cacheWidth: 336,
+                        cacheHeight: 192,
+                        filterQuality: FilterQuality.low,
+                        gaplessPlayback: true,
                         errorBuilder: (context, error, stack) => const _ThumbPlaceholder(),
                         loadingBuilder: (context, child, progress) =>
                             progress == null ? child : const _ThumbPlaceholder(),

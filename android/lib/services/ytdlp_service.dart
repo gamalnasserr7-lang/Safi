@@ -570,6 +570,61 @@ class YtdlpService {
     }
   }
 
+  /// تسخين المحرك: python وffmpeg بيتجهزوا في الخلفية قبل أول تنزيل،
+  /// فالصف مابيقعدش على 0% مستني التهيئة. الفشل بيتسكت عنه: التنزيل
+  /// نفسه بيعيد المحاولة.
+  Future<void> warmEngine() async {
+    if (_demo) return;
+    try {
+      await _channel.invokeMethod<bool>('warmup');
+    } catch (_) {
+      // مش مشكلة: `download` بينادي نفس التهيئة.
+    }
+  }
+
+  /// حفظ نص كامل كملف `text/plain` في Documents/Safi. بيرجّع الـcontent
+  /// URI أو null لو فشل (الفيديو مش بيقف على ده).
+  Future<String?> publishText({required String name, required String text}) async {
+    if (_demo) return null;
+    try {
+      final raw = await _channel.invokeMethod<String>(
+        'publishText',
+        <String, dynamic>{'name': name, 'text': text},
+      );
+      return raw == null || raw.isEmpty ? null : raw;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// قراءة ملف نصي: مسار عادي أو content URI من MediaStore.
+  Future<String?> readTextFile(String path) async {
+    if (_demo) return null;
+    try {
+      final raw = await _channel.invokeMethod<String>(
+        'readTextFile',
+        <String, dynamic>{'path': path},
+      );
+      return raw == null || raw.isEmpty ? null : raw;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// فتح ملف نصي في تطبيق المستخدم (ACTION_VIEW على text/plain).
+  Future<bool> openTextFile(String path) async {
+    if (_demo) return false;
+    try {
+      return await _channel.invokeMethod<bool>(
+            'openTextFile',
+            <String, dynamic>{'path': path},
+          ) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<String?> engineVersion() async {
     try {
       final raw = await _channel.invokeMapMethod<String, dynamic>(
@@ -781,7 +836,13 @@ class YtdlpService {
         },
       );
       if (raw is Map) {
+        // `ok` و`err` و`detail` لازم يوصلوا زي ما هما: قبل كده كانوا
+        // بيتشالوا هنا، فكل دمج ناجح كان بيتقري في الواجهة كفشل
+        // (err=failed) والمسار الجديد بيتحط في الزبالة.
         return <String, String>{
+          'ok': '${raw['ok'] ?? '0'}',
+          'err': '${raw['err'] ?? '-'}',
+          'detail': '${raw['detail'] ?? '-'}',
           'videoPath': '${raw['videoPath'] ?? ''}',
           'videoStem': '${raw['videoStem'] ?? ''}',
           'subtitlePath': '${raw['subtitlePath'] ?? ''}',
@@ -789,7 +850,14 @@ class YtdlpService {
       }
       // توافق مع الرد القديم (مسار واحد) لو النسخة الأصلية هي اللي ردت.
       if (raw is String && raw.isNotEmpty) {
-        return <String, String>{'videoPath': raw, 'videoStem': '', 'subtitlePath': ''};
+        return <String, String>{
+          'ok': '1',
+          'err': '-',
+          'detail': '-',
+          'videoPath': raw,
+          'videoStem': '',
+          'subtitlePath': '',
+        };
       }
       return null;
     } catch (_) {

@@ -37,7 +37,6 @@ Widget _home({String? offer, VoidCallback? onUse, VoidCallback? onDismiss}) {
         onPickResult: (_) {},
         onDownloadResult: (_) {},
         onLoadMore: () {},
-        onOpenYoutube: () {},
         ),
       ),
     ),

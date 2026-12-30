@@ -159,7 +159,6 @@ void main() {
               onPickResult: (_) {},
               onDownloadResult: (_) {},
               onLoadMore: () {},
-              onOpenYoutube: () {},
               onOpenSettings: () => settings++,
             ),
           ),

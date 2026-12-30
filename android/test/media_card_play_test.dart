@@ -115,7 +115,6 @@ void main() {
               onPickResult: (_) {},
               onDownloadResult: (_) {},
               onLoadMore: () {},
-              onOpenYoutube: () {},
               onPlayMedia: () => plays++,
             ),
           ),

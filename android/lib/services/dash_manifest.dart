@@ -65,6 +65,37 @@ DashPick? dashPickFor(List<FormatOption> formats) {
   return DashPick(videos: videos, audio: audio);
 }
 
+/// سبب عدم بناء مانيفست DASH، بكلمة واحدة تظهر في الأثر.
+///
+/// من غير ده «اتخطّى» بتبقى غير مرئية، وده اللي خلّى فيديو واحد يروح على
+/// التجهيز وإحنا فاكرين إن المسار شغّال.
+String dashSkipReason(List<FormatOption> formats) {
+  var adaptive = 0;
+  var h264 = 0;
+  var ranged = 0;
+  var audio = 0;
+  for (final option in formats) {
+    final url = option.playUrl ?? '';
+    if (url.isEmpty) continue;
+    if (option.kind == FormatKind.audio) {
+      audio += 1;
+      continue;
+    }
+    adaptive += 1;
+    if (option.mimeType == 'video/mp4' && option.codec == 'avc1') {
+      h264 += 1;
+      if (option.initRange.isNotEmpty && option.indexRange.isNotEmpty) {
+        ranged += 1;
+      }
+    }
+  }
+  if (adaptive == 0) return 'no_adaptive';
+  if (h264 == 0) return 'wrong_codec';
+  if (ranged == 0) return 'no_ranges';
+  if (audio == 0) return 'no_pair';
+  return 'unknown';
+}
+
 String _xml(String value) => value
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')

@@ -355,6 +355,7 @@ class YtdlpPlugin(
             "embedSidecar" -> embedSidecar(call, result)
             "publishFile" -> publishFile(call, result)
             "burnSubtitles" -> burnSubtitles(call, result)
+            "extractAudio" -> extractAudio(call, result)
             "cancelBurn" -> { hardSubCancelled = true; result.success(null) }
             "storage" -> storage(result)
             // Dart بيبلّغ الأثر بمعرّف المحاولة، عشان سطور الجافا والسطور
@@ -1592,6 +1593,106 @@ class YtdlpPlugin(
     ///
     /// بيرجّع true لو الفيديو الناتج جاهز. أي فشل بيرجّع false، وساعتها
     /// بننشر الفيديو زي ما هو — الترجمة الزيادة مش سبب لضيّاع تنزيل.
+    /// استخراج الصوت من فيديو نزّلناه بنفسنا (مسار سريع): ffmpeg محلي،
+    /// من غير أي محرك. بينشر الملف في مجموعة الصوت.
+    private fun extractAudio(call: MethodCall, result: MethodChannel.Result) {
+        val videoPath = call.argument<String>("videoPath") ?: ""
+        val name = call.argument<String>("name") ?: "safi-audio"
+        if (videoPath.isEmpty()) {
+            result.success(mapOf("ok" to "0", "err" to "missing_path", "path" to ""))
+            return
+        }
+        hardSubPool.execute {
+            val work = File(context.cacheDir, "audio-" + System.currentTimeMillis())
+            try {
+                if (!work.mkdirs()) {
+                    result.success(mapOf("ok" to "0", "err" to "workdir_failed", "path" to ""))
+                    return@execute
+                }
+                val staged = stageFile(videoPath, "audio-in")
+                if (staged == null) {
+                    result.success(mapOf("ok" to "0", "err" to "video_missing", "path" to ""))
+                    return@execute
+                }
+                val input = File(work, "in." + staged.file.extension.ifEmpty { "mp4" })
+                staged.file.copyTo(input, overwrite = true)
+                staged.copy?.delete()
+                val ffmpeg = ffmpegBinary()
+                if (ffmpeg == null) {
+                    result.success(mapOf("ok" to "0", "err" to "no_ffmpeg", "path" to ""))
+                    return@execute
+                }
+                // نسخ بلا إعادة ترميز لما الصيغة تسمح، وإلا mp3.
+                val m4a = File(work, "out.m4a")
+                var ok = runFfmpeg(
+                    ffmpeg,
+                    work,
+                    listOf("-y", "-i", input.name, "-vn", "-c:a", "copy", m4a.name),
+                )
+                var output = m4a
+                if (!ok || !m4a.exists() || m4a.length() < 1024L) {
+                    val mp3 = File(work, "out.mp3")
+                    ok = runFfmpeg(
+                        ffmpeg,
+                        work,
+                        listOf("-y", "-i", input.name, "-vn", "-c:a", "libmp3lame", "-q:a", "4", mp3.name),
+                    )
+                    output = mp3
+                }
+                if (!ok || !output.exists() || output.length() < 1024L) {
+                    result.success(mapOf("ok" to "0", "err" to "ffmpeg_failed", "path" to ""))
+                    return@execute
+                }
+                val named = File(work, name + "." + output.extension)
+                output.renameTo(named)
+                val published = try {
+                    MediaStoreSaver.publish(context, named, true)
+                } catch (t: Throwable) {
+                    ""
+                }
+                if (published.isNullOrEmpty()) {
+                    result.success(mapOf("ok" to "0", "err" to "publish_failed", "path" to ""))
+                    return@execute
+                }
+                result.success(mapOf("ok" to "1", "err" to "-", "path" to published))
+            } catch (t: Throwable) {
+                result.success(
+                    mapOf("ok" to "0", "err" to (t.message ?: "exception"), "path" to ""),
+                )
+            } finally {
+                try {
+                    work.deleteRecursively()
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    /// ffmpeg في مجلد عمل بأسماء بسيطة، بمهلة ٢٥ ثانية.
+    private fun runFfmpeg(ffmpeg: File, work: File, args: List<String>): Boolean {
+        val logFile = File(work, "ffmpeg-audio.log")
+        return try {
+            val process = ProcessBuilder(listOf(ffmpeg.absolutePath) + args)
+                .directory(work)
+                .redirectErrorStream(true)
+                .redirectOutput(logFile)
+                .apply {
+                    environment()["LD_LIBRARY_PATH"] = ffmpeg.parentFile?.absolutePath ?: ""
+                }
+                .start()
+            val finished = process.waitFor(25, java.util.concurrent.TimeUnit.SECONDS)
+            if (!finished) {
+                process.destroyForcibly()
+                return false
+            }
+            process.exitValue() == 0
+        } catch (_: Throwable) {
+            false
+        } finally {
+            logFile.delete()
+        }
+    }
+
     /// حرق الترجمة في الصورة: تنفيذ منفصل تمامًا (ثريد لوحده) عشان إعادة
     /// ترميز ٦٠-١٢٠ ثانية ماتسدّش الفحص ولا التنزيل.
     private val hardSubPool = Executors.newSingleThreadExecutor()

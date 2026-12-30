@@ -17,6 +17,10 @@ class SearchResultsList extends StatelessWidget {
     required this.onPick,
     required this.onDownload,
     this.busyId,
+    this.selectedIds = const <String>{},
+    this.selecting = false,
+    this.onToggleSelect,
+    this.onEnterSelection,
     this.onLoadMore,
     this.loadingMore = false,
     this.resultsDone = false,
@@ -28,6 +32,13 @@ class SearchResultsList extends StatelessWidget {
 
   /// النتيجة اللي بيتقرا بياناتها دلوقتي، عشان زرارها يبان مشغول بصدق.
   final String? busyId;
+
+  /// الاختيار المتعدد: النتائج المختارة، وهل إحنا في وضع الاختيار.
+  /// الدوس العادي بيفضل تشغيل زي ما هو، والاختيار بيبدأ من الدوسة الطويلة.
+  final Set<String> selectedIds;
+  final bool selecting;
+  final ValueChanged<SearchResult>? onToggleSelect;
+  final ValueChanged<SearchResult>? onEnterSelection;
 
   /// بيتنادى لما آخر القايمة يبان: نفس البحث بنافذة أكبر.
   final VoidCallback? onLoadMore;
@@ -53,7 +64,12 @@ class SearchResultsList extends StatelessWidget {
           _ResultRow(
             result: result,
             busy: busyId == result.id,
-            onTap: () => onPick(result),
+            selected: selectedIds.contains(result.id),
+            selecting: selecting,
+            onTap: () => selecting
+                ? onToggleSelect?.call(result)
+                : onPick(result),
+            onLongPress: () => onEnterSelection?.call(result),
             onDownload: () => onDownload(result),
           ),
         _LoadMoreFooter(
@@ -62,6 +78,68 @@ class SearchResultsList extends StatelessWidget {
           done: resultsDone,
         ),
       ],
+    );
+  }
+}
+
+/// شريط وضع الاختيار فوق نتائج البحث: العدّاد، وزرار تنزيل واحد للمختار،
+/// وطريقة واضحة للخروج من الوضع.
+class SearchSelectionBar extends StatelessWidget {
+  const SearchSelectionBar({
+    super.key,
+    required this.count,
+    required this.onDownload,
+    required this.onCancel,
+  });
+
+  final int count;
+  final VoidCallback? onDownload;
+  final VoidCallback? onCancel;
+
+  /// زرارين صغيرين على نفس السطر: الشريط بيفضل سطر واحد على أضيق شاشة.
+  static final ButtonStyle _barButtonStyle = TextButton.styleFrom(
+    padding: const EdgeInsets.symmetric(horizontal: 8),
+    minimumSize: const Size(0, 30),
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(18, 10, 18, 0),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: SafiColors.gold.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: SafiColors.gold.withValues(alpha: 0.28)),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                '$count محددين',
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
+                  color: SafiColors.text,
+                ),
+              ),
+            ),
+            TextButton(
+              onPressed: count == 0 ? null : onDownload,
+              style: _barButtonStyle,
+              child: const Text('تنزيل المحدد'),
+            ),
+            TextButton(
+              onPressed: onCancel,
+              style: _barButtonStyle,
+              child: const Text('إلغاء'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -91,12 +169,18 @@ class _ResultRow extends StatelessWidget {
     required this.busy,
     required this.onTap,
     required this.onDownload,
+    this.onLongPress,
+    this.selecting = false,
+    this.selected = false,
   });
 
   final SearchResult result;
   final bool busy;
   final VoidCallback onTap;
   final VoidCallback onDownload;
+  final VoidCallback? onLongPress;
+  final bool selecting;
+  final bool selected;
 
   @override
   Widget build(BuildContext context) {
@@ -107,6 +191,7 @@ class _ResultRow extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
       child: InkWell(
         onTap: onTap,
+        onLongPress: onLongPress,
         borderRadius: BorderRadius.circular(12),
         child: Container(
           padding: const EdgeInsets.all(8),
@@ -118,6 +203,17 @@ class _ResultRow extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
+              // وضع الاختيار: مربع اختيار واضح في أول الصف.
+              if (selecting) ...[
+                Icon(
+                  selected
+                      ? Icons.check_circle_rounded
+                      : Icons.radio_button_unchecked_rounded,
+                  size: 22,
+                  color: selected ? SafiColors.gold : SafiColors.muted,
+                ),
+                const SizedBox(width: 8),
+              ],
               // الصورة على حرف اليمين، وعليها شارة المدة.
               ClipRRect(
                 borderRadius: BorderRadius.circular(9),

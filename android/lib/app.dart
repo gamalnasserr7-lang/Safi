@@ -735,6 +735,36 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         });
         return;
       }
+      // صف «صوت فقط»: نفس الستريم، وبعد التنزيل بنستخرج الصوت محليًا.
+      if (item.kind == FormatKind.audio) {
+        final audio = await _service.extractAudio(
+          videoPath: temp.path,
+          name: _videoStem(item) ?? item.title,
+        );
+        final okAudio = audio != null && audio['ok'] == '1';
+        trace('FAST_AUDIO', <String, String>{
+          'source': fast.kind,
+          'ok': okAudio ? '1' : '0',
+          'ms': '${DateTime.now().difference(started).inMilliseconds}',
+          'err': okAudio ? '-' : (audio?['err'] ?? 'failed'),
+        });
+        final audioPath = audio?['path'] ?? '';
+        if (!okAudio || audioPath.isEmpty) {
+          _fallBackToEngine(item);
+          return;
+        }
+        if (!mounted) return;
+        setState(() {
+          item.phase = DownloadPhase.done;
+          item.percent = 100;
+          item.savedPath = audioPath;
+          item.speedBytesPerSecond = null;
+          item.etaSeconds = null;
+        });
+        _persistHistory();
+        _pumpQueue();
+        return;
+      }
       final published = await _service.publishFile(path: temp.path);
       if (published == null || published.isEmpty) {
         trace('FAST_DOWNLOAD', <String, String>{
@@ -816,6 +846,79 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     unawaited(
       _maybeSilentEngineUpdate(_engineUpdatedAt, reason: 'extraction_failure'),
     );
+  }
+
+  /// الاختيار المتعدد في نتائج البحث: الدوس العادي بيشغّل زي ما هو،
+  /// والدوسة الطويلة بتدخل وضع الاختيار.
+  final Set<String> _selectedResults = <String>{};
+  bool _selectingResults = false;
+
+  void _enterResultSelection(SearchResult result) {
+    setState(() {
+      _selectingResults = true;
+      _selectedResults.add(result.id);
+    });
+  }
+
+  void _toggleResultSelection(SearchResult result) {
+    setState(() {
+      if (!_selectedResults.remove(result.id)) _selectedResults.add(result.id);
+      if (_selectedResults.isEmpty) _selectingResults = false;
+    });
+  }
+
+  void _exitResultSelection() {
+    setState(() {
+      _selectingResults = false;
+      _selectedResults.clear();
+    });
+  }
+
+  /// تنزيل كل النتائج المختارة بجودة واحدة: بنفحص أول نتيجة عشان نعرف
+  /// الجودات الحقيقية، وبعدها الكل بيدخل الطابور بنفس المسار اللي القوائم
+  /// بتستخدمه (`_enqueuePlaylist`)، فكل واحدة بتاخد صف تقدّم لوحدها.
+  /// الجودة الافتراضية: أعلى فيديو معاه صوت، وإلا أقل فيديو يتجهّز.
+  Future<void> _downloadSelectedResults() async {
+    final wanted = _searchResults
+        .where((result) => _selectedResults.contains(result.id))
+        .toList();
+    if (wanted.isEmpty) return;
+    final items = <PlaylistItem>[
+      for (final result in wanted)
+        PlaylistItem(
+          id: result.id,
+          title: result.title,
+          url: result.url,
+          durationSeconds: result.durationSeconds,
+          thumbnailUrl: result.thumbnailUrl,
+        ),
+    ];
+    _exitResultSelection();
+    setState(() => _probing = true);
+    try {
+      final media = await _service.probe(items.first.url);
+      final option =
+          streamSourceFor(media.formats) ?? watchSourceFor(media.formats);
+      if (!mounted) return;
+      setState(() {
+        _probing = false;
+        _media = media;
+        _mediaNotifier.value = media;
+      });
+      if (option == null) {
+        _snack('مفيش جودة متاحة للفيديو ده.');
+        return;
+      }
+      await _enqueuePlaylist(items, option, const <DownloadOption>[]);
+    } on YtdlpUnavailable catch (error) {
+      if (!mounted) return;
+      setState(() => _probing = false);
+      _snack(
+        botChallengeMessage(error.message) != null
+            ? rejectedMessage
+            : humanEngineError(error.message, kind: error.kind),
+      );
+    }
   }
 
   /// آخر مصدر سريع نجح (فيسبوك/تيك توك): بيمشي معه هيدرات التشغيل.
@@ -1466,6 +1569,34 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       'RESOLVE_BEGIN',
       fields: <String, String>{'from': 'probe_payload'},
     );
+    // DASH الأول: نفس المسار اللي بيمشي من كارت النتيجة. قبل كده العلامة
+    // دي كانت بتعدّي على الـDASH خالص وتروح على التجهيز.
+    final dashTarget = await _dashTarget(media);
+    if (dashTarget != null) {
+      if (!mounted) return;
+      _playerOpenCount += 1;
+      try {
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => PlayerScreen(
+              title: decodeHtmlEntities(media.title),
+              url: dashTarget.url,
+              quality: dashTarget.quality ?? '',
+              subtitles: dashTarget.subtitles,
+              visitorData: _innerTube.visitorData,
+              isLocal: dashTarget.isLocal,
+              isDash: dashTarget.isDash,
+              httpHeaders: dashTarget.httpHeaders,
+              isYouTube: _isYouTubeSource(media),
+            ),
+          ),
+        );
+      } finally {
+        if (_playerOpenCount > 0) _playerOpenCount -= 1;
+        unawaited(_dashHost.close());
+      }
+      return;
+    }
     // قرار واحد: ستريم أو تجهيز. طالما فيه ستريم، مسار التنزيل مابيتفتحش.
     final resolveStarted = DateTime.now();
     final route = playbackRouteFor(media.formats);
@@ -1486,7 +1617,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         await Navigator.of(context).push(
           MaterialPageRoute<void>(
             builder: (_) => PlayerScreen(
-              title: media.title,
+              title: decodeHtmlEntities(media.title),
               url: picked.playUrl!,
               quality: picked.label,
               subtitles: media.subtitles,
@@ -1578,7 +1709,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       await navigator.push(
         MaterialPageRoute<void>(
           builder: (_) => PlayerScreen(
-            title: media.title,
+            title: decodeHtmlEntities(media.title),
             url: path,
             quality: source.label,
             subtitles: media.subtitles,
@@ -2239,7 +2370,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       _returnHome();
       _setUrl(text);
       _showInBox(text);
-      await _probe(text);
+      // مش بنستنى الفحص: الصفوف بتظهر أول ما توصل (onUpdate)، والانتظار هنا
+      // كان بيخلّي الرابط الملزوق يبان بطيء وهو مش بطيء.
+      unawaited(_probe(text));
       return;
     }
     if (text.contains('://')) {
@@ -2384,10 +2517,12 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     // المشغّل بيفتح على طول بعنوان النتيجة وصورتها، والرابط بيتحل في
     // الخلفية. مفيش بلوك مموّه بيقف على الشاشة اللي ورا، ومفيش انتظار قبل
     // ما الشاشة تفتح.
-    await Navigator.of(context).push(
+    _playerOpenCount += 1;
+    try {
+      await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => PlayerScreen(
-          title: result.title,
+          title: decodeHtmlEntities(result.title),
           thumbnailUrl: result.thumbnailUrl,
           resolveTarget: () => _resolvePlayTarget(url),
           // الشاشة اللي طلبت التجهيز اتقفلت قبل ما الملف يخلص: الملف
@@ -2399,8 +2534,11 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
           isYouTube: youtubeVideoId(url) != null,
         ),
       ),
-    );
-    _openingPlayer = false;
+      );
+    } finally {
+      if (_playerOpenCount > 0) _playerOpenCount -= 1;
+      _openingPlayer = false;
+    }
   }
 
   /// مشغّل مفتوح دلوقتي: بيمنع فتح مشغّل تاني من دوسة تانية.
@@ -2611,6 +2749,64 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     }
   }
 
+  /// هدف DASH من رد InnerTube، أو null مع سبب مكتوب في الأثر.
+  ///
+  /// مكان واحد بيستخدمه كل مسارات التشغيل (كارت النتيجة، النتيجة من البحث،
+  /// وعلامة التشغيل في الكارت)، عشان مفيش مسار يعدّي على التجهيز وإحنا
+  /// فاكرين إنه بياخد الـDASH.
+  Future<PlayTarget?> _dashTarget(MediaInfo media) async {
+    final dash = dashPickFor(media.formats);
+    if (dash == null) {
+      PlayTrace.instance.log(
+        'PLAYER_ROUTE',
+        fields: <String, String>{
+          'route': 'none',
+          'reason': dashSkipReason(media.formats),
+        },
+      );
+      return null;
+    }
+    final manifest = buildDashManifest(
+      pick: dash,
+      durationSeconds: media.durationSeconds,
+    );
+    final served = await _dashHost.start(manifest);
+    final url = served ?? await writeDashManifest(dash, media.durationSeconds);
+    if (url == null) {
+      PlayTrace.instance.log(
+        'PLAYER_ROUTE',
+        fields: <String, String>{
+          'route': 'dash',
+          'video': dash.video.itag,
+          'audio': dash.audio.itag,
+          'err': 'manifest_write_failed',
+        },
+      );
+      return null;
+    }
+    PlayTrace.instance.log(
+      'PLAYER_ROUTE',
+      fields: <String, String>{
+        'route': 'dash',
+        'video': dash.video.itag,
+        'audio': dash.audio.itag,
+        'tiers': '${dash.videos.length}',
+        'transport': served == null ? 'file' : 'http',
+      },
+    );
+    return PlayTarget(
+      url,
+      isLocal: served == null,
+      isDash: served != null,
+      subtitles: media.subtitles,
+      quality: dash.video.label,
+      clientSet: media.clientSet,
+      httpHeaders: served == null
+          ? const <String, String>{}
+          : <String, String>{'User-Agent': _dashUserAgent(media)},
+    );
+  }
+
   /// سيرفر المانيفست المحلي: واحد بس في نفس الوقت، وبيتقفل مع المشغّل.
   final DashManifestHost _dashHost = DashManifestHost();
 
@@ -2742,64 +2938,11 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     trace.log('RESOLVE_BEGIN', fields: <String, String>{'from': 'result_tap'});
     // مسار DASH محلي: مانيفست صغير على نفس الروابط المباشرة اللي في إيدنا،
     // والمشغّل بيدمج الصورة والصوت بنفسه زي يوتيوب — من غير تجهيز ولا تنزيل.
-    final dash = dashPickFor(media.formats);
-    if (dash != null) {
-      final manifest = buildDashManifest(
-        pick: dash,
-        durationSeconds: media.durationSeconds,
-      );
-      // السيرفر المحلي الأول (هيدرات وUA)، والملف لو ماقدرش يفتح.
-      final served = await _dashHost.start(manifest);
-      final url = served ?? await writeDashManifest(dash, media.durationSeconds);
-      if (url != null && mounted) {
-        trace.log(
-          'PLAYER_ROUTE',
-          fields: <String, String>{
-            'route': 'dash',
-            'video': dash.video.itag,
-            'audio': dash.audio.itag,
-            'tiers': '${dash.videos.length}',
-            'transport': served == null ? 'file' : 'http',
-          },
-        );
-        return PlayTarget(
-          url,
-          isLocal: served == null,
-          isDash: served != null,
-          subtitles: media.subtitles,
-          quality: dash.video.label,
-          clientSet: media.clientSet,
-          httpHeaders: served == null
-              ? const <String, String>{}
-              : <String, String>{'User-Agent': _dashUserAgent(media)},
-        );
-      }
-      trace.log(
-        'PLAYER_ROUTE',
-        fields: <String, String>{
-          'route': 'dash',
-          'video': dash.video.itag,
-          'audio': dash.audio.itag,
-          'err': 'manifest_write_failed',
-        },
-      );
-    } else {
-      trace.log(
-        'PLAYER_ROUTE',
-        fields: <String, String>{'route': 'none', 'err': 'no_dash_pair'},
-      );
-    }
+    final dashTarget = await _dashTarget(media);
+    if (dashTarget != null && mounted) return dashTarget;
     final resolveStarted = DateTime.now();
     final route = playbackRouteFor(media.formats);
     final stream = route.stream;
-    trace.log(
-      'PLAYER_ROUTE',
-      fields: <String, String>{
-        'route': stream == null ? 'none' : 'progressive',
-        'video': stream?.formatId ?? '-',
-        'audio': stream?.formatId ?? '-',
-      },
-    );
     trace.log(
       'RESOLVE_END',
       fields: <String, String>{
@@ -3054,6 +3197,19 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
 
     try {
       final probed = await session.run();
+      // تقسيم الزمن: InnerTube لوحده، وهل المحرك اشتغل، والإجمالي. من غير
+      // السطر ده «الرابط بقى بطيء» مش قابلة للقياس.
+      discovery.log(
+        'quality',
+        'PROBE_TIMING',
+        fields: <String, String>{
+          'source': openSheet ? 'sheet' : 'tap',
+          'innertube': '${session.fastMs}',
+          'rows': '${probed?.formats.length ?? 0}',
+          'engine_started': session.engineStarted ? '1' : '0',
+          'total': '${DateTime.now().difference(probeStarted).inMilliseconds}',
+        },
+      );
       if (probed == null) return null;
       discovery.log(
         'quality',
@@ -3267,7 +3423,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
 
     final item = DownloadItem(
       id: 'pending-${DateTime.now().microsecondsSinceEpoch}',
-      title: media.title,
+      title: decodeHtmlEntities(media.title),
       label: option.kind == FormatKind.audio
           ? '${option.label} · صوت'
           : '${option.label} · MP4',
@@ -4263,6 +4419,12 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         loadingMore: _searchMore,
         resultsDone: _searchDone,
         onOpenYoutube: _openYoutube,
+        selectedIds: _selectedResults,
+        selecting: _selectingResults,
+        onToggleSelect: _toggleResultSelection,
+        onEnterSelection: _enterResultSelection,
+        onExitSelection: _exitResultSelection,
+        onDownloadSelected: _downloadSelectedResults,
         onPlayMedia: _playMedia,
         onPrepareWatch: prepareForWatch,
       ),

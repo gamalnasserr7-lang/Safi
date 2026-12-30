@@ -109,3 +109,73 @@ String subtitleFileName(String title, String code) {
   final lang = code.toLowerCase().replaceAll(RegExp(r'[^a-z0-9_-]'), '');
   return lang.isEmpty ? '$stem.srt' : '$stem.$lang.srt';
 }
+
+
+/// فكّ كيانات HTML اللي بتيجي من كشط الصفحات: &#x7; و&#39; و&amp;quot;.
+///
+/// العنوان بيتبني من صفحة فيها كيانات متشفّرة مرتين، وكان بيوصل للمستخدم
+/// كده: "146K views &amp;#x7; 3.4K reactio…". بيتفكّ مرة ومرتين لحد ما
+/// يبقى نص عادي، وقبل ما يبقى اسم ملف كمان.
+String decodeHtmlEntities(String input) {
+  var text = input;
+  for (var pass = 0; pass < 3; pass++) {
+    final next = _decodeOnce(text);
+    if (next == text) break;
+    text = next;
+  }
+  return text;
+}
+
+String _decodeOnce(String input) {
+  var text = input;
+  text = text.replaceAllMapped(
+    RegExp(r'&#x([0-9a-fA-F]{1,6});'),
+    (match) {
+      final code = int.tryParse(match.group(1)!, radix: 16);
+      if (code == null || code <= 0 || code > 0x10FFFF) return match.group(0)!;
+      return String.fromCharCode(code);
+    },
+  );
+  text = text.replaceAllMapped(
+    RegExp(r'&#([0-9]{1,7});'),
+    (match) {
+      final code = int.tryParse(match.group(1)!);
+      if (code == null || code <= 0 || code > 0x10FFFF) return match.group(0)!;
+      return String.fromCharCode(code);
+    },
+  );
+  const named = <String, String>{
+    '&amp;': '&',
+    '&quot;': '"',
+    '&#39;': "'",
+    '&apos;': "'",
+    '&lt;': '<',
+    '&gt;': '>',
+    '&nbsp;': ' ',
+    '&hellip;': '…',
+    '&mdash;': '—',
+    '&ndash;': '–',
+    '&rsquo;': '’',
+    '&lsquo;': '‘',
+    '&ldquo;': '“',
+    '&rdquo;': '”',
+  };
+  named.forEach((entity, value) => text = text.replaceAll(entity, value));
+  return text;
+}
+
+/// اسم المصدر اللي بيتعرض للمستخدم. الرمز الداخلي مايبانش في الواجهة أبدًا.
+String sourceLabel(String source) {
+  switch (source.trim().toLowerCase()) {
+    case 'facebook_fast':
+    case 'facebook':
+      return 'فيسبوك';
+    case 'tiktok_fast':
+    case 'tiktok':
+      return 'تيك توك';
+    case 'youtube':
+      return 'يوتيوب';
+    default:
+      return '';
+  }
+}

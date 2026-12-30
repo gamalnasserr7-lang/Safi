@@ -45,12 +45,18 @@ class ProbeSession {
 
   bool _alive() => isCurrent?.call() ?? true;
 
+  /// قياسات الفحص: زمن InnerTube، وهل المحرك اشتغل أصلًا.
+  int fastMs = -1;
+  DateTime _startedAt = DateTime.now();
+  bool engineStarted = false;
+
   /// InnerTube الأول، والمحرك بس لو InnerTube مقصر.
   ///
   /// قبل كده المحرك كان بيبدأ فورًا مع InnerTube، فـyt-dlp وQuickJS يفضلوا
   /// شغّالين ٣٧-٢٥٦ ثانية لحد المهلة على نفس الجهاز، والواجهة والمشغّل
   /// بيتلخبطوا. دلوقتي: لو رد InnerTube جه بصفوف ليها روابط، مفيش محرك.
   Future<MediaInfo?> run() async {
+    _startedAt = DateTime.now();
     final fastFuture = videoId == null
         ? Future<InnerTubePlayer?>.value(null)
         : fast(videoId!);
@@ -73,6 +79,7 @@ class ProbeSession {
         unawaited(fastFuture.then(_applyFast).catchError((Object _) {}));
       }
       if (fastPlayer != null) {
+        fastMs = DateTime.now().difference(_startedAt).inMilliseconds;
         _applyFast(fastPlayer);
         final rows = fastPlayer.fastFormats.where(
           (row) => (row.playUrl ?? '').isNotEmpty,
@@ -84,6 +91,7 @@ class ProbeSession {
       }
     }
 
+    engineStarted = true;
     final engineFuture = engine(url);
     final MediaInfo probed;
     try {

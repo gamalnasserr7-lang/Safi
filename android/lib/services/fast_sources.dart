@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../format_utils.dart';
 import '../models/models.dart';
 
 /// مصدر سريع: فيسبوك أو تيك توك. الطلب واحد، والنتيجة رابط MP4 مباشر
@@ -32,18 +33,51 @@ class FastSource {
 
   /// الفيديو كـMediaInfo جاهز للمشغّل وللتنزيل المباشر.
   MediaInfo toMediaInfo() => MediaInfo(
-    title: title,
+    // العنوان من صفحة فيها كيانات HTML: بيتفكّ قبل الواجهة وقبل اسم الملف.
+    title: decodeHtmlEntities(title),
     uploader: kind == 'facebook_fast' ? 'Facebook' : 'TikTok',
     source: kind,
     durationSeconds: durationSeconds,
     thumbnailUrl: thumbnail,
+    // صف واحد على الأقل دايمًا: الرابط المباشر نفسه. من غيره الشيت بيقول
+    // «مفيش فيديو» وهو شايل فيديو جاهز.
     formats: <FormatOption>[
+      // كل جودة اتجابت بتتعرض: HD وSD لو الاتنين موجودين.
+      if (hdUrl != null)
+        FormatOption(
+          id: '$kind-hd',
+          label: 'HD',
+          sub: 'MP4',
+          kind: FormatKind.video,
+          height: 720,
+          hasAudio: true,
+          playUrl: hdUrl,
+        ),
+      if (sdUrl != null && sdUrl != hdUrl)
+        FormatOption(
+          id: '$kind-sd',
+          label: 'SD',
+          sub: 'MP4',
+          kind: FormatKind.video,
+          height: 360,
+          hasAudio: true,
+          playUrl: sdUrl,
+        ),
+      if (hdUrl == null && sdUrl == null)
+        FormatOption(
+          id: kind,
+          label: 'فيديو',
+          sub: 'MP4',
+          kind: FormatKind.video,
+          hasAudio: true,
+          playUrl: url,
+        ),
+      // صوت فقط: نفس الستريم، والاستخراج بيحصل على الجهاز بـffmpeg.
       FormatOption(
-        id: kind,
-        label: 'MP4',
-        sub: 'MP4',
-        kind: FormatKind.video,
-        hasAudio: true,
+        id: '$kind-audio',
+        label: 'صوت فقط',
+        sub: 'M4A',
+        kind: FormatKind.audio,
         playUrl: url,
       ),
     ],
@@ -279,10 +313,33 @@ Future<_Page?> _fetch(String url, String userAgent) async {
   }
 }
 
+/// كاش الجلسة: نفس الرابط بيتفتح مرتين (شيت ثم شيت) من غير طلب تاني.
+final Map<String, FastSource> _fastCache = <String, FastSource>{};
+
+/// مفتاح الكاش: المضيف والبروتوكول بحروف صغيرة، والمسار والاستعلام زي ما
+/// هم. تحويل الرابط كله لحروف صغيرة كان بيخلّي fb.watch/A1b2 وfb.watch/a1B2
+/// نفس المفتاح، فكود قصير بيتخدّم بدل التاني.
+String _cacheKey(String url) {
+  final trimmed = url.trim();
+  final uri = Uri.tryParse(trimmed);
+  if (uri == null || uri.host.isEmpty) return trimmed;
+  final query = uri.hasQuery ? '?${uri.query}' : '';
+  return '${uri.scheme.toLowerCase()}://${uri.host.toLowerCase()}${uri.path}$query';
+}
+
 /// فحص سريع: بيرجّع null لو مافيش نتيجة، والمتصل بيسقط على المحرك بصمت.
 Future<FastSource?> fastProbe(String url, void Function(String event, Map<String, String> fields) trace) async {
   final started = DateTime.now();
   String elapsed() => '${DateTime.now().difference(started).inMilliseconds}';
+  final cached = _fastCache[_cacheKey(url)];
+  if (cached != null) {
+    trace('FAST_CACHE', <String, String>{
+      'source': cached.kind,
+      'hit': '1',
+      'ms': '0',
+    });
+    return cached;
+  }
   if (isFacebookFastUrl(url)) {
     final page = await _fetch(url, _facebookUa);
     if (page == null) {
@@ -295,8 +352,8 @@ Future<FastSource?> fastProbe(String url, void Function(String event, Map<String
       trace('FACEBOOK_FAST', <String, String>{'source': 'facebook_fast', 'ok': '0', 'ms': elapsed(), 'reason': 'no_mp4'});
       return null;
     }
-    trace('FACEBOOK_FAST', <String, String>{'source': 'facebook_fast', 'ok': '1', 'ms': elapsed(), 'reason': 'hd'});
-    return FastSource(
+    trace('FACEBOOK_FAST', <String, String>{'source': 'facebook_fast', 'ok': '1', 'ms': elapsed(), 'reason': urls.hd != null ? 'hd' : 'sd'});
+    final facebook = FastSource(
       kind: 'facebook_fast',
       title: _metaContent(page.body, 'og:title') ?? 'فيديو فيسبوك',
       url: chosen,
@@ -305,6 +362,8 @@ Future<FastSource?> fastProbe(String url, void Function(String event, Map<String
       thumbnail: _metaContent(page.body, 'og:image'),
       headers: const <String, String>{'User-Agent': _facebookUa},
     );
+    _fastCache[_cacheKey(url)] = facebook;
+    return facebook;
   }
   if (isTikTokFastUrl(url)) {
     final page = await _fetch(url, _tiktokUa);
@@ -318,7 +377,7 @@ Future<FastSource?> fastProbe(String url, void Function(String event, Map<String
       return null;
     }
     trace('TIKTOK_FAST', <String, String>{'source': 'tiktok_fast', 'ok': '1', 'ms': elapsed(), 'reason': 'json'});
-    return FastSource(
+    final tiktok = FastSource(
       kind: 'tiktok_fast',
       title: data.title,
       url: data.url,
@@ -331,6 +390,8 @@ Future<FastSource?> fastProbe(String url, void Function(String event, Map<String
         if (page.cookie != null) 'Cookie': page.cookie!,
       },
     );
+    _fastCache[_cacheKey(url)] = tiktok;
+    return tiktok;
   }
   return null;
 }

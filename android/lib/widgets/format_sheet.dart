@@ -8,7 +8,6 @@ import '../format_utils.dart';
 import '../models/models.dart';
 import '../services/download_options.dart';
 import '../services/subtitles.dart';
-import '../services/watch_prepare.dart';
 import '../services/transcript_api.dart';
 import '../services/title_clean.dart';
 import '../services/ytdlp_service.dart';
@@ -402,10 +401,6 @@ Future<void> showFormatSheet({
                     ? '${fromController.text.trim()} إلى ${toController.text.trim()}'
                     : 'ناقص');
           final shown = tab == FormatKind.audio ? audio : video;
-          // الستريم اللي بيتشغّل على طول: ملف واحد فيه صورة وصوت (الجودة
-          // اللي يوتيوب بيبعتها كملف واحد). فوق الجودة دي مفيش ملف واحد،
-          // فمفيش زرار تشغيل — الشيت مش بيحط زرار بيعمل حاجة تانية.
-          final instantRow = streamSourceFor(live.formats);
           // المختار لازم يبقى ظاهر دايمًا، حتى لو برّه أول كام صف.
           final head = videoAll ? shown : shown.take(videoShown).toList();
           final visible = <FormatOption>[
@@ -480,10 +475,10 @@ Future<void> showFormatSheet({
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  media.title,
+                                  decodeHtmlEntities(media.title),
                                   // عنوان لاتيني في واجهة عربية: من غير
                                   // الاتجاه الصح النقط بتبان في أول السطر.
-                                  textDirection: directionForTitle(media.title),
+                                  textDirection: directionForTitle(decodeHtmlEntities(media.title)),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: SafiText.cardTitle,
@@ -492,7 +487,9 @@ Future<void> showFormatSheet({
                                 Text(
                                   [
                                         formatDuration(media.durationSeconds),
-                                        media.source,
+                                        // الاسم الداخلي (facebook_fast)
+                                        // مايبانش للمستخدم: بنعرض اسم عربي.
+                                        sourceLabel(media.source),
                                       ]
                                       .where((part) => part.isNotEmpty)
                                       .join(' · '),
@@ -562,85 +559,8 @@ Future<void> showFormatSheet({
                                     // الزرار بيظهر لما فيه حاجة تتشغّل:
                                     // ستريم جاهز، أو نسخة نقدر نجهّزها.
                                     // صف مالوش الاتنين مايتعرضش عليه زرار.
-                                    onPlay: (_playTargetFor(
-                                                    option,
-                                                    instantRow,
-                                                  ) ==
-                                                  null &&
-                                              onPrepareWatch == null)
-                                        ? null
-                                        : () async {
-                                            final target = _playTargetFor(
-                                              option,
-                                              instantRow,
-                                            );
-                                            // ستريم فيه صوت: بيتشغّل على طول.
-                                            if (target != null &&
-                                                onPlayDirect != null) {
-                                              // قبل ما نفتح المشغّل: قياس
-                                              // حقيقي. لو الرابط مش بيتحرك
-                                              // بنكمّل لمسار التجهيز بدل
-                                              // ١٥ ثانية انتظار وفشل.
-                                              final proven = await (
-                                                provePlayable?.call(
-                                                      target.playUrl!,
-                                                    ) ??
-                                                    Future<bool>.value(true)
-                                              );
-                                              if (!proven) {
-                                                // مش مثبت: مسار التجهيز تحت.
-                                              } else {
-                                              Navigator.of(context).pop();
-                                              onPlayDirect(
-                                                target.playUrl!,
-                                                target.label,
-                                              );
-                                              return;
-                                              }
-                                            }
-                                            // مفيش ستريم جاهز: بنجهّز نسخة
-                                            // (تنزيل + دمج) وبنشغّلها. الشغل
-                                            // ده بيشغّل الفيديو، فبيتعرض.
-                                            final prepare = onPrepareWatch;
-                                            if (prepare == null) return;
-                                            var closed = false;
-                                            setSheetState(() {
-                                              preparingId = option.id;
-                                              preparingPercent = 0;
-                                            });
-                                            unawaited(() async {
-                                              try {
-                                                final path = await prepare(
-                                                  option,
-                                                  (value) {
-                                                    if (closed) return;
-                                                    try {
-                                                      setSheetState(
-                                                        () =>
-                                                            preparingPercent =
-                                                                value,
-                                                      );
-                                                    } catch (_) {}
-                                                  },
-                                                );
-                                                if (closed) return;
-                                                closed = true;
-                                                if (!context.mounted) return;
-                                                Navigator.of(context).pop();
-                                                await onPlayPrepared?.call(
-                                                  path,
-                                                  option.label,
-                                                );
-                                              } catch (_) {
-                                                closed = true;
-                                                try {
-                                                  setSheetState(
-                                                    () => preparingId = null,
-                                                  );
-                                                } catch (_) {}
-                                              }
-                                            }());
-                                          },
+                                    // مفيش زرار تشغيل في الصف: الصف اختيار بس،
+                                    // والتشغيل من الزرار الواحد اللي فوق الشيت.
                                   ),
                                 if (shown.length > videoShown)
                                   _ExpandRow(
@@ -1031,32 +951,17 @@ class _ModeTab extends StatelessWidget {
 /// المختار بيتعرف من غير صندوق دهب مليان: شريط دهب رفيع على حرف الصف،
 /// والاسم نفسه دهب، وعلامة صح صغيرة في الآخر. الباقي بيسيب الشيت مفتوح
 /// ونضيف.
-/// الصف اللي هيتشغّل لو المستخدم دوس «شاهد» على [row]: الصف نفسه لو جواه
-/// صوت ورابط تشغيل، وإلا الستريم الوحيد اللي فيه صورة وصوت. null معناها
-/// مفيش حاجة تتشغّل على طول، فالزرار مايتعرضش.
-FormatOption? _playTargetFor(FormatOption row, FormatOption? instant) {
-  final own = row.playUrl;
-  if (row.hasAudio && own != null && own.isNotEmpty) return row;
-  final url = instant?.playUrl;
-  if (instant != null && url != null && url.isNotEmpty) return instant;
-  return null;
-}
-
 class _OptionRow extends StatelessWidget {
   const _OptionRow({
     required this.option,
     required this.selected,
     required this.onTap,
-    this.onPlay,
     this.preparing,
   });
 
   final FormatOption option;
   final bool selected;
   final VoidCallback onTap;
-
-  /// تشغيل: ستريم جاهز على طول، أو تجهيز نسخة لو مفيش.
-  final VoidCallback? onPlay;
 
   /// نسبة التجهيز لو الصف ده بيتجهّز دلوقتي.
   final double? preparing;
@@ -1116,40 +1021,6 @@ class _OptionRow extends StatelessWidget {
                 ],
               ),
             ),
-            if (onPlay != null) ...[
-              const SizedBox(width: 6),
-              InkWell(
-                onTap: preparing == null ? onPlay : null,
-                borderRadius: BorderRadius.circular(999),
-                child: Container(
-                  width: 34,
-                  height: 34,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: SafiColors.gold.withValues(alpha: 0.16),
-                    shape: BoxShape.circle,
-                  ),
-                  child: preparing == null
-                      ? const Icon(
-                          Icons.play_arrow_rounded,
-                          size: 20,
-                          color: SafiColors.gold,
-                        )
-                      : SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(
-                            value: (preparing! / 100).clamp(0.0, 1.0),
-                            strokeWidth: 2.2,
-                            color: SafiColors.gold,
-                            backgroundColor: SafiColors.gold.withValues(
-                              alpha: 0.18,
-                            ),
-                          ),
-                        ),
-                ),
-              ),
-            ],
             if (selected) ...[
               const SizedBox(width: 8),
               const Icon(Icons.check_rounded, size: 17, color: SafiColors.gold),

@@ -46,6 +46,12 @@ class HomeScreen extends StatelessWidget {
     this.searchQuery = '',
     this.mediaUrl,
     required this.onPickResult,
+    this.selectedIds = const <String>{},
+    this.selecting = false,
+    this.onToggleSelect,
+    this.onEnterSelection,
+    this.onExitSelection,
+    this.onDownloadSelected,
     required this.onDownloadResult,
     required this.onLoadMore,
     this.loadingMore = false,
@@ -113,6 +119,14 @@ class HomeScreen extends StatelessWidget {
   /// آخر كلمة بحث. بتفرّق بين «لسه مابحثناش» و«بحثنا ومفيش نتايج».
   final String searchQuery;
   final ValueChanged<SearchResult> onPickResult;
+
+  /// الاختيار المتعدد في نتائج البحث: مجموعة معرّفات، وحالة الوضع.
+  final Set<String> selectedIds;
+  final bool selecting;
+  final ValueChanged<SearchResult>? onToggleSelect;
+  final ValueChanged<SearchResult>? onEnterSelection;
+  final VoidCallback? onExitSelection;
+  final VoidCallback? onDownloadSelected;
   final ValueChanged<SearchResult> onDownloadResult;
   final VoidCallback onLoadMore;
   final bool loadingMore;
@@ -195,7 +209,6 @@ class HomeScreen extends StatelessWidget {
               focusNode: searchFocus,
               textNotifier: searchText,
             ),
-            _YoutubeCard(onOpen: onOpenYoutube),
             if (isDemo || kIsWeb) const _DemoBanner(),
             if (error != null)
               _ErrorBox(message: error!, onRetry: onRetryError),
@@ -255,11 +268,21 @@ class HomeScreen extends StatelessWidget {
                   ),
                 ),
               ),
+            if (selecting && searchResults.isNotEmpty)
+              SearchSelectionBar(
+                count: selectedIds.length,
+                onDownload: onDownloadSelected,
+                onCancel: onExitSelection,
+              ),
             if (!searching && searchResults.isNotEmpty)
               SearchResultsList(
                 results: searchResults,
                 onPick: onPickResult,
                 onDownload: onDownloadResult,
+                selectedIds: selectedIds,
+                selecting: selecting,
+                onToggleSelect: onToggleSelect,
+                onEnterSelection: onEnterSelection,
                 busyId: busyResultId,
                 onLoadMore: onLoadMore,
                 loadingMore: loadingMore,
@@ -330,93 +353,7 @@ class HomeScreen extends StatelessWidget {
   }
 }
 
-/// كارت «اختار فيديوهات من قائمة تشغيل»: الطريق لشاشة القناة/القائمة من
-/// غير ما نزوّد خانة رابعة في الشريط.
-///
-/// الشكل: شريط دهبي رفيع على حرف البداية، أيقونة دهبية مدوّرة، والعنوان
-/// أبيض عشان الدهبي يبقى الإطار مش النص. مع سهم في الآخر: الشريط بيقول
-/// «ده بانر»، والسهم بيقول «بيفتح حاجة».
-class _YoutubeCard extends StatelessWidget {
-  const _YoutubeCard({required this.onOpen});
 
-  final VoidCallback onOpen;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
-      child: InkWell(
-        onTap: onOpen,
-        borderRadius: BorderRadius.circular(16),
-        child: Container(
-          clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(
-            color: SafiColors.gold.withValues(alpha: 0.06),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: SafiColors.gold.withValues(alpha: 0.22)),
-          ),
-          child: Row(
-            children: [
-              // الشريط الدهبي: أول حاجة في اتجاه القراءة.
-              Container(width: 3, height: 62, color: SafiColors.gold),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 36,
-                        height: 36,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: SafiColors.gold.withValues(alpha: 0.16),
-                        ),
-                        child: const Icon(
-                          Icons.playlist_add_rounded,
-                          size: 19,
-                          color: SafiColors.gold,
-                        ),
-                      ),
-                      const SizedBox(width: 11),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'اختار فيديوهات من قائمة تشغيل',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w800,
-                                color: SafiColors.text,
-                              ),
-                            ),
-                            const SizedBox(height: 3),
-                            Text(
-                              'قناة أو قائمة تشغيل — اختار اللي انت عايزه',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: SafiText.meta.copyWith(fontSize: 9.5),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const Icon(
-                        Icons.chevron_left_rounded,
-                        size: 18,
-                        color: SafiColors.gold,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
 
 /// كارت التحديث: بيظهر في الرئيسية بس لما يكون فيه تحديث فعلي، وبيفتح
 /// الإعدادات على طول. مفيش جوّه لينك ولا زرار تحميل.

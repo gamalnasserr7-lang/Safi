@@ -683,6 +683,30 @@ class YtdlpService {
     }
   }
 
+  /// استخراج الصوت من فيديو نزّلناه بنفسنا (مسار سريع): ffmpeg محلي فقط.
+  Future<Map<String, String>?> extractAudio({
+    required String videoPath,
+    required String name,
+  }) async {
+    if (_demo) return null;
+    try {
+      final raw = await _channel.invokeMethod<dynamic>(
+        'extractAudio',
+        <String, dynamic>{'videoPath': videoPath, 'name': name},
+      );
+      if (raw is Map) {
+        return <String, String>{
+          'ok': '${raw['ok'] ?? '0'}',
+          'err': '${raw['err'] ?? '-'}',
+          'path': '${raw['path'] ?? ''}',
+        };
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// حرق الترجمة في الصورة: إعادة ترميز كاملة، فبترجع مرحلة الفشل لو فشلت.
   Future<Map<String, String>?> burnSubtitles({
     required String videoPath,

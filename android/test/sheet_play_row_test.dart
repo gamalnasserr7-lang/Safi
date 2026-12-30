@@ -93,89 +93,26 @@ void main() {
     return played;
   }
 
-  // زرار التشغيل جوه صف الجودة، مش أيقونة العنوان اللي فوق.
+  // صف الجودة بقى اختيار بس: مفيش زرار تشغيل جواه، والتشغيل من الزرار
+  // الواحد اللي فوق الشيت.
   Finder playIn(String label) => find.descendant(
         of: find.ancestor(of: find.text(label), matching: find.byType(Row)).first,
         matching: find.byIcon(Icons.play_arrow_rounded),
       );
 
-  testWidgets('كل صف ليه زرار تشغيل', (tester) async {
+  testWidgets('صفوف الجودة مافيهاش زرار تشغيل', (tester) async {
     await open(tester);
-    // تلات صفوف فيديو (1080 و720 و360) وكلهم ليهم زرار.
-    expect(playIn('1080p'), findsOneWidget);
-    expect(playIn('720p'), findsOneWidget);
-    expect(playIn('360p'), findsOneWidget);
-  });
-
-  testWidgets('الدوس على تشغيل صف 1080 بيفتح الستريم اللي فيه صوت', (tester) async {
-    final played = await open(tester);
-    await tester.tap(playIn('1080p'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(played, <String>['https://v.example/360']);
-  });
-
-  testWidgets('مفيش ستريم فيه صوت: مفيش زرار تشغيل', (tester) async {
-    tester.view.physicalSize = const Size(390, 1200);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Directionality(
-          textDirection: TextDirection.rtl,
-          child: Scaffold(
-            body: Builder(
-              builder: (context) => Center(
-                child: ElevatedButton(
-                  onPressed: () => showFormatSheet(
-                    context: context,
-                    media: const MediaInfo(
-                      title: 'فيديو',
-                      uploader: 'قناة',
-                      source: 'youtube',
-                      durationSeconds: 60,
-                      formats: <FormatOption>[
-                        FormatOption(
-                          id: '137',
-                          label: '1080p',
-                          sub: 'MP4',
-                          kind: FormatKind.video,
-                          height: 1080,
-                          playUrl: 'https://v.example/1080',
-                        ),
-                        FormatOption(
-                          id: '140',
-                          label: 'صوت 128',
-                          sub: 'M4A',
-                          kind: FormatKind.audio,
-                          sizeBytes: 900000,
-                          playUrl: 'https://a.example/a',
-                        ),
-                      ],
-                    ),
-                    folder: 'Safi',
-                    folders: SaveFolders.fallback,
-                    onStart: (
-                      option,
-                      extras,
-                      subtitle, {
-                      embedSubtitle = false,
-                      hardSubtitle = false,
-                    }) {},
-                    onPlayDirect: (url, label) async {},
-                  ),
-                  child: const Text('افتح'),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    await tester.tap(find.text('افتح'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    // صف 1080 موجود، ومفيش ستريم فيه صوت يتشغّل، فمفيش زرار جوه الصف.
     expect(playIn('1080p'), findsNothing);
+    expect(playIn('720p'), findsNothing);
+    expect(playIn('360p'), findsNothing);
+  });
+
+  testWidgets('الدوس على الصف بيختاره (علامة صح) ومابيشغّلش', (tester) async {
+    final played = await open(tester);
+    await tester.tap(find.text('720p'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    // التشغيل مااتناداش من الصف: الدوس اختيار بس.
+    expect(played, isEmpty);
   });
 }

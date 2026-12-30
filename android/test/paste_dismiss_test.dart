@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:safi_app/app.dart';
+import 'package:safi_app/models/models.dart';
 import 'package:safi_app/screens/youtube_screen.dart';
 
 /// اللصق/المشاركة بتبدأ من الأول: شاشة يوتيوب المفتوحة بتتقفل، والرابط
@@ -31,8 +32,22 @@ void main() {
     await tester.tap(find.text('يلا نبدأ'));
     await tester.pumpAndSettle();
 
-    // نفتح شاشة يوتيوب.
-    await tester.tap(find.text('اختار فيديوهات من قائمة تشغيل'));
+    // نفتح شاشة يوتيوب من الـNavigator نفسه: كارت اليوتيوب اتشال من الرئيسية،
+    // والاختبار هنا بيخص إغلاق أي شاشة مفتوحة لما رابط يتشارك.
+    final nav = SafiApp.navigatorKey.currentState;
+    expect(nav, isNotNull);
+    nav!.push(
+      MaterialPageRoute<void>(
+        builder: (_) => YoutubeScreen(
+          fetchPlaylist: (url, limit) async =>
+              const PlaylistInfo(title: '', items: <PlaylistItem>[]),
+          searchVideos: (query, limit) async => const <SearchResult>[],
+          onDownload: (items) async => const <DownloadItem>[],
+          batch: const <DownloadItem>[],
+          tick: ValueNotifier<int>(0),
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(find.byType(YoutubeScreen), findsOneWidget);
 

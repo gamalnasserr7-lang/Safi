@@ -94,24 +94,60 @@ def main() -> int:
     print(f"مكتبات arm64 في الحزمة: {len(blobs)}")
     present = set(blobs)
     problems: list[str] = []
+
+    # مين «مكتباتنا»؟ اللي حطّيناها في مجلد التحضير (قافلة ffmpeg + نسخ
+    # WebP) زائد libc++_shared. الباقي — مكتبات Flutter (libflutter,
+    # libapp) ومكتبات الـAAR نفسها (libpython, libqjs) — بنطبع حالته
+    # للمعلومة بس: مش إحنا اللي بنبنيها، وفشل البناء بسببها مش بيصلّح حاجة.
+    ours: set[str] = {LIBCXX}
+    stage_dir = Path(args.stage_dir) if args.stage_dir else None
+    if stage_dir is not None and (stage_dir / ABI).is_dir():
+        ours |= {p.name for p in (stage_dir / ABI).iterdir() if p.is_file()}
+
+    # كل مكتبة متوقعة من التحضير لازم تكون جوّه الحزمة: ده اللي بيمسك
+    # الحالة اللي مجلد التحضير فيها ماتحزمش أصلًا.
+    if stage_dir is not None and (stage_dir / ABI).is_dir():
+        for name in sorted(ours):
+            if name in present:
+                continue
+            if not (stage_dir / ABI / name).is_file():
+                continue
+            problems.append(f"{name}: متوقعة من التحضير ومش في الحزمة")
+
     for name in sorted(blobs):
         blob = blobs[name]
+        strict = name in ours
+        prefix = "" if strict else "  للمعلومة: "
+        # مدخل مش ELF: الـAAR بيشحن حمولته المضغوطة بامتداد .so
+        # (libffmpeg.zip.so و libpython.zip.so). ده مش خطأ، بس لازم يبان.
+        if not (len(blob) >= 4 and blob[:4] == b"\x7fELF"):
+            kind = "ZIP" if blob[:2] == b"PK" else "مش ELF"
+            print(f"{prefix}{name}: {kind} جوّه .so — بيتخطى (مش مكتبة ELF)")
+            continue
         align = elf_min_load_align(blob)
         if align and align < 0x4000:
-            problems.append(f"{name}: p_align=0x{align:x}")
+            message = f"{name}: p_align=0x{align:x} (المطلوب 0x4000)"
+            problems.append(message) if strict else print(prefix + message)
         for problem in elf_layout_problems(blob):
-            problems.append(f"{name}: {problem}")
+            message = f"{name}: {problem}"
+            problems.append(message) if strict else print(prefix + message)
         soname = elf_soname(blob)
         if soname and soname != name:
-            problems.append(f"{name}: DT_SONAME={soname} (اسم الملف مختلف)")
+            message = f"{name}: DT_SONAME={soname} (اسم الملف مختلف)"
+            problems.append(message) if strict else print(prefix + message)
         for needed in elf_needed(blob):
             if needed in present or needed in SYSTEM_LIBS:
                 continue
-            problems.append(f"{name}: محتاج {needed} ومش في الحزمة")
+            message = f"{name}: محتاج {needed} ومش في الحزمة"
+            problems.append(message) if strict else print(prefix + message)
+        if not strict:
+            print(f"  للمعلومة: {name}: p_align=0x{align:x}، قافلتها اتحلّت")
 
     # RPATH/RUNPATH بنفس القاعدة اللي في التحضير: RPATH ممنوع، وRUNPATH
-    # بيتقرا بعد LD_LIBRARY_PATH فمابيغيّرش الترتيب اللي اخترناه.
-    for problem in search_path_problems(blobs):
+    # بيتقرا بعد LD_LIBRARY_PATH فمابيغيّرش الترتيب اللي اخترناه. القاعدة
+    # على مكتباتنا بس، زي باقي الفحوص.
+    ours_blobs = {name: blob for name, blob in blobs.items() if name in ours}
+    for problem in search_path_problems(ours_blobs):
         problems.append(problem)
 
     # ---- libc++_shared

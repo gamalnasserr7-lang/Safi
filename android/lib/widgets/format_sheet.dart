@@ -9,14 +9,12 @@ import '../models/models.dart';
 import '../services/download_options.dart';
 import '../services/subtitles.dart';
 import '../services/transcript_api.dart';
-import '../services/text_only.dart';
 import '../services/title_clean.dart';
 import '../services/ytdlp_service.dart';
 import '../theme/app_theme.dart';
 import 'busy_cancel.dart';
 import 'safi_toggle.dart';
 import 'mode_cards.dart';
-import 'text_only_panel.dart';
 import 'waiting_ring.dart';
 import 'sheet_skeleton.dart';
 import '../services/engine_errors.dart';
@@ -41,13 +39,6 @@ Future<void> showFormatSheet({
   })
   onStart,
   bool preferAudio = false,
-
-  /// تاب «نص فقط»: الإعدادات المحفوظة، وحفظها، والتنفيذ.
-  TextOnlySettings textSettings = const TextOnlySettings(),
-  ValueChanged<TextOnlySettings>? onTextSettings,
-  Future<void> Function(TextOnlySettings settings)? onStartTextOnly,
-  Future<void> Function()? onPickTextFolder,
-  Future<void> Function()? onResetTextFolder,
 
   /// صف «جودات أخرى»: بيظهر بس لما المتصل يبعته (مسار سريع زي فيسبوك)،
   /// وبيشغّل فحص المحرك **بالطلب** بدل ما يتشغّل لوحده في الخلفية.
@@ -90,12 +81,9 @@ Future<void> showFormatSheet({
   List<FormatOption> video = const <FormatOption>[];
   FormatOption? selected;
   FormatKind tab = FormatKind.video;
-  // تاب «نص فقط»: مفيش ميديا خالص، ومفيش فحص.
-  bool textOnly = false;
   // المدخل: تلات كروت متراكبة. لحد ما المستخدم يختار، الشيت بيعرض الكروت
   // بس، وبعد الاختيار بيعرض خيارات الوضع المختار.
   bool modePicked = false;
-  TextOnlySettings textState = textSettings;
   String originalCode = '';
   bool seeded = false;
   StateSetter? refresh;
@@ -159,13 +147,6 @@ Future<void> showFormatSheet({
   // مفاتيح الخانتين: بنسكرول لواحدة منهم لما تتاخد.
   final fromKey = GlobalKey();
   final toKey = GlobalKey();
-  // مدى النص: خانتين مستقلين عن خانتين القص، عشان كارت النص مالوش علاقة
-  // بالقص على المحرك: المدى هنا بيقصّ الكيوات نفسها في الملف.
-  final textFromController = TextEditingController();
-  final textToController = TextEditingController();
-  final textFromKey = GlobalKey();
-  final textToKey = GlobalKey();
-  bool textTrimOpen = false;
 
   /// بلوك البحث عن ترجمة: مموّه في نص الشاشة فوق الشيت، وبيتقفل لوحده.
   /// الانتظار بقى سطر جوّه الشيت، مش ستارة على الشاشة: صفوف الجودة لازم
@@ -452,31 +433,7 @@ Future<void> showFormatSheet({
               : (trimError == null && fromSeconds != null && toSeconds != null
                     ? '${fromController.text.trim()} إلى ${toController.text.trim()}'
                     : 'ناقص');
-          // مدى النص: نفس قواعد القص، بس بيتطبّق على الكيوات.
-          final textTrimError = trimProblem(
-            textFromController.text,
-            textToController.text,
-            durationSeconds: media.durationSeconds,
-          );
-          final textFromSeconds = parseMmSs(textFromController.text);
-          final textToSeconds = parseMmSs(textToController.text);
-          final textTrimSummary =
-              textFromController.text.trim().isEmpty &&
-                  textToController.text.trim().isEmpty
-              ? 'النص كله'
-              : (textTrimError == null &&
-                        textFromSeconds != null &&
-                        textToSeconds != null
-                    ? '${textFromController.text.trim()} إلى ${textToController.text.trim()}'
-                    : 'ناقص');
-          final textRangeOk = textTrimError == null &&
-              textFromSeconds != null &&
-              textToSeconds != null;
-          textState = textState.copyWith(
-            rangeStart: textRangeOk ? textFromSeconds : null,
-            rangeEnd: textRangeOk ? textToSeconds : null,
-          );
-          final audioMode = !textOnly && tab == FormatKind.audio;
+          final audioMode = tab == FormatKind.audio;
           final shown = tab == FormatKind.audio ? audio : video;
           // المختار لازم يبقى ظاهر دايمًا، حتى لو برّه أول كام صف.
           final head = videoAll ? shown : shown.take(videoShown).toList();
@@ -501,88 +458,6 @@ Future<void> showFormatSheet({
           if (originalCode.isEmpty && textUsable.isNotEmpty) {
             originalCode = textUsable.first.code;
           }
-          Widget textScroll() => _fadedScroll(
-            SingleChildScrollView(
-              controller: scrollController,
-              padding: EdgeInsets.fromLTRB(
-                16,
-                2,
-                16,
-                24 + MediaQuery.viewInsetsOf(context).bottom,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // مدى زمني للنص: بيقصّ الكيوات على الجزء المطلوب،
-                  // والملف الناتج بيبدأ من صفر.
-                  _ExpandRow(
-                    open: textTrimOpen,
-                    title: 'جزء محدد من النص',
-                    value: textTrimSummary,
-                    onTap: () =>
-                        setSheetState(() => textTrimOpen = !textTrimOpen),
-                  ),
-                  if (textTrimOpen) ...[
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _TimeField(
-                            label: 'من',
-                            controller: textFromController,
-                            fieldKey: textFromKey,
-                            onFocus: () => _revealField(textFromKey),
-                            onChanged: (_) => setSheetState(() {}),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: _TimeField(
-                            label: 'إلى',
-                            controller: textToController,
-                            fieldKey: textToKey,
-                            onFocus: () => _revealField(textToKey),
-                            onChanged: (_) => setSheetState(() {}),
-                          ),
-                        ),
-                      ],
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.only(top: 6, bottom: 10),
-                      child: Text(
-                        textTrimError ??
-                            'سيبهم فاضيين لو عايز النص كله. الملف الناتج بيبدأ من صفر.',
-                        style: SafiText.meta.copyWith(
-                          color: textTrimError == null
-                              ? SafiColors.muted
-                              : const Color(0xFFFCA5A5),
-                        ),
-                      ),
-                    ),
-                  ],
-                  TextOnlyPanel(
-                settings: textState,
-                tracks: tracks,
-                originalCode: originalCode,
-                busy: false,
-                onChanged: (next) {
-                  setSheetState(() => textState = next);
-                  onTextSettings?.call(next);
-                },
-                onOriginalCode: (code) =>
-                    setSheetState(() => originalCode = code),
-                onPickFolder: () async {
-                  await onPickTextFolder?.call();
-                  setSheetState(() {});
-                },
-                  onResetFolder: () async {
-                    await onResetTextFolder?.call();
-                    setSheetState(() {});
-                  },
-                  ),
-                ],
-              ),
-            ),
-          );
 
           return Container(
             // الشيت مثبّت في آخر الشاشة، فلازم يتزق لفوق بمقدار الكيبورد
@@ -697,8 +572,6 @@ Future<void> showFormatSheet({
                             busy: false,
                             onPick: (mode) => setSheetState(() {
                               modePicked = true;
-                              textOnly = mode == DownloadMode.text;
-                              if (textOnly && modePicked) return;
                               tab = mode == DownloadMode.audio
                                   ? FormatKind.audio
                                   : FormatKind.video;
@@ -730,11 +603,9 @@ Future<void> showFormatSheet({
                                       BorderRadius.circular(SafiRadius.chip),
                                 ),
                                 child: Text(
-                                  textOnly
-                                      ? DownloadMode.text.title
-                                      : (tab == FormatKind.audio
-                                            ? DownloadMode.audio.title
-                                            : DownloadMode.video.title),
+                                  tab == FormatKind.audio
+                                      ? DownloadMode.audio.title
+                                      : DownloadMode.video.title,
                                   style: const TextStyle(
                                     fontSize: 11.5,
                                     fontWeight: FontWeight.w800,
@@ -761,9 +632,7 @@ Future<void> showFormatSheet({
                       // قبل اختيار النوع مفيش خيارات خالص: الكروت بس.
                       // اختيار نوع معناه إن خياراته بقت هي المعروضة،
                       // وساعتها بيظهر زرار التنزيل كمان.
-                      if (modePicked && textOnly)
-                        Flexible(child: textScroll())
-                      else if (modePicked)
+                      if (modePicked)
                       Flexible(
                         child: _fadedScroll(
                           SingleChildScrollView(
@@ -1121,40 +990,7 @@ Future<void> showFormatSheet({
                     // الشيت شيت تنزيل: كل صف ظاهر ليه زرار تنزيل حقيقي.
                     // صفوف رد InnerTube بتتنزّل مسارين وتتدمج، واللي مش هيتسلّم
                     // مايتعرضش أصلًا (deliverableVideoRows).
-                    if (textOnly && modePicked)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                        child: SizedBox(
-                          height: 48,
-                          child: FilledButton(
-                            key: const ValueKey<String>('text-only-start'),
-                            onPressed: textUsable.isEmpty ||
-                                    onStartTextOnly == null
-                                ? null
-                                : () {
-                                    Navigator.of(context).pop();
-                                    unawaited(
-                                      onStartTextOnly(textState.copyWith()),
-                                    );
-                                  },
-                            style: FilledButton.styleFrom(
-                              backgroundColor: SafiColors.gold,
-                              foregroundColor: const Color(0xFF1A1206),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                              textStyle: const TextStyle(
-                                fontFamily: 'Noto Sans Arabic',
-                                fontFamilyFallback: kFontFallback,
-                                fontSize: 16.5,
-                                fontWeight: FontWeight.w900,
-                              ),
-                            ),
-                            child: const Text('تحميل النص فقط'),
-                          ),
-                        ),
-                      ),
-                    if (!pending && !textOnly && modePicked)
+                    if (!pending && modePicked)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
                         child: _ConfirmButton(
@@ -1204,8 +1040,6 @@ Future<void> showFormatSheet({
     formatTimer?.cancel();
     formatTimer = null;
     fromController.dispose();
-    textFromController.dispose();
-    textToController.dispose();
     toController.dispose();
   });
 }

@@ -23,10 +23,7 @@ Widget _host(DownloadsScreen screen) => MaterialApp(
   ),
 );
 
-DownloadsScreen _screen({
-  required List<DownloadItem> items,
-  VoidCallback? onTranscripts,
-}) => DownloadsScreen(
+DownloadsScreen _screen({required List<DownloadItem> items}) => DownloadsScreen(
   folders: SaveFolders.fallback,
   items: items,
   onCancel: (_) {},
@@ -35,10 +32,8 @@ DownloadsScreen _screen({
   onOpen: (_) {},
   onOpenSubtitle: (_) {},
   onOpenTranscript: (_) {},
-  onShield: (_) {},
   onShare: (_) {},
   onOpenFolder: (_) {},
-  onOpenTranscriptsFolder: onTranscripts ?? () {},
   onPause: (_) {},
   onResume: (_) {},
   onMoveUp: (_) {},
@@ -98,19 +93,6 @@ void main() {
     });
   });
 
-  testWidgets('زر «الترجمات» بيفتح مجلد الترجمات', (tester) async {
-    var tapped = 0;
-    await tester.pumpWidget(
-      _host(_screen(items: <DownloadItem>[_item('a', DownloadPhase.done)], onTranscripts: () => tapped++)),
-    );
-    await tester.pump();
-
-    final button = find.byKey(const ValueKey<String>('open-transcripts-folder'));
-    expect(button, findsOneWidget);
-    await tester.tap(button);
-    await tester.pump();
-    expect(tapped, 1);
-  });
 
   testWidgets('عدّاد «الكل» بيساوي مجموع الشرايح', (tester) async {
     // صف «متوقف مؤقتًا» كان بيضيع من الحساب: الكل ١٤ وفوقه ٠+١٢+١.

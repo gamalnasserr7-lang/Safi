@@ -33,9 +33,9 @@ void main() {
     expect(overridden, 1);
   });
 
-  testWidgets('من غير تجاوز: السطر بيقول «مستني الشبكة…» ومفيش زرار', (tester) async {
+  testWidgets('من غير تجاوز: السطر بيقول إن النت قطع ومفيش زرار', (tester) async {
     await tester.pumpWidget(_host(DownloadRow(item: _held())));
-    expect(find.textContaining('مستني الشبكة'), findsOneWidget);
+    expect(find.textContaining('النت قطع'), findsOneWidget);
     expect(find.text('نزّل دلوقتي'), findsNothing);
   });
 

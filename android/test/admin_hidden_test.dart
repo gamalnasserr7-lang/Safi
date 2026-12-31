@@ -7,7 +7,6 @@ import 'package:safi_app/widgets/credit_banner.dart';
 import 'package:safi_app/services/update_service.dart';
 import 'package:safi_app/services/ytdlp_service.dart';
 import 'package:safi_app/widgets/download_row.dart';
-import 'package:safi_app/models/shield_settings.dart';
 
 const String _rawPermissionError =
     'ConnectivityService: Neither user 10427 nor current process has android.permission.ACCESS_NETWORK_STATE.';
@@ -29,8 +28,6 @@ SettingsScreen _settings() => SettingsScreen(
       wifiOnly: true,
       defaultQuality: '1080p',
       clipboardDetection: false,
-      shield: const ShieldSettings(),
-      onShield: (_) async {},
       onClipboardDetection: (_) {},
       onWifiOnly: (_) {},
       onDefaultQuality: (_) {},
@@ -159,7 +156,7 @@ void main() {
     )..waitingNetwork = true;
     await tester.pumpWidget(_host(DownloadRow(item: item)));
 
-    expect(find.text('مستني الشبكة…'), findsOneWidget);
+    expect(find.text('النت قطع، وهيكمّل لوحده أول ما يرجع.'), findsOneWidget);
     // مش حالة فشل: مفيش شيب «فشل» ولا «متوقف».
     expect(find.text('فشل'), findsNothing);
     expect(find.text('متوقف'), findsNothing);

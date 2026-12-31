@@ -57,7 +57,16 @@ class InnerTubePlayer {
     this.adaptiveCount = 0,
     this.fastFormats = const <FormatOption>[],
     this.translationLanguages = const <String, String>{},
+    this.captionsKnown = false,
   });
+
+  /// هل الرد ده فيه قايمة ترجمات حقيقية اتقريت؟
+  ///
+  /// الفرق مهم للمستخدم: قايمة فاضية موجودة = «مفيش ترجمة للفيديو ده»
+  /// (إجابة نهائية)، ورد من غير قايمة أصلًا = «لسه ماعرفناش» ومينفعش
+  /// يتحوّل لـ«مفيش ترجمة». قبل كده أي رد InnerTube كان بيتحسب إجابة
+  /// نهائية حتى لو مافيهوش مفتاح ترجمات.
+  final bool captionsKnown;
 
   final String title;
   final String channel;
@@ -127,6 +136,7 @@ class InnerTubePlayer {
         adaptiveCount: adaptiveCount,
         fastFormats: fastFormats,
         translationLanguages: translationLanguages,
+        captionsKnown: captionsKnown,
       );
 }
 
@@ -143,6 +153,22 @@ class InnerTubePlayer {
 /// * مفيش توكن PO هنا خالص: توليده محتاج JS من يوتيوب، وده مش شغل التطبيق.
 /// * كل ده خارجي وغير رسمي: بيرجّع null عند أي فشل، واللي بينادي عليه بيرجع
 ///   للمحرك. مفيش استثناء بيطلع من هنا.
+/// العملاء اللي ردودهم بتحتوي قايمة ترجمات لما الفيديو ليه ترجمة.
+///
+/// الفرق عملي: لو الرد جاي من واحد من دول ومفيهوش مفتاح ترجمات خالص، يبقى
+/// الفيديو فعلاً من غير ترجمة (إجابة نهائية). ولو الرد جاي من عميل تاني
+/// (ANDROID_VR مثلاً، اللي بيرجّع ستريم من غير قايمة ترجمات)، الغياب مش
+/// إجابة، والحالة تفضل «مش معروف».
+const Set<String> captionBearingClients = <String>{
+  'IOS',
+  'ANDROID',
+  'WEB',
+  'WEB_SAFARI',
+};
+
+bool captionBearingClient(String client) =>
+    captionBearingClients.contains(client.toUpperCase());
+
 class InnerTube {
   InnerTube({
     InnerTubeTransport? transport,
@@ -607,6 +633,8 @@ class InnerTube {
           adaptiveCount: parsed.adaptiveCount,
           fastFormats: parsed.fastFormats,
           translationLanguages: parsed.translationLanguages,
+          // عميل معروف إنه بيرجّع قايمة ترجمات: غيابها من رده إجابة نهائية.
+          captionsKnown: parsed.captionsKnown || captionBearingClient(client),
         );
         trace.log('quality', 'QUALITY_INNERTUBE_END', fields: <String, String>{
           'client': client,
@@ -862,10 +890,14 @@ class InnerTube {
     final tracks = <SubtitleTrack>[];
     final translations = <String, String>{};
     final captions = root['captions'];
+    // قايمة حقيقية = مفتاح captionTracks موجود (فاضية أو مليانة). من غير
+    // المفتاح ده مفيش إجابة على سؤال الترجمات، حتى لو الرد نفسه سليم.
+    var captionsKnown = false;
     if (captions is Map) {
       final renderer = captions['playerCaptionsTracklistRenderer'];
       if (renderer is Map) {
         final list = renderer['captionTracks'];
+        if (list is List) captionsKnown = true;
         if (list is List) {
           for (final entry in list) {
             if (entry is! Map) continue;
@@ -921,6 +953,7 @@ class InnerTube {
           ? ((root['streamingData'] as Map)['adaptiveFormats'] as List).length
           : 0,
       translationLanguages: translations,
+      captionsKnown: captionsKnown,
     );
   }
 

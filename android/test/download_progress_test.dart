@@ -38,5 +38,69 @@ void main() {
     expect(postStageLabel(postStageFromCode('finalize')), 'بيجهّز الملف النهائي…');
     expect(postStageLabel(postStageFromCode(null)), '');
     expect(postStageFromCode('anything'), PostStage.none);
+    // نسبة المرحلة المحلية: بتتعرض جنب الاسم، والشريط بيفضل على ٩٩.
+    expect(postStageLine('بيقص الفيديو…', null), 'بيقص الفيديو…');
+    expect(postStageLine('بيقص الفيديو…', 42.4), 'بيقص الفيديو… 42%');
+    expect(postStageLine('', 42), '');
+    expect(postStageLine('بيدمج الصوت والصورة…', 0), 'بيدمج الصوت والصورة… 0%');
+  });
+
+  group('سرعة متجدّدة', () {
+    test('بتقيس الحركة الحقيقية على النافذة', () {
+      final meter = SpeedMeter(window: const Duration(seconds: 3));
+      meter.add(at: Duration.zero, bytes: 0);
+      meter.add(at: const Duration(seconds: 1), bytes: 1000000);
+      meter.add(at: const Duration(seconds: 2), bytes: 2000000);
+      expect(meter.bytesPerSecond, closeTo(1000000, 1));
+    });
+
+    test('بتوصل صفر لما البايتات تقف', () {
+      final meter = SpeedMeter(window: const Duration(seconds: 2));
+      meter.add(at: Duration.zero, bytes: 0);
+      meter.add(at: const Duration(seconds: 1), bytes: 500000);
+      expect(meter.bytesPerSecond, greaterThan(0));
+      // أربع ثواني من غير بايت جديد: النافذة بتفضى والسرعة بترجع صفر.
+      meter.add(at: const Duration(seconds: 4), bytes: 500000);
+      meter.add(at: const Duration(seconds: 5), bytes: 500000);
+      expect(meter.bytesPerSecond, 0);
+    });
+
+    test('عيّنة واحدة مش سرعة', () {
+      final meter = SpeedMeter();
+      meter.add(at: Duration.zero, bytes: 10);
+      expect(meter.bytesPerSecond, 0);
+    });
+  });
+
+  group('سرعة ووقت باقي على المسار المباشر', () {
+    test('سرعة من بايتات حقيقية', () {
+      expect(
+        transferSpeed(done: 2000000, elapsed: const Duration(seconds: 2)),
+        1000000,
+      );
+      // من غير بايتات أو من غير وقت: مفيش سرعة، ومش رقم مخترع.
+      expect(transferSpeed(done: 0, elapsed: const Duration(seconds: 2)), 0);
+      expect(transferSpeed(done: 100, elapsed: Duration.zero), 0);
+    });
+
+    test('الوقت الباقي بيتحسب من الإجمالي والسرعة', () {
+      expect(transferEta(done: 500, total: 1000, speed: 250), 2);
+      // خلص فعلًا: صفر مش null.
+      expect(transferEta(done: 1000, total: 1000, speed: 250), 0);
+      // إجمالي مجهول أو سرعة صفر: مفيش تقدير.
+      expect(transferEta(done: 10, total: 0, speed: 250), isNull);
+      expect(transferEta(done: 10, total: 1000, speed: 0), isNull);
+    });
+
+    test('النسبة اللي بتطلع من البايتات ماتعديش ٩٩ وماتنزلش', () {
+      var last = -1.0;
+      for (var done = 0; done <= 1000; done += 37) {
+        final percent = bytesPercent(done: done, total: 1000);
+        expect(percent, lessThanOrEqualTo(transferCeiling));
+        expect(percent, greaterThanOrEqualTo(last));
+        last = percent;
+      }
+      expect(bytesPercent(done: 1000, total: 1000), transferCeiling);
+    });
   });
 }

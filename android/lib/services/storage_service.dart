@@ -3,8 +3,6 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/download_settings.dart';
-import '../models/shield_settings.dart';
-import 'text_only.dart';
 import '../models/models.dart';
 
 /// كل حاجة بتتحفظ على الجهاز: سجل التنزيلات والإعدادات وآخر تحديث للمحرك.
@@ -21,8 +19,6 @@ class StorageService {
   static const String diagKey = 'diag.attempts.v1';
   static const String downloadSettingsKey = 'download.settings.v1';
   static const String recentSearchesKey = 'search.recent.v1';
-  static const String shieldKey = 'shield.settings.v1';
-  static const String textOnlyKey = 'textonly.settings.v1';
 
   /// أقصى عدد عناصر في السجل. الأقدم بيتمسح أول.
   static const int maxHistory = 200;
@@ -173,43 +169,10 @@ class StorageService {
     }
   }
 
-  /// إعدادات درع صافي (الفلتر + الـPIN المشفّر). أي قيمة بايظة = الفلتر مفتوح.
-  Future<ShieldSettings> loadShieldSettings() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(shieldKey);
-    if (raw == null || raw.isEmpty) return const ShieldSettings();
-    try {
-      final value = jsonDecode(raw);
-      if (value is! Map) return const ShieldSettings();
-      return ShieldSettings.fromJson(Map<String, dynamic>.from(value));
-    } catch (_) {
-      return const ShieldSettings();
-    }
-  }
 
-  Future<void> saveShieldSettings(ShieldSettings settings) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(shieldKey, jsonEncode(settings.toJson()));
-  }
 
   /// إعدادات تاب «نص فقط»: الوجهة والتوقيت واللغات. مستقلة عن الفيديو.
-  Future<TextOnlySettings> loadTextOnlySettings() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(textOnlyKey);
-    if (raw == null || raw.isEmpty) return const TextOnlySettings();
-    try {
-      final value = jsonDecode(raw);
-      if (value is! Map) return const TextOnlySettings();
-      return TextOnlySettings.fromJson(Map<String, dynamic>.from(value));
-    } catch (_) {
-      return const TextOnlySettings();
-    }
-  }
 
-  Future<void> saveTextOnlySettings(TextOnlySettings settings) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(textOnlyKey, jsonEncode(settings.toJson()));
-  }
 
   Future<void> saveSettings(AppSettings settings) async {
     final prefs = await SharedPreferences.getInstance();

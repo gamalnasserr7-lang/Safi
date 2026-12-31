@@ -9,7 +9,6 @@ DownloadItem row(String id, DownloadPhase phase, {bool textOnly = false}) =>
       title: 'عنوان $id',
       label: '360p · Safi',
       phase: phase,
-      isTextOnly: textOnly,
     );
 
 void main() {

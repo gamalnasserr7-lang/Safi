@@ -153,17 +153,29 @@ object FastMediaMuxer {
         val audioInfo = MediaCodec.BufferInfo()
         var hasVideo = readSample(videoExtractor, videoBuffer, videoInfo)
         var hasAudio = readSample(audioExtractor, audioBuffer, audioInfo)
+        // MediaMuxer بيرمي استثناء لو طابع زمني رجع لورا. الملفات اللي
+        // يوتيوب بيرجّعها أحيانًا فيها تواريخ مش متزايدة (خصوصًا أول حزمة
+        // في الصوت)، فالكتابة كانت بتفشل والملف كله يضيع. بنتجاهل الحزمة
+        // اللي وقتها مش أكبر من آخر وقت مكتوب على نفس التراك.
+        var lastVideoUs = -1L
+        var lastAudioUs = -1L
         try {
             while (hasVideo || hasAudio) {
                 if (isStopped()) return false
                 val takeVideo = hasVideo &&
                     (!hasAudio || videoInfo.presentationTimeUs <= audioInfo.presentationTimeUs)
                 if (takeVideo) {
-                    muxer.writeSampleData(outVideo, videoBuffer, videoInfo)
+                    if (videoInfo.presentationTimeUs > lastVideoUs) {
+                        muxer.writeSampleData(outVideo, videoBuffer, videoInfo)
+                        lastVideoUs = videoInfo.presentationTimeUs
+                    }
                     hasVideo = videoExtractor.advance() &&
                         readSample(videoExtractor, videoBuffer, videoInfo)
                 } else {
-                    muxer.writeSampleData(outAudio, audioBuffer, audioInfo)
+                    if (audioInfo.presentationTimeUs > lastAudioUs) {
+                        muxer.writeSampleData(outAudio, audioBuffer, audioInfo)
+                        lastAudioUs = audioInfo.presentationTimeUs
+                    }
                     hasAudio = audioExtractor.advance() &&
                         readSample(audioExtractor, audioBuffer, audioInfo)
                 }

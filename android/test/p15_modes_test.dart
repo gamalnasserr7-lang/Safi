@@ -115,13 +115,4 @@ void main() {
     }
   });
 
-  testWidgets('كارت النص: فيه مدى زمني، والناتج بيبدأ من صفر',
-      (tester) async {
-    await open(tester, 'text');
-    expect(find.text('جزء محدد من النص'), findsOneWidget);
-    await tester.tap(find.text('جزء محدد من النص'));
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(find.byType(TextField), findsNWidgets(2));
-    expect(find.textContaining('بيبدأ من صفر'), findsOneWidget);
-  });
 }

@@ -362,6 +362,50 @@ void _vrShapeTests() {
       expect(InnerTube.parsePlayer('not json'), isNull);
     });
 
+    // الفرق اللي المستخدم حسّه: رد سليم من غير قايمة ترجمات مش معناه
+    // «مفيش ترجمة». الإجابة النهائية بتيجي بس من قايمة حقيقية.
+    test('قايمة الترجمات: مفتاح captionTracks هو اللي بيقول إنها اتفحصت', () {
+      const noCaptionsKey = '{"videoDetails":{"title":"فيديو","lengthSeconds":"60"},'
+          '"streamingData":{"formats":[{"url":"https://x/v.mp4","mimeType":"video/mp4"}]}}';
+      final unknown = InnerTube.parsePlayer(noCaptionsKey);
+      expect(unknown, isNotNull);
+      expect(unknown!.captionsKnown, isFalse);
+      expect(unknown.subtitles, isEmpty);
+
+      const emptyList = '{"videoDetails":{"title":"فيديو","lengthSeconds":"60"},'
+          '"captions":{"playerCaptionsTracklistRenderer":{"captionTracks":[]}},'
+          '"streamingData":{"formats":[{"url":"https://x/v.mp4","mimeType":"video/mp4"}]}}';
+      final none = InnerTube.parsePlayer(emptyList);
+      expect(none, isNotNull);
+      expect(none!.captionsKnown, isTrue);
+      expect(none.subtitles, isEmpty);
+
+      const oneTrack = '{"videoDetails":{"title":"فيديو","lengthSeconds":"60"},'
+          '"captions":{"playerCaptionsTracklistRenderer":{"captionTracks":['
+          '{"languageCode":"ar","name":{"simpleText":"العربية"}}]}},'
+          '"streamingData":{"formats":[{"url":"https://x/v.mp4","mimeType":"video/mp4"}]}}';
+      final withTrack = InnerTube.parsePlayer(oneTrack);
+      expect(withTrack, isNotNull);
+      expect(withTrack!.captionsKnown, isTrue);
+      expect(withTrack.subtitles.map((t) => t.code), contains('ar'));
+
+      // الغياب من عميل معروف إنه بيرجّع ترجمات = إجابة نهائية؛ ومن عميل
+      // تاني = «مش معروف»، عشان ما نقولش «مفيش ترجمة» على فيديو ليه ترجمة.
+      expect(captionBearingClient('ANDROID'), isTrue);
+      expect(captionBearingClient('IOS'), isTrue);
+      expect(captionBearingClient('ANDROID_VR'), isFalse);
+      expect(captionBearingClient(''), isFalse);
+
+      // تركة من غير رابط: تفضل في القايمة للتنزيل، بس مش قابلة للعرض.
+      const noUrl = '{"videoDetails":{"title":"فيديو","lengthSeconds":"60"},'
+          '"captions":{"playerCaptionsTracklistRenderer":{"captionTracks":['
+          '{"languageCode":"ar","name":{"simpleText":"العربية"}}]}}}';
+      final trackNoUrl = InnerTube.parsePlayer(noUrl);
+      expect(trackNoUrl, isNotNull);
+      expect(trackNoUrl!.captionsKnown, isTrue);
+      expect(trackNoUrl.subtitles.single.playable, isFalse);
+    });
+
     test('تشخيص الجسم: الطول والمفاتيح والاستعلام بيتشال', () {
       const body = '{"playabilityStatus":{"status":"ERROR"},"x":"https://a.example/p?token=secret"}';
       final text = describePlayerBody(body);

@@ -5,7 +5,7 @@ import '../models/models.dart';
 import '../services/download_progress.dart';
 import '../services/error_mapper.dart';
 import '../services/subtitles.dart';
-import '../services/text_only.dart';
+import '../services/title_clean.dart';
 import '../theme/app_theme.dart';
 
 /// صف واحد في شاشة التنزيلات، بأسلوب «زجاج»: كارت شفاف، النسبة كبيرة، شريط
@@ -32,7 +32,6 @@ class DownloadRow extends StatelessWidget {
     this.onOverrideNetwork,
     this.onOpenSubtitle,
     this.onOpenTranscript,
-    this.onShield,
   });
 
   final DownloadItem item;
@@ -70,7 +69,6 @@ class DownloadRow extends StatelessWidget {
 
   /// الدرع: تسليم الملف للتطبيق المساعد (شيل موسيقى / تمويه). مابيظهرش
   /// على كارت نص: مالوش معنى على ملف نص.
-  final VoidCallback? onShield;
 
   @override
   Widget build(BuildContext context) {
@@ -148,7 +146,7 @@ class DownloadRow extends StatelessWidget {
           // الشريط بس وهو شغّال أو متوقف. «تم» مابياخدش شريط أخضر بعرض
           // الكارت: الصف الخلصان بيبقى هادي ومضغوط، وأربعة أو خمسة يبانوا
           // على شاشة واحدة.
-          if ((active || item.isPaused) && !item.isTextOnly) ...[
+          if (active || item.isPaused) ...[
             const SizedBox(height: 11),
             if (item.merging && item.phase == DownloadPhase.running)
               _indeterminateBar(accent)
@@ -182,9 +180,7 @@ class DownloadRow extends StatelessWidget {
     required bool active,
     required Color accent,
   }) {
-    final (label, color) = item.isTextOnly
-        ? ('نص فقط', SafiColors.gold)
-        : switch (item.phase) {
+    final (label, color) = switch (item.phase) {
       DownloadPhase.queued => ('في الانتظار', SafiColors.muted),
       // بينزل بجد ولا لسه بيبدأ؟ قبل كده كان بيقول «بينزل» و0% من غير
       // سرعة، والمستخدم يقعد يستنى وهو مش عارف هو شغال ولا واقف.
@@ -216,7 +212,9 @@ class DownloadRow extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          item.title,
+          // الكارت كان بيعرض العنوان الخام، فعنوان فيسبوك اللي فيه عدّادات
+          // («55K views · 454 reactions | …») كان بيوصل للمستخدم زي ما هو.
+          displayTitle(item.title),
           maxLines: failed ? 2 : 1,
           overflow: TextOverflow.ellipsis,
           style: SafiText.cardTitle,
@@ -333,9 +331,7 @@ class DownloadRow extends StatelessWidget {
           backgroundColor: SafiColors.surface,
           title: const Text('حذف من القائمة؟', style: TextStyle(fontSize: 15)),
           content: Text(
-            item.isTextOnly
-                ? 'الصف هيتشال، وملف النص هيتشال من المجلد كمان.'
-                : 'الصف هيتشال من القائمة، والملف اللي على الجهاز مابيتلمسش.',
+            'الصف هيتشال من القائمة، والملف اللي على الجهاز مابيتلمسش.',
             style: SafiText.meta,
           ),
           actions: [
@@ -556,7 +552,7 @@ class DownloadRow extends StatelessWidget {
       // كارت النص ممكن يكون مساره في transcriptPath: الاتنين مسار حقيقي.
       final donePath = (item.savedPath ?? '').isNotEmpty
           ? item.savedPath
-          : (item.isTextOnly ? item.transcriptPath : null);
+          : item.transcriptPath;
       final hasPath = (donePath ?? '').isNotEmpty;
       // العرض الحقيقي بيحدد الشكل: لو المساحة مش كفاية لكلمة مقروءة،
       // مشاركة والمجلد بينزلوا في ⋮ بدل ما يتقصّوا لـ«مشار...». زرار
@@ -579,25 +575,21 @@ class DownloadRow extends StatelessWidget {
                 SizedBox(
                   width: 96,
                   child: _Primary(
-                    icon: item.isTextOnly
-                        ? Icons.article_outlined
-                        : Icons.play_arrow_rounded,
-                    label: item.isTextOnly ? 'افتح النص' : 'فتح',
+                    icon: Icons.play_arrow_rounded,
+                    label: 'فتح',
                     color: SafiColors.gold,
                     onTap:
-                        item.isTextOnly ? (onOpenTranscript ?? onOpen) : onOpen,
+                        onOpen,
                   ),
                 )
               else if (hasPath)
                 Expanded(
                   child: _Primary(
-                    icon: item.isTextOnly
-                        ? Icons.article_outlined
-                        : Icons.play_arrow_rounded,
-                    label: item.isTextOnly ? 'افتح النص' : 'فتح',
+                    icon: Icons.play_arrow_rounded,
+                    label: 'فتح',
                     color: SafiColors.gold,
                     onTap:
-                        item.isTextOnly ? (onOpenTranscript ?? onOpen) : onOpen,
+                        onOpen,
                   ),
                 ),
               if (hasPath && wide) ...[
@@ -628,9 +620,7 @@ class DownloadRow extends StatelessWidget {
                     !item.subtitleOnDisk &&
                     item.subtitleTracks.isNotEmpty,
                 onSubtitle: onSubtitle,
-                canShield: onShield != null && !item.isTextOnly,
                 onTranscript: onOpenTranscript,
-                onShield: onShield,
                 onShare: wide ? null : onShare,
                 onFolder: wide ? null : onOpenFolder,
                 onRemove: () => _confirmRemove(context),
@@ -662,18 +652,14 @@ class DownloadRow extends StatelessWidget {
   }
 
   String _statusLine() {
-    // «نص فقط»: اللغة والحجم بالكيلوبايت — مش جودة فيديو ولا مسار.
-    if (item.isTextOnly) {
-      final tag = item.label.replaceFirst('نص فقط · ', '').trim();
-      final size = textOnlySizeLabel(item.expectedBytes ?? 0);
-      return tag.isEmpty ? size : '$tag · $size';
-    }
     switch (item.phase) {
       case DownloadPhase.queued:
         // ممسوك عشان بيانات الهاتف: السطر بيقول السبب الحقيقي بدل
         // «مستني دوره» اللي بيخلي المستخدم يستنى من غير ما يعرف ليه.
         if (item.waitingNetwork) {
-          return onOverrideNetwork != null ? 'في انتظار Wi-Fi' : 'مستني الشبكة…';
+          return onOverrideNetwork != null
+              ? 'في انتظار Wi-Fi'
+              : 'النت قطع، وهيكمّل لوحده أول ما يرجع.';
         }
         if (item.retrying) return 'بيحاول تاني…';
         return 'مستني دوره في الطابور.';
@@ -682,7 +668,11 @@ class DownloadRow extends StatelessWidget {
       case DownloadPhase.running:
         // مرحلة محلية (دمج/قص/إظهار/تجهيز): الكلمة أهم من النسبة.
         final stage = postStageLabel(postStageFromCode(item.postStage));
-        if (stage.isNotEmpty) return stage;
+        if (stage.isNotEmpty) {
+          // المرحلة اللي فيها شغل طويل (قص بإعادة ترميز) بتبعت نسبتها هي،
+          // والشريط الأساسي واقف على ٩٩.
+          return postStageLine(stage, item.postPercent);
+        }
         // لسه مفيش رقم من المحرك: بنقول الحقيقة بدل «- -».
         if (item.starting) {
           // قبل رد المحرك: بنجهّز الملف (python + yt-dlp).
@@ -695,7 +685,7 @@ class DownloadRow extends StatelessWidget {
         if (item.waitingNetwork) {
           return item.isQueued && onOverrideNetwork != null
               ? 'في انتظار Wi-Fi'
-              : 'مستني الشبكة…';
+              : 'النت قطع، وهيكمّل لوحده أول ما يرجع.';
         }
         if (item.updatingEngine) return 'المحرك قديم - بحدّثه وأحاول تاني…';
         if (item.merging) return 'بيدمج الصورة والصوت…';
@@ -961,22 +951,18 @@ class _Chip extends StatelessWidget {
 class _RowOverflow extends StatelessWidget {
   const _RowOverflow({
     required this.hasTranscript,
-    required this.canShield,
     required this.onRemove,
     this.canFetchSubtitle = false,
     this.onSubtitle,
     this.onTranscript,
-    this.onShield,
     this.onShare,
     this.onFolder,
   });
 
   final bool hasTranscript;
-  final bool canShield;
   final bool canFetchSubtitle;
   final VoidCallback? onSubtitle;
   final VoidCallback? onTranscript;
-  final VoidCallback? onShield;
 
   /// في العرض الضيق بس: مشاركة والمجلد بيدخلوا القائمة بدل ما يتقصّوا.
   final VoidCallback? onShare;
@@ -996,8 +982,6 @@ class _RowOverflow extends StatelessWidget {
             onTranscript?.call();
           case 'subtitle':
             onSubtitle?.call();
-          case 'shield':
-            onShield?.call();
           case 'share':
             onShare?.call();
           case 'folder':
@@ -1026,11 +1010,6 @@ class _RowOverflow extends StatelessWidget {
           const PopupMenuItem<String>(
             value: 'subtitle',
             child: Text('ترجمة', style: TextStyle(fontSize: 12.5)),
-          ),
-        if (canShield)
-          const PopupMenuItem<String>(
-            value: 'shield',
-            child: Text('الدرع', style: TextStyle(fontSize: 12.5)),
           ),
         const PopupMenuItem<String>(
           value: 'remove',

@@ -24,6 +24,7 @@ PlayerControlBar _bar({
   VoidCallback? onRepeat,
   VoidCallback? onMute,
   VoidCallback? onFit,
+  VoidCallback? onRotate,
   VoidCallback? onPrev,
   VoidCallback? onNext,
 }) => PlayerControlBar(
@@ -37,6 +38,7 @@ PlayerControlBar _bar({
       onMute: onMute ?? () {},
       fit: fit,
       onFit: onFit ?? () {},
+      onRotate: onRotate ?? () {},
       onPrev: onPrev,
       onNext: onNext,
     );
@@ -97,26 +99,25 @@ void main() {
   });
 
   group('الأزرار', () {
-    testWidgets('السرعة والتكرار والصوت ووضع الصورة بيبلّغوا', (tester) async {
+    testWidgets('السرعة والتكرار والصوت والتدوير بيبلّغوا', (tester) async {
       var speed = 0;
       var repeat = 0;
       var mute = 0;
-      var fit = 0;
+      var rotate = 0;
       await tester.pumpWidget(_host(_bar(
         onSpeed: () => speed++,
         onRepeat: () => repeat++,
         onMute: () => mute++,
-        onFit: () => fit++,
+        onRotate: () => rotate++,
       )));
       expect(find.text('1X'), findsOneWidget);
-      expect(find.text('احتواء'), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey<String>('player-speed')));
       await tester.tap(find.byKey(const ValueKey<String>('player-repeat')));
       await tester.tap(find.byKey(const ValueKey<String>('player-mute')));
-      await tester.tap(find.byKey(const ValueKey<String>('player-fit')));
+      await tester.tap(find.byKey(const ValueKey<String>('player-rotate')));
       await tester.pump();
-      expect(<int>[speed, repeat, mute, fit], <int>[1, 1, 1, 1]);
+      expect(<int>[speed, repeat, mute, rotate], <int>[1, 1, 1, 1]);
     });
 
     testWidgets('التكرار بيعرض حالته، والكتم بيغيّر الأيقونة', (tester) async {
@@ -133,14 +134,15 @@ void main() {
 
     testWidgets('السابق/التالي بيتقفلوا على الحد', (tester) async {
       await tester.pumpWidget(_host(_bar()));
-      final prev = tester.widget<IconButton>(
+      // الزرار بقى InkWell جوه دايرة (مساحة لمس ٤٨) بدل IconButton.
+      final prev = tester.widget<InkWell>(
         find.byKey(const ValueKey<String>('player-prev')),
       );
-      final next = tester.widget<IconButton>(
+      final next = tester.widget<InkWell>(
         find.byKey(const ValueKey<String>('player-next')),
       );
-      expect(prev.onPressed, isNull);
-      expect(next.onPressed, isNull);
+      expect(prev.onTap, isNull);
+      expect(next.onTap, isNull);
     });
 
     testWidgets('السابق/التالي بيدوسوا لما فيه مكان', (tester) async {

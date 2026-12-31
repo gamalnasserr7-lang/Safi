@@ -67,6 +67,19 @@ class PlayTarget {
   final bool isDash;
 }
 
+/// إعداد «تخطي باللمس» اللي التطبيق بيحمّله من الإعدادات مرة واحدة.
+/// المشغّل بيتفتح من تسع أماكن، فبدل ما نمرّر الإعداد في كل واحد منهم،
+/// التطبيق بيحطه هنا والباقي بيقراه.
+class PlayerSeekPrefs {
+  PlayerSeekPrefs._();
+
+  /// ثواني القفزة، ٠ = مقفولة.
+  static int seconds = 0;
+
+  /// بيتنادى لما المستخدم يغيّر الرقم من جوّه المشغّل، عشان يتحفظ.
+  static ValueChanged<int>? onChanged;
+}
+
 class PlayerScreen extends StatefulWidget {
   const PlayerScreen({
     super.key,
@@ -76,7 +89,6 @@ class PlayerScreen extends StatefulWidget {
     this.subtitles = const <SubtitleTrack>[],
     this.isLocal = false,
     this.visitorData,
-    this.onShield,
     this.resolveTarget,
     this.onOrphanTarget,
     this.httpHeaders = const <String, String>{},
@@ -140,7 +152,6 @@ class PlayerScreen extends StatefulWidget {
 
   /// الدرع من المشغّل: بياخد الموضع الحالي بالمللي ثانية، وبيتفتح بس لما
   /// يكون فيه ملف على الجهاز (المساعد بياخد ملف، مش بث).
-  final void Function(int positionMs)? onShield;
 
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
@@ -165,9 +176,12 @@ class _PlayerScreenState extends State<PlayerScreen>
   bool _queueOpen = false;
   bool _handledEnd = false;
   double _speed = 1;
+  int _tapSeekSeconds = PlayerSeekPrefs.seconds;
   PlayerRepeat _repeat = PlayerRepeat.off;
   VolumeState _volume = const VolumeState();
-  VideoFit _fit = VideoFit.contain;
+  // الافتراضي «معتدل»: مش بيملأ الشاشة ويقص نص الصورة، ومش بيسيب أشرطة
+  // كبيرة. تفصيله في VideoFit.moderate.
+  VideoFit _fit = VideoFit.moderate;
   String? _error;
   bool _ready = false;
   // المشغّل بيشتغل من الشبكة: لما الاتصال يتقطع بنعرض «بنستنى النت» وبنجرّب
@@ -679,7 +693,8 @@ class _PlayerScreenState extends State<PlayerScreen>
       return;
     }
     final url = track.url;
-    if (url == null || url.isEmpty) {
+    // تركة من غير رابط مش «قابلة للتشغيل» حتى لو اللغة موجودة في القايمة.
+    if (!track.playable || url == null || url.isEmpty) {
       setState(() => _trackError = 'الترجمة دي مش موجودة كملف.');
       return;
     }
@@ -911,6 +926,12 @@ class _PlayerScreenState extends State<PlayerScreen>
         },
         onClose: () => Navigator.of(context).pop(),
         speed: _speed,
+        tapSeekSeconds: _tapSeekSeconds,
+        onTapSeekSeconds: (value) {
+          setState(() => _tapSeekSeconds = value);
+          PlayerSeekPrefs.seconds = value;
+          PlayerSeekPrefs.onChanged?.call(value);
+        },
         onSpeed: _cycleSpeed,
         repeat: _repeat,
         onRepeat: _cycleRepeat,
@@ -918,6 +939,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         onMute: _toggleMute,
         fit: _fit,
         onFit: _cycleFit,
+        onRotate: _toggleOrientation,
         queueLength: widget.queue.length,
         onPrev: widget.queue.isEmpty
             ? null
@@ -929,22 +951,27 @@ class _PlayerScreenState extends State<PlayerScreen>
             ? null
             : () => setState(() => _queueOpen = !_queueOpen),
         onPip: _pipSupported ? () => unawaited(_enterPip()) : null,
-        onShield: widget.onShield,
         backgroundAudio: _backgroundAudio,
         onBackgroundAudio: () => unawaited(_toggleBackgroundAudio()),
         video: _ready && controller != null
-            ? SizedBox.expand(
-                child: FittedBox(
-                  // وضع الصورة: احتواء (كامل)، ملء (بيغطي)، أو تقريب.
-                  fit: switch (_fit) {
-                    VideoFit.contain => BoxFit.contain,
-                    VideoFit.cover => BoxFit.cover,
-                    VideoFit.fill => BoxFit.fill,
-                  },
-                  child: SizedBox(
-                    width: controller.value.size.width,
-                    height: controller.value.size.height,
-                    child: VideoPlayer(controller),
+            ? ClipRect(
+                child: Transform.scale(
+                  // معتدل = احتواء مكبّر ١.٢٥: الصورة أكبر من الاحتواء بشريط
+                  // قص ضيق من الجناب، وبعيدة عن إنها تملأ وتقص نص الصورة.
+                  scale: _fit == VideoFit.moderate ? moderateZoom : 1.0,
+                  child: FittedBox(
+                    // وضع الصورة: معتدل (افتراضي)، احتواء (كامل)، ملء
+                    // (بيغطي)، أو تقريب.
+                    fit: switch (_fit) {
+                      VideoFit.moderate || VideoFit.contain => BoxFit.contain,
+                      VideoFit.cover => BoxFit.cover,
+                      VideoFit.fill => BoxFit.fill,
+                    },
+                    child: SizedBox(
+                      width: controller.value.size.width,
+                      height: controller.value.size.height,
+                      child: VideoPlayer(controller),
+                    ),
                   ),
                 ),
               )
@@ -1091,6 +1118,25 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   void _cycleFit() => setState(() => _fit = nextFit(_fit));
 
+  /// تدوير الشاشة: أفقي ↔ حر. الوضع الحر بيرجّع الشاشة لاتجاه الجهاز،
+  /// والتدوير التاني بيثبّتها على الاتجاه اللي هي فيه دلوقتي.
+  Future<void> _toggleOrientation() async {
+    final media = MediaQuery.of(context);
+    final landscape = media.size.width > media.size.height;
+    try {
+      await SystemChrome.setPreferredOrientations(
+        landscape
+            ? const <DeviceOrientation>[DeviceOrientation.portraitUp]
+            : const <DeviceOrientation>[
+                DeviceOrientation.landscapeLeft,
+                DeviceOrientation.landscapeRight,
+              ],
+      );
+    } catch (_) {
+      // منصة مابتدعمش تثبيت الاتجاه: مفيش حاجة نعملها.
+    }
+  }
+
 }
 
 /// مشغّل حقيقي ورا الواجهة اللي إعادة الاتصال بتتعامل معاها.
@@ -1159,6 +1205,8 @@ class PlayerView extends StatelessWidget {
     this.stalled = false,
     this.thumbnailUrl,
     this.speed = 1,
+    this.tapSeekSeconds = 0,
+    this.onTapSeekSeconds,
     this.onSpeed,
     this.repeat = PlayerRepeat.off,
     this.onRepeat,
@@ -1166,6 +1214,7 @@ class PlayerView extends StatelessWidget {
     this.onMute,
     this.fit = VideoFit.contain,
     this.onFit,
+    this.onRotate,
     this.onPrev,
     this.onNext,
     this.onQueue,
@@ -1173,7 +1222,6 @@ class PlayerView extends StatelessWidget {
     this.onPip,
     this.backgroundAudio = false,
     this.onBackgroundAudio,
-    this.onShield,
   });
 
   /// زرار «صورة في صورة»: بيظهر بس لو الجهاز بيدعمها.
@@ -1184,13 +1232,16 @@ class PlayerView extends StatelessWidget {
   final VoidCallback? onBackgroundAudio;
 
   /// الدرع من المشغّل: الموضع الحالي بالمللي ثانية.
-  final void Function(int positionMs)? onShield;
 
   /// عدد عناصر القايمة: الدرج بيظهر بس لما يكون فيه أكتر من واحد.
   final int queueLength;
   final VoidCallback? onQueue;
 
   final double speed;
+
+  /// ثواني القفزة باللمس على جنب الفيديو (٠ = مقفولة).
+  final int tapSeekSeconds;
+  final ValueChanged<int>? onTapSeekSeconds;
   final VoidCallback? onSpeed;
   final PlayerRepeat repeat;
   final VoidCallback? onRepeat;
@@ -1198,6 +1249,7 @@ class PlayerView extends StatelessWidget {
   final VoidCallback? onMute;
   final VideoFit fit;
   final VoidCallback? onFit;
+  final VoidCallback? onRotate;
   final VoidCallback? onPrev;
   final VoidCallback? onNext;
 
@@ -1268,11 +1320,56 @@ class PlayerView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // الترجمة بحجم ثابت (مش بتكبر مع خط النظام) وبتتحط جوّه مجموعة
+    // الأدوات لما الشريط يظهر، فبتفضل لازقة فيه مهما كان مقاس الشاشة.
+    final Widget? caption = cueText == null
+        ? null
+        : MediaQuery.withNoTextScaling(
+            child: Center(
+            child: Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 4,
+              ),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.72),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                cueText!,
+                textAlign: TextAlign.center,
+                // سطرين وبس: الترجمة الطويلة كانت بتكبر لحد ما تغطي الصورة
+                // وتزق عمود الأدوات. الباقي بيتقطع بنقط.
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 15,
+                  height: 1.3,
+                  color: Colors.white,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+          );
     return SafeArea(
       // شريط الأدوات بيدير نفسه: إخفاء بعد ٣ ثواني، لمسة تظهره،
       // وقفل لمس بيمنع أي لمسة بالغلط.
       child: PlayerChrome(
         playing: playing,
+        tapSeek: tapSeekSeconds,
+        onTapSeek: (delta) {
+          if (duration <= Duration.zero) return;
+          var target = position + Duration(seconds: delta);
+          if (target < Duration.zero) target = Duration.zero;
+          if (target > duration) target = duration;
+          onSeek(target);
+        },
+        // الترجمة بقت فوق الشريط مش جوّاه: بتفضل ظاهرة وهو مخفي.
+        // الترجمة بحجم ثابت: مش بتكبر مع خط النظام زي باقي الواجهة، لأن
+        // حجمها في الصورة قرار تصميم مش قابلية قراءة — ولو كبرت بتبقى
+        // سطرين وتغطي الصورة.
+        alwaysOnTop: caption,
         child: Stack(
           children: [
           Center(
@@ -1334,34 +1431,48 @@ class PlayerView extends StatelessWidget {
         ),
         overlay: (context, visible, locked, wake) => Stack(
           children: [
-          if (cueText != null)
-            Positioned(
-              left: 20,
-              right: 20,
-              bottom: ready ? 96 : 40,
-              child: Center(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.72),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    cueText!,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontSize: 15,
-                      height: 1.5,
-                      color: Colors.white,
-                      fontWeight: FontWeight.w600,
-                    ),
+          // تدرّج خفيف فوق وتحت: الأزرار والكلام بيتقروا على أي إطار فاتح،
+          // من غير ما نغطّي الفيديو نفسه.
+          Positioned(
+            left: 0,
+            right: 0,
+            top: 0,
+            height: 96,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: <Color>[
+                      Colors.black.withValues(alpha: 0.55),
+                      Colors.transparent,
+                    ],
                   ),
                 ),
               ),
             ),
+          ),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: 210,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.bottomCenter,
+                    end: Alignment.topCenter,
+                    colors: <Color>[
+                      Colors.black.withValues(alpha: 0.72),
+                      Colors.transparent,
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
           Positioned(
             left: 12,
             right: 12,
@@ -1375,15 +1486,41 @@ class PlayerView extends StatelessWidget {
                   icon: const Icon(Icons.close, color: Colors.white),
                 ),
                 Expanded(
-                  child: Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: SafiText.label,
+                  // العنوان بياخد السطر، والجودة سطر صغير تحته: قبل كده كانت
+                  // جنبه على نفس السطر وبتاكل مساحته فيتقطع هو.
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: SafiText.label,
+                      ),
+                      if (quality != null && quality!.isNotEmpty)
+                        Text(
+                          quality!,
+                          style: SafiText.meta.copyWith(
+                            fontSize: 11,
+                            color: Colors.white70,
+                          ),
+                        ),
+                    ],
                   ),
                 ),
-                if (quality != null && quality!.isNotEmpty)
-                  Text(quality!, style: SafiText.meta),
+                // وضع الصورة انتقل هنا: مكان تاني مش بيزحم صف الأدوات،
+                // والمستخدم بيلاقيه مع زراير الشاشة التانية.
+                IconButton(
+                  key: const ValueKey<String>('player-fit'),
+                  onPressed: onFit ?? () {},
+                  icon: const Icon(
+                    Icons.aspect_ratio_rounded,
+                    color: Colors.white,
+                    size: 21,
+                  ),
+                  tooltip: 'وضع الصورة: ${fitLabel(fit)}',
+                ),
                 if (onPip != null)
                   IconButton(
                     key: const ValueKey<String>('player-pip-button'),
@@ -1394,19 +1531,6 @@ class PlayerView extends StatelessWidget {
                       size: 21,
                     ),
                     tooltip: 'صورة في صورة',
-                  ),
-                if (onShield != null)
-                  IconButton(
-                    key: const ValueKey<String>('player-shield-button'),
-                    // الموضع من الحالة اللي الشريط بيعرضها، مش من كونترولر
-                    // ممكن يكون null قبل التهيئة.
-                    onPressed: () => onShield!(position.inMilliseconds),
-                    icon: const Icon(
-                      Icons.shield_outlined,
-                      color: Colors.white,
-                      size: 21,
-                    ),
-                    tooltip: 'الدرع',
                   ),
                 if (onQueue != null)
                   IconButton(
@@ -1428,46 +1552,33 @@ class PlayerView extends StatelessWidget {
               right: 12,
               // آخر صف أدوات (زي «احتواء») كان بيتقطع في الحافة: المسافة
               // بقت أكبر + ارتفاع شريط التنقّل السفلي.
-              bottom: 16 + MediaQuery.viewPaddingOf(context).bottom,
+              // مساحة تحت مجموعة الأدوات: الشريط مايلزقش في حافة الشاشة
+              // ولا في شريط التنقّل.
+              bottom: 20 + MediaQuery.viewPaddingOf(context).bottom,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  // الترجمة فوق شريط التقدّم بفجوة صغيرة: مسافتها بقت
+                  // جزء من العمود نفسه، فمستحيل تطلع في نص الصورة مهما كان
+                  // حجم الخط أو مقاس الشاشة.
+                  if (caption != null)
+                    Padding(
+                      // ٥٦ من الشمال: زرار القفل واقف في الشريط الشمال بعرض
+                      // حوالي ٤٨، والترجمة كانت بتوصل لنفس ارتفاعه وتلزق فيه.
+                      // و١٤ تحت: فجوة واضحة بينها وبين شريط التقدّم.
+                      padding: const EdgeInsets.only(left: 56, bottom: 14),
+                      child: caption,
+                    ),
                   // الشريط بقى هو نفسه اللي بيرسم فقاعة الوقت وقت السحب
                   // والساعتين على الطرفين.
                   // حالة الترجمة سطر لوحده فوق الشريط: في صف الأدوات كانت
                   // بتزاحم الأزرار وتفيض في العرض الضيق.
-                  if (hasTracks)
-                    Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: TextButton.icon(
-                        onPressed: onPickTracks,
-                        icon: const Icon(
-                          Icons.subtitles_outlined,
-                          size: 16,
-                          color: SafiColors.gold,
-                        ),
-                        label: Text(
-                          trackLabel ?? 'ترجمة',
-                          style: SafiText.meta.copyWith(color: SafiColors.gold),
-                        ),
-                      ),
-                    )
-                  else
-                    Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: Padding(
-                        padding: const EdgeInsets.only(bottom: 2),
-                        child: Text(
-                          'الفيديو ده مفيهوش ترجمة.',
-                          style: SafiText.meta,
-                        ),
-                      ),
-                    ),
                   PlayerSeekBar(
                     position: position,
                     duration: duration,
                     onSeek: onSeek,
                   ),
+                  const SizedBox(height: 4),
                   Row(
                     children: [
                       // Expanded مهم هنا: شريط الأدوات جواه Spacer، وSpacer
@@ -1478,6 +1589,12 @@ class PlayerView extends StatelessWidget {
                       Expanded(
                         child: PlayerControlBar(
                           playing: playing,
+                          onTracks: hasTracks ? onPickTracks : null,
+                          quality: quality,
+                          tapSeekSeconds: tapSeekSeconds,
+                          onTapSeekSeconds: onTapSeekSeconds,
+                          trackLabel: trackLabel,
+                          noTracks: !hasTracks,
                           onPlayPause: onPlayPause,
                           speed: speed,
                           onSpeed: onSpeed ?? () {},
@@ -1489,6 +1606,7 @@ class PlayerView extends StatelessWidget {
                           onBackgroundAudio: onBackgroundAudio,
                           fit: fit,
                           onFit: onFit ?? () {},
+                          onRotate: onRotate,
                           onPrev: onPrev,
                           onNext: onNext,
                         ),

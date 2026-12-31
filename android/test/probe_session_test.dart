@@ -160,4 +160,29 @@ void main() {
     expect(calls, 1);
     expect(gate.isRunning('same-key'), isFalse, reason: 'بعد الخلاص المفتاح بيتشال');
   });
+
+  // فيديو مالهوش ترجمة خالص: رد InnerTube وصل واتقري وفيه صفر تركات. ده
+  // إجابة نهائية، فلازم يتقال «مفيش ترجمة» مش «ماعرفتش… جرّب تاني».
+  test('InnerTube من غير تركات = اتفحصت ومفيش، مش فشل', () async {
+    final media = await ProbeSession(
+      url: 'https://youtu.be/x',
+      videoId: 'x',
+      engine: (_) async => engineMedia(),
+      fast: (_) async => fastMedia(),
+      onUpdate: (_) {},
+    ).run();
+
+    expect(media, isNotNull);
+    expect(media!.subtitles, isEmpty);
+    expect(media.captionsChecked, isTrue);
+    expect(
+      subtitleNoneText(
+        source: 'youtube',
+        captionsChecked: media.captionsChecked,
+        timedOut: false,
+        problem: false,
+      ),
+      'مفيش ترجمة في الفيديو ده.',
+    );
+  });
 }

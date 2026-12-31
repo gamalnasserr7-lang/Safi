@@ -13,6 +13,12 @@ const String subtitleFetchFailedMessage = 'مش قادر أجيب ملف الت�
 
 /// ترجمة واحدة موجودة للفيديو، من نفس استخراج المحرك اللي جاب الجودات.
 class SubtitleTrack {
+  /// التركة قابلة للعرض في المشغّل؟ لازم رابط فعلي: قايمة اللغات ممكن
+  /// تكون موجودة والرابط ناقص، وساعتها التنزيل بيمشي (المحرك بيجيب الملف)
+  /// لكن المشغّل مالوش حاجة يعرضها.
+  bool get playable => (url ?? '').trim().isNotEmpty;
+
+
   const SubtitleTrack({
     required this.code,
     required this.name,
@@ -129,6 +135,9 @@ List<SubtitleTrack> usableSubtitleTracks(List<SubtitleTrack> all) {
     ...all.where((track) => track.auto),
   ];
   for (final track in ordered) {
+    // دردشة البث المباشر بتيجي في نفس القايمة باسم live_chat ومش ترجمة:
+    // اختيارها كان بيدّي ملف فاضي والمستخدم يفتكر إن الترجمة بايظة.
+    if (track.code.toLowerCase().startsWith('live_chat')) continue;
     final base = track.code.toLowerCase().split(RegExp(r'[-_]')).first;
     if (!langs.add(base)) continue;
     out.add(track);

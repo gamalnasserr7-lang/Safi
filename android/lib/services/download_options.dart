@@ -73,13 +73,19 @@ String formatSectionTime(int seconds) {
   return '${two(h)}:${two(m)}:${two(s)}';
 }
 
-/// فلاجز المقطع المحدد: `--download-sections "*start-end"` مع
-/// `--force-keyframes-at-cuts` عشان القص يبقى على keyframe نضيف.
+/// حدود المقطع كعلامة داخلية للتطبيق، مش فلاج للمحرك.
+///
+/// **السبب:** المحرك لما بيقص بـ`--download-sections` بيرجّع شريحة مبدوءة
+/// من الصفر، فلو حصل أي إزاحة (بيبدأ من keyframe قبل الطلب) الشريحة نفسها
+/// مابتبقاش من 00:00 الحقيقي، وأي قص محلي بعدها بيقص حتة تانية خالص.
+/// دلوقتي التنزيل دايمًا كامل، والقص بيحصل محليًا مرة واحدة على ملف
+/// الـ00:00 بتاعه هو. العلامة دي هي اللي بتوصّل الحدود للطابور.
+const String trimMarkerKey = '--safi-trim';
+
 List<DownloadOption> trimOptions(int fromSeconds, int toSeconds) {
   if (toSeconds <= fromSeconds) return const <DownloadOption>[];
   return <DownloadOption>[
-    DownloadOption('--download-sections', '*${formatSectionTime(fromSeconds)}-${formatSectionTime(toSeconds)}'),
-    const DownloadOption('--force-keyframes-at-cuts'),
+    DownloadOption(trimMarkerKey, '*${formatSectionTime(fromSeconds)}-${formatSectionTime(toSeconds)}'),
   ];
 }
 
@@ -122,7 +128,11 @@ List<DownloadOption> subtitleOptions(SubtitleTrack track) {
 /// والطابور.
 ({int start, int end})? parseTrimSection(List<DownloadOption> extras) {
   for (final option in extras) {
-    if (option.key != '--download-sections') continue;
+    // العلامة الداخلية، وبرضه الصيغة القديمة المحفوظة في عناصر قديمة:
+    // العنصر القديم بيتنزّل كامل ويتقص محليًا، وده الصح.
+    if (option.key != trimMarkerKey && option.key != '--download-sections') {
+      continue;
+    }
     final value = option.value ?? '';
     final match = RegExp(r'^\*([0-9:]+)-([0-9:]+)$').firstMatch(value.trim());
     if (match == null) continue;

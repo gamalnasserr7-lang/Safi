@@ -300,8 +300,8 @@ class _ResultRow extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      result.title,
-                      textDirection: directionForTitle(result.title),
+                      displayTitle(result.title),
+                      textDirection: directionForTitle(displayTitle(result.title)),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 13, height: 1.45, fontWeight: FontWeight.w700),

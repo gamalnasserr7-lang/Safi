@@ -84,7 +84,8 @@ String _clean(String? raw) {
 
   var result = buffer.toString().trim();
   result = result.replaceAll(RegExp(r'^(?:[·•|–—\-,:]\s*)+'), '');
-  result = result.replaceAll(RegExp(r'(?:\s*[·•|–—,\-])+$'), '');
+  // نقط أو شرطات معلّقة من آخر نص مقصوص («سايبر ...») بتتشال كمان.
+  result = result.replaceAll(RegExp(r'(?:\s*[·•|–—,\-]|\s*(?:…+|\.{2,}))+$'), '');
   return result.replaceAll(RegExp(r'\s+'), ' ').trim();
 }
 

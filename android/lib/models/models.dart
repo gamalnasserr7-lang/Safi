@@ -229,7 +229,6 @@ class DownloadItem {
     this.audioQuality,
     this.savedPath,
     this.isAudio = false,
-    this.isTextOnly = false,
     this.expectedBytes,
     this.durationSeconds,
     this.trimStart,
@@ -326,10 +325,18 @@ class DownloadItem {
 
   /// القص شغّال دلوقتي: الصف بيقول «بيقص الفيديو…» بدل «تم» وهو لسه بيقص.
   bool trimming = false;
+  /// القص اتعمل بعد التنزيل (مش المحرك). ساعتها الكيوات بتتزح للمقطع حتى لو
+  /// المحرك كان هيقص.
+  bool trimDoneInPost = false;
 
   /// المرحلة المحلية بعد النقل (دمج/قص/إظهار/تجهيز نهائي): الشريط ثابت على
   /// ٩٩ والصف بيقول المرحلة بدل ما يبان واقف.
   String postStage = '';
+
+  /// تقدّم المرحلة المحلية نفسها (٠..٩٩) لما يكون فيها شغل طويل (قص بإعادة
+  /// ترميز). بيتعرض جنب اسم المرحلة، والشريط الأساسي بيفضل على ٩٩ — عشان
+  /// ماينزلش من ٩٩ لصفر ويبان كأن التنزيل رجع لورا.
+  double? postPercent;
 
   /// الترجمة اتعملت خلاص للعنصر ده (جلب + حفظ + إظهار أو ملف جنبه):
   /// العنصر الواحد بيعملها مرة واحدة، مش مرتين.
@@ -355,7 +362,6 @@ class DownloadItem {
   bool isAudio;
 
   /// صف «نص فقط»: ملف نص، مفيش ميديا. البادج والعدّادات والأكشنز بتقراها.
-  bool isTextOnly;
 
   /// مدة الفيديو بالثواني: بتتكتب في ترويسة ملف النص، ومتاحة للصف.
   final int? durationSeconds;
@@ -459,7 +465,6 @@ class DownloadItem {
         'trimByEngine': trimByEngine,
         'savedPath': savedPath,
         'isAudio': isAudio,
-        'isTextOnly': isTextOnly,
         'expectedBytes': expectedBytes,
         'stagingKey': stagingKey,
         'extras': extras.map((option) => option.toJson()).toList(),
@@ -560,7 +565,6 @@ class DownloadItem {
       trimByEngine: json['trimByEngine'] == true,
       savedPath: json['savedPath'] is String ? json['savedPath'] as String : null,
       isAudio: json['isAudio'] == true,
-      isTextOnly: json['isTextOnly'] == true,
       expectedBytes: json['expectedBytes'] is num ? (json['expectedBytes'] as num).toInt() : null,
       subtitle: _subtitleFromJson(json),
       videoId: json['videoId'] is String ? json['videoId'] as String : null,
@@ -713,6 +717,8 @@ class AppSettings {
     this.wifiOnly = false,
     // مفتوح افتراضيًا: أول ما يرجع للتطبيق وفيه رابط منسوخ، البانر بيظهر لوحده.
     this.clipboardDetection = true,
+    // تخطي باللمس في المشغّل: صفر = مقفول. الرقم = ثواني القفزة.
+    this.tapSeekSeconds = 0,
     this.concurrency = 1,
     // لغة الترجمة المختارة مرة واحدة من الإعدادات: 'none' يعني بدون.
     this.revision = currentRevision,
@@ -722,6 +728,9 @@ class AppSettings {
   final String defaultQuality;
   final bool wifiOnly;
   final bool clipboardDetection;
+
+  /// ثواني القفزة لما المستخدم يدوس على جنب الفيديو. صفر = الميزة مقفولة.
+  final int tapSeekSeconds;
 
   /// عدد التنزيلات في نفس الوقت (١ إلى ٥).
   final int concurrency;
@@ -739,6 +748,7 @@ class AppSettings {
     String? defaultQuality,
     bool? wifiOnly,
     bool? clipboardDetection,
+    int? tapSeekSeconds,
     int? concurrency,
     int? revision,
   }) {
@@ -747,6 +757,7 @@ class AppSettings {
       defaultQuality: defaultQuality ?? this.defaultQuality,
       wifiOnly: wifiOnly ?? this.wifiOnly,
       clipboardDetection: clipboardDetection ?? this.clipboardDetection,
+      tapSeekSeconds: tapSeekSeconds ?? this.tapSeekSeconds,
       concurrency: concurrency ?? this.concurrency,
       revision: revision ?? this.revision,
     );
@@ -757,6 +768,7 @@ class AppSettings {
         'defaultQuality': defaultQuality,
         'wifiOnly': wifiOnly,
         'clipboardDetection': clipboardDetection,
+        'tapSeekSeconds': tapSeekSeconds,
         'concurrency': concurrency,
         'revision': revision,
       };
@@ -778,6 +790,9 @@ class AppSettings {
       wifiOnly: json['wifiOnly'] is bool ? json['wifiOnly'] as bool : defaults.wifiOnly,
       clipboardDetection:
           revision < AppSettings.currentRevision ? defaults.clipboardDetection : storedClipboard,
+      tapSeekSeconds: json['tapSeekSeconds'] is num
+          ? (json['tapSeekSeconds'] as num).toInt().clamp(0, 60)
+          : defaults.tapSeekSeconds,
       concurrency: json['concurrency'] is num
           ? (json['concurrency'] as num).toInt().clamp(1, 2)
           : defaults.concurrency,

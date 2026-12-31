@@ -6,8 +6,8 @@ import '../theme/app_theme.dart';
 
 /// شيت اختيار عناصر playlist أو قناة.
 ///
-/// بيرجّع العناصر المختارة لما المستخدم يدوس «التالي»، وبعدها شيت الجودة هو
-/// اللي بيحدد الجودة اللي هتتطبق على كل العناصر مرة واحدة.
+/// بيرجّع العناصر المختارة لما المستخدم يدوس «تنزيل»، وبعدها صفحة التنزيل
+/// الجماعي هي اللي بتحدد جودة واحدة للكل وتبدأ العناصر مع بعض.
 Future<void> showPlaylistSheet({
   required BuildContext context,
   required PlaylistInfo playlist,
@@ -210,9 +210,11 @@ Future<void> showPlaylistSheet({
                           minimumSize: const Size.fromHeight(46),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                         ),
-                        icon: const Icon(Icons.playlist_add, size: 18),
+                        icon: const Icon(Icons.download_rounded, size: 18),
                         label: Text(
-                          selected.isEmpty ? 'اختار عنصر واحد على الأقل' : 'التالي · ${selected.length} عنصر',
+                          selected.isEmpty
+                              ? 'اختار عنصر واحد على الأقل'
+                              : 'تنزيل · ${selected.length}',
                           style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
                         ),
                       ),

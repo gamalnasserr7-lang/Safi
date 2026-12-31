@@ -7,8 +7,16 @@ plugins {
 android {
     namespace = "com.safi.safi_app"
     compileSdk = flutter.compileSdkVersion
-    // مفيش كود native هنا (المكتبة بتشحن .so جاهزة)، فبنشيل ndkVersion عشان
-    // البناء ماينزّلش NDK بحجم كبير على كل تشغيل.
+    // مفيش كود native هنا (المكتبة بتشحن .so جاهزة)، فمابنحدّدش ndkVersion
+    // افتراضيًا عشان البناء ماينزّلش NDK بحجم كبير على كل تشغيل. لكن الـCI
+    // بيسطّب NDK صريح عشان يبني WebP بـ16 ك.ب، وبيقوله هنا: من غير التثبيت
+    // ده Gradle بيستعمل نسخته هو، واللي بيبني المكتبات مش هو اللي بيحزّمها.
+    // AGP الحديث بيتجاهل ANDROID_NDK_HOME، فالنسخة بتتحدد من ndkVersion.
+    // بنقراها من البيئة اللي الـworkflow عيّنها، وبنسقط على r28 لو مش موجودة.
+    // ممنوع نحدد ndkPath مع ndkVersion: AGP بيرفض الاتنين مع بعض.
+    ndkVersion = providers.environmentVariable("SAFI_NDK_VERSION")
+        .orElse("28.2.13676358")
+        .get()
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -49,6 +57,19 @@ android {
             excludes += listOf("lib/armeabi-v7a/**", "lib/x86_64/**", "lib/x86/**")
         }
     }
+
+    // مكتبات ffmpeg المشتركة بتتحط في المجلد ده بالسكربت
+    // scripts/stage_ffmpeg_jnilibs.py قبل البناء، فتتحزم في lib/arm64-v8a
+    // وتتفك جنب libffmpeg.so في nativeLibraryDir. من غيرها الـexec بيفشل بـ
+    // CANNOT LINK EXECUTABLE لأن اللينكر مش بيقبل مسارات من بيانات التطبيق.
+    sourceSets.getByName("main").jniLibs.srcDir(layout.buildDirectory.dir("ffmpeg-jnilibs"))
+    // AGP بيحزم من jniLibs الملفات اللي بتخلص بـ`.so` بس، ومكتبات ffmpeg
+    // أسماؤها بالـSONAME (`libavcodec.so.61`) — والاسم ده بالظبط اللي اللينكر
+    // بيدوّر عليه. الفلتر هنا بيسمح بكل الملفات، ومهما حصل الـAPK بيتفحص بعد
+    // التوقيع ويتأكد إن المكتبات جوّه.
+    // ملاحظة: AGP بيحزم من jniLibs الملفات اللي بتطابق `**/*.so` بس (ده جوّه
+    // MergeNativeLibsTask)، فالسكربت بيكتب المكتبات بأسماء بتخلص بـ`.so`
+    // (`libavcodec61.so`) وبيصلّح DT_NEEDED جواها وفي الملفات التنفيذية.
 
     buildTypes {
         release {

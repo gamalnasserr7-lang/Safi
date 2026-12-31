@@ -1,0 +1,10 @@
+
+# مخرجات البناء: بتتحضّر في CI، مش بتتحفظ في الريبو
+android/android/app/build/
+
+# مكتبات WebP المبنية بـ16 ك.ب: بتتبني في CI بره app/build
+android/android/.webp-16k/
+
+# مخلفات تشغيل سكربتات بايثون
+__pycache__/
+*.pyc

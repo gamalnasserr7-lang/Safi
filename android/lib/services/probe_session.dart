@@ -174,7 +174,10 @@ class ProbeSession {
         // يفضل بصفر جودات لحد ما المحرك يرد (ولو المحرك فشل، مايفضلش فاضي).
         formats: player.fastFormats,
         subtitles: player.subtitles,
-        captionsChecked: player.subtitles.isNotEmpty,
+        // «مفيش ترجمة» بتتقال بس لما الرد فيه قايمة ترجمات حقيقية (فاضية
+        // أو مليانة). رد سليم من غير مفتاح ترجمات مش إجابة، وساعتها الشيت
+        // بيفضل يقول «بندوّر على ترجمة…» بدل ما يقلّه مفيش.
+        captionsChecked: player.captionsKnown,
         // العميل اللي رد من InnerTube (ANDROID / ANDROID_VR): ده اللي
         // بيحدد UA المانيفست، وكان بيضيع هنا.
         clientSet: player.streamClient.isNotEmpty ? player.streamClient : player.client,
@@ -202,8 +205,8 @@ class ProbeSession {
         base.subtitles.isNotEmpty ? base.subtitles : _engineTracks,
         player.subtitles,
       ),
-      captionsChecked:
-          base.captionsChecked || player.subtitles.isNotEmpty || _engineChecked,
+      // نفس القاعدة: المحرك اللي قالها، أو قايمة InnerTube الحقيقية.
+      captionsChecked: base.captionsChecked || player.captionsKnown,
     );
     _current = merged;
     onUpdate(merged);

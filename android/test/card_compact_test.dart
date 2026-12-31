@@ -11,8 +11,6 @@ DownloadItem done({bool textOnly = false}) => DownloadItem(
       label: '360p · Safi',
       phase: DownloadPhase.done,
       savedPath: '/storage/emulated/0/Movies/Safi/a.mp4',
-      isTextOnly: textOnly,
-      transcriptPath: textOnly ? 'content://x/y.txt' : null,
       expectedBytes: 4096,
     );
 
@@ -53,39 +51,7 @@ void main() {
     expect(removed, 1);
   });
 
-  testWidgets('⋮ فيه الدرع والنص والترجمة لما يكونوا متاحين', (tester) async {
-    final item = DownloadItem(
-      id: 'd2',
-      title: 'عنوان',
-      label: '360p · Safi',
-      phase: DownloadPhase.done,
-      savedPath: '/storage/emulated/0/Movies/Safi/a.mp4',
-      transcriptPath: 'content://x/a.txt',
-    );
-    await tester.pumpWidget(host(DownloadRow(
-      item: item,
-      onOpen: () {},
-      onShield: () {},
-      onOpenTranscript: () {},
-    )));
-    await tester.tap(find.byKey(const ValueKey<String>('row-overflow')));
-    await tester.pumpAndSettle();
-    expect(find.text('الدرع'), findsOneWidget);
-    expect(find.text('النص والترجمة'), findsOneWidget);
-  });
 
-  testWidgets('كارت نص: ⋮ من غير الدرع', (tester) async {
-    await tester.pumpWidget(host(DownloadRow(
-      item: done(textOnly: true),
-      onOpen: () {},
-      onShield: () {},
-      onOpenTranscript: () {},
-    )));
-    await tester.tap(find.byKey(const ValueKey<String>('row-overflow')));
-    await tester.pumpAndSettle();
-    expect(find.text('الدرع'), findsNothing);
-    expect(find.text('النص والترجمة'), findsOneWidget);
-  });
 
   testWidgets('عند 360dp وبخط كبير: صف الأكشنز مايتعدّاش العرض', (tester) async {
     tester.view.physicalSize = const Size(360, 900);
@@ -99,7 +65,6 @@ void main() {
       onOpen: () {},
       onShare: () {},
       onOpenFolder: () {},
-      onShield: () {},
       onRemove: () {},
     )));
     await tester.pumpAndSettle();

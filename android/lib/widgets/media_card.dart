@@ -114,8 +114,8 @@ class MediaCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  media.title,
-                  textDirection: directionForTitle(media.title),
+                  displayTitle(media.title),
+                  textDirection: directionForTitle(displayTitle(media.title)),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: SafiColors.text),

@@ -166,10 +166,12 @@ void main() {
   });
 
   group('وضع الصورة', () {
-    test('اللفة احتواء ← ملء ← تقريب', () {
+    test('اللفة معتدل ← احتواء ← ملء ← تقريب', () {
+      expect(nextFit(VideoFit.moderate), VideoFit.contain);
       expect(nextFit(VideoFit.contain), VideoFit.cover);
       expect(nextFit(VideoFit.cover), VideoFit.fill);
-      expect(nextFit(VideoFit.fill), VideoFit.contain);
+      expect(nextFit(VideoFit.fill), VideoFit.moderate);
+      expect(fitLabel(VideoFit.moderate), 'معتدل');
       expect(fitLabel(VideoFit.cover), 'ملء');
     });
   });

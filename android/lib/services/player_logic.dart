@@ -131,16 +131,22 @@ bool overlayVisible({
 }
 
 /// وضع ملء الشاشة: ملء (بعرض الشاشة)، احتواء (كامل)، تقريب.
-enum VideoFit { contain, cover, fill }
+enum VideoFit { contain, cover, fill, moderate }
 
 VideoFit nextFit(VideoFit fit) => switch (fit) {
+      VideoFit.moderate => VideoFit.contain,
       VideoFit.contain => VideoFit.cover,
       VideoFit.cover => VideoFit.fill,
-      VideoFit.fill => VideoFit.contain,
+      VideoFit.fill => VideoFit.moderate,
     };
 
 String fitLabel(VideoFit fit) => switch (fit) {
+      VideoFit.moderate => 'معتدل',
       VideoFit.contain => 'احتواء',
       VideoFit.cover => 'ملء',
       VideoFit.fill => 'تقريب',
     };
+
+/// تكبير «معتدل» فوق الاحتواء: ١.٢٥ يعني الصورة أكبر بربع وعشرين في المية
+/// من الاحتواء، وبيتقص من الجناب شريط ضيق بدل الأشرطة الكبيرة.
+const double moderateZoom = 1.25;

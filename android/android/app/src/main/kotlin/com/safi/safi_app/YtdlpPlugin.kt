@@ -277,15 +277,20 @@ class YtdlpPlugin(
         /// مجلدات التنزيل المؤقتة الأقدم من كده بتتمسح عند بدء التطبيق.
         const val STAGING_MAX_AGE_MS = 24L * 60 * 60 * 1000
 
+        /// تسامح مدة القص بالنسخ: النسخ بيبدأ من أقرب keyframe، فالثواني
+        /// الزيادة طبيعية؛ أكتر من كده معناه إن الملف مش اللي طلبناه.
+        const val COPY_TOLERANCE_SECONDS = 3
+
         /// الخيارات الإضافية المسموحة. أي مفتاح تاني بيتجاهل.
         ///
         /// فلاجز الترجمة رجعت هنا بعد ما اتأكدنا من جهازه إن مسار التطبيق
         /// لوحده مابينزّلش ملف الترجمة: تنزيل كامل خلص ومفيش .srt على الجهاز.
         /// المحرك هو اللي بينزّل الملف، و--ignore-errors هي اللي بتمنع 429
         /// على الترجمة إنه يرمي الفيديو اللي نزل.
+        // القص اتشال من المحرك خلاص: التنزيل دايمًا كامل والتطبيق بيقص
+        // محليًا على ملف الـ00:00 بتاعه. الشريحة المبدوءة من الصفر اللي
+        // كان المحرك بيرجّعها كانت بتخلّي أي قص بعدها يقص حتة تانية.
         val allowedExtraOptions = setOf(
-            "--download-sections",
-            "--force-keyframes-at-cuts",
             "--write-subs",
             "--write-auto-subs",
             "--sub-langs",
@@ -382,6 +387,13 @@ class YtdlpPlugin(
             "readTextFile" -> readTextFile(call, result)
             "burnSubtitles" -> burnSubtitles(call, result)
             "trimVideo" -> trimVideo(call, result)
+            // مدة ملف على القرص: القص بعد التنزيل بيتأكد بيها إن المقطع
+            // اتقص فعلًا، مش بيفترض إن المحرك نفّذ الأقسام.
+            "fileDurationSeconds" -> {
+                val path = call.argument<String>("path") ?: ""
+                val seconds = if (path.isEmpty()) null else probeDurationSeconds(File(path))
+                result.success(seconds)
+            }
             "extractAudio" -> extractAudio(call, result)
             "cancelBurn" -> { hardSubCancelled = true; result.success(null) }
             "storage" -> storage(result)
@@ -525,7 +537,15 @@ class YtdlpPlugin(
     /// بتنجح لأنها بتشغّل الملف اللي في مجلد المكتبات الأصلية.
     private fun ffmpegExecutable(): File? {
         val native = try {
-            File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so")
+            // النسخة اللي جنبها مكتباتها: السكربت بيحطها في jniLibs باسم
+            // libffmpeg_pp.so عشان AGP يحزمها (بيحزم `*.so` بس) وبتطلب
+            // المكتبات بأسماء موجودة في نفس المجلد.
+            val patched = File(context.applicationInfo.nativeLibraryDir, "libffmpeg_pp.so")
+            if (patched.isFile && patched.length() > 0L) {
+                patched
+            } else {
+                File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so")
+            }
         } catch (_: Throwable) {
             null
         }
@@ -557,13 +577,20 @@ class YtdlpPlugin(
     /// `CANNOT LINK EXECUTABLE … library "libexpat.so.1" not found` والإظهار
     /// والدمج مايشتغلوش أبدًا. فالمسار بقى فيه الاتنين.
     private fun ffmpegLibraryPath(): String {
+        // الترتيب مهم: nativeLibraryDir الأول. المكتبات اللي فحصناها (16 ك.ب
+        // وتغطية رموز) هي اللي في المجلد ده، ومكتبة youtubedl-android بتفك
+        // نسخة libc++_shared.so خاصة بيها في packages/python/usr/lib وقت
+        // التشغيل — لو المسار ده جه الأول، العملية بتاخد نسخة تانية غير اللي
+        // اتفحصت. المجلدات التانية بتفضل بعده للمكتبات اللي مش بنشحنها.
         val parts = ArrayList<String>(3)
-        for (dir in libraryDirs()) {
-            if (dir.isDirectory) parts.add(dir.absolutePath)
-        }
         try {
             parts.add(context.applicationInfo.nativeLibraryDir)
         } catch (_: Throwable) {
+        }
+        for (dir in libraryDirs()) {
+            if (dir.isDirectory && dir.absolutePath !in parts) {
+                parts.add(dir.absolutePath)
+            }
         }
         return parts.joinToString(":")
     }
@@ -597,6 +624,8 @@ class YtdlpPlugin(
     /// ffprobe: نفس فكرة ffmpeg — الملف التنفيذي في nativeLibraryDir وبس
     /// (أندرويد بيمنع التنفيذ من مساحة التطبيق).
     private fun ffprobeBinary(): File? {
+        val patched = File(context.applicationInfo.nativeLibraryDir, "libffprobe_pp.so")
+        if (patched.isFile && patched.length() > 0L) return patched
         val native = File(context.applicationInfo.nativeLibraryDir, "libffprobe.so")
         return if (native.isFile) native else null
     }
@@ -606,6 +635,7 @@ class YtdlpPlugin(
         // الملف التنفيذي في nativeLibraryDir الأول: أندرويد بيمنع تنفيذ أي
         // ملف من مساحة التطبيق (W^X)، فمسار المكتبة تحت no_backup بيتفتح
         // للقراءة بس ومابيتنفذش، حتى لو canExecute قال آه.
+        candidates.add(File(context.applicationInfo.nativeLibraryDir, "libffmpeg_pp.so"))
         candidates.add(File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so"))
         candidates.add(libraryFfmpegPath())
         val packages = File(File(context.noBackupFilesDir, "youtubedl-android"), "packages")
@@ -845,6 +875,72 @@ class YtdlpPlugin(
         } catch (t: Throwable) {
             FfmpegRun(null, describeThrowable(t))
         }
+    }
+
+    /// بيقرأ ملف تقدّم ffmpeg ويبعت نسبة على الصف طول ما العملية شغالة.
+    ///
+    /// القص بالنسخ بلا إعادة ترميز بيخلص في ثانية، لكن إعادة الترميز أو
+    /// ظهور الترجمة ممكن ياخدوا دقايق، والشريط الواقف على ٩٩ كان بيبان
+    /// كأن التطبيق علّق.
+    private fun watchTrimProgress(
+        progressFile: File,
+        process: Process,
+        jobId: String,
+        targetSeconds: Int,
+    ) {
+        if (jobId.isEmpty() || targetSeconds <= 0) return
+        val watcher = Thread {
+            var lastPercent = -1.0
+            try {
+                while (process.isAlive) {
+                    try {
+                        Thread.sleep(250)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        return@Thread
+                    }
+                    try {
+                        if (!progressFile.isFile) continue
+                        // القارئ بيتعامل مع out_time_us وout_time_ms (الاتنين
+                        // ميكروثانية) ومع N/A اللي ffmpeg بيكتبها في الأول.
+                        val micros =
+                            TrimProgress.parseMicros(readTextOrEmpty(progressFile)) ?: continue
+                        val percent = TrimProgress.percent(micros, targetSeconds) ?: continue
+                        if (percent - lastPercent < 1.0) continue
+                        lastPercent = percent
+                        val clamped = percent.coerceIn(0.0, 99.0)
+                        // القناة لازم تتنادى من الـmain looper: النداء من
+                        // ثريد تاني بيرمي في وقت التشغيل.
+                        mainHandler.post {
+                            events?.success(
+                                mapOf(
+                                    "jobId" to jobId,
+                                    "status" to "processing",
+                                    "stage" to "trim",
+                                    "percent" to clamped,
+                                )
+                            )
+                        }
+                    } catch (_: Throwable) {
+                        // ملف بيتمسح أو سطر ناقص: بنكمّل، مفيش داعي نفشل القص.
+                    }
+                }
+            } finally {
+                // الثريد بيقف مع العملية (أو مع الإلغاء)، والـfinally بتسجّل
+                // آخر نسبة وصلت: لو القص طال والصف وقف في مكان، الرقم ده
+                // بيقول فين بالظبط.
+                PlayTraceNative.mark(
+                    "TRIM_PROGRESS_END",
+                    mapOf(
+                        "jobId" to jobId,
+                        "last" to lastPercent.toInt().toString(),
+                        "alive" to (if (process.isAlive) "1" else "0"),
+                    ),
+                )
+            }
+        }
+        watcher.isDaemon = true
+        watcher.start()
     }
 
     /// مسار جوّه فلتر ffmpeg: النقطتين والشرطة المايلة بيقسموا الخيارات.
@@ -2663,8 +2759,23 @@ class YtdlpPlugin(
         val start = (call.argument<Int>("startSeconds") ?: -1)
         val end = (call.argument<Int>("endSeconds") ?: -1)
         val language = call.argument<String>("language") ?: "und"
+        // رقم الصف اللي في التطبيق: القص الطويل (إعادة ترميز) بيبعت تقدّم
+        // حقيقي على الأحداث بالرقم ده.
+        val trimJobId = call.argument<String>("jobId") ?: ""
+        // قص دقيق مطلوب؟ التطبيق بيطلبه لما يكون في ترجمة هتظهر على المقطع:
+        // النسخ بيبدأ من أقرب keyframe قبل الوقت المطلوب، والكيوات بتتزح على
+        // الوقت المطلوب، فالترجمة كانت بتطلع بدري. الترميز الدقيق مابيقدّيش.
+        val accurate = call.argument<Boolean>("accurate") ?: false
 
-        fun done(ok: Boolean, stage: String, detail: String, path: String = "", mode: String = "-") {
+        fun done(
+            ok: Boolean,
+            stage: String,
+            detail: String,
+            path: String = "",
+            mode: String = "-",
+            durIn: Int = -1,
+            durOut: Int = -1,
+        ) {
             PlayTraceNative.mark(
                 "TRIM_RESULT",
                 mapOf(
@@ -2672,6 +2783,9 @@ class YtdlpPlugin(
                     "lang" to language,
                     "start" to start.toString(),
                     "end" to end.toString(),
+                    "target" to (end - start).toString(),
+                    "dur_in" to durIn.toString(),
+                    "dur_out" to durOut.toString(),
                     "mode" to mode,
                     "err" to stage,
                     "detail" to detail.take(900),
@@ -2684,6 +2798,9 @@ class YtdlpPlugin(
                     "detail" to detail.take(1500),
                     "linkLib" to (Regex("library \"([^\"]+)\"").find(detail)?.groupValues?.get(1) ?: "-"),
                     "mode" to mode,
+                    "durIn" to durIn.toString(),
+                    "durOut" to durOut.toString(),
+                    "target" to (end - start).toString(),
                     "videoPath" to path,
                 ),
             )
@@ -2716,20 +2833,39 @@ class YtdlpPlugin(
                     done(false, "no_ffmpeg", "-")
                     return@execute
                 }
-                val duration = (end - start).coerceAtLeast(1)
+                // النهاية ممكن تكون بعد آخر الفيديو. المقارنة بعد القص لازم
+                // تكون مع الطول اللي ممكن يطلع فعلًا، مش مع الطلب الخام، وإلا
+                // مقطع سليم بيترفض كأنه غلط.
+                val sourceSeconds = probeDurationSeconds(input)
+                val effectiveEnd =
+                    if (sourceSeconds != null && sourceSeconds > start) {
+                        minOf(end, sourceSeconds)
+                    } else {
+                        end
+                    }
+                val duration = (effectiveEnd - start).coerceAtLeast(1)
                 val logFile = File(work, "ffmpeg-trim.log")
                 val libPath = ffmpegLibraryPath()
 
                 fun attempt(args: List<String>, out: File): Pair<Boolean, String> {
                     if (out.exists()) out.delete()
                     val started = System.currentTimeMillis()
+                    // ffmpeg بيكتب تقدّمه في ملف، والقارئ تحت بيحوّله لنسبة
+                    // على الصف. الملف جوّه مجلد العمل فبيتشال معاه.
+                    val progressFile = File(work, "progress.txt")
+                    if (progressFile.exists()) progressFile.delete()
                     val run = startFfmpeg(
-                        args,
+                        args + listOf(
+                            "-progress",
+                            progressFile.absolutePath,
+                            "-nostats",
+                        ),
                         logFile,
                         mapOf("LD_LIBRARY_PATH" to libPath),
                     )
                     val process = run.process
                         ?: return false to ("exec: " + run.error)
+                    watchTrimProgress(progressFile, process, trimJobId, duration)
                     val finished = process.waitFor(180, java.util.concurrent.TimeUnit.SECONDS)
                     if (!finished) {
                         process.destroyForcibly()
@@ -2753,11 +2889,25 @@ class YtdlpPlugin(
                     "-movflags", "+faststart",
                     copyOut.absolutePath,
                 )
-                var (ok, info) = attempt(copyArgs, copyOut)
                 var mode = "copy"
                 var output = copyOut
+                var ok = false
+                var info = "-"
+                if (accurate) {
+                    // ترجمة هتظهر على المقطع: سيب النسخ وروح على الترميز
+                    // الدقيق من الأول، عشان بداية المقطع تطابق الوقت المطلوب
+                    // والكيوات ماتطلعش بدري.
+                    mode = "accurate"
+                } else {
+                    val copied = attempt(copyArgs, copyOut)
+                    ok = copied.first
+                    info = copied.second
+                }
                 // ٢) النسخ طلع ملف مقطوع أو فاضي: إعادة ترميز دقيقة.
-                if (!ok || !durationLooksRight(output, duration)) {
+                // النسخ بيبدأ من أقرب keyframe قبله، فالملف ممكن يطلع أطول
+                // من المطلوب بشوية (أو أقصر). التسامح هنا ٣ ثواني في
+                // الاتجاهين؛ برّاها إعادة ترميز دقيقة بدل مقطع غلط.
+                if (!ok || !durationLooksRight(output, duration, COPY_TOLERANCE_SECONDS)) {
                     val encodeOut = File(work, "encode.mp4")
                     val encodeArgs = listOf(
                         "-y",
@@ -2781,6 +2931,45 @@ class YtdlpPlugin(
                     ok = true
                     output = encodeOut
                     info = second.second
+                    // إعادة الترميز بتبدأ من غير محاذاة على keyframe، فالمفروض
+                    // تطابق المطلوب. الفرق الصغير بيتسجّل، والكبير (أكتر من
+                    // ٢ ثانية أو ١٥٪ من الطول) بيفشل القص: مقطع بطول غلط
+                    // أسوأ من رسالة خطأ، ومدة صفر أو مفيش مدة أسوأ من الاتنين.
+                    val encoded = probeDurationSeconds(encodeOut)
+                    val drift = encoded?.let { kotlin.math.abs(it - duration) } ?: -1
+                    // العتبة: clamp(max(1s، 5٪ من المطلوب)، 1s، 5s). الانحراف
+                    // اللي بيعدي نص ثانية بيتسجّل تحذير، واللي بيعدي العتبة
+                    // بيفشل القص.
+                    val allowed = maxOf(1, duration * 5 / 100).coerceIn(1, 5)
+                    PlayTraceNative.mark(
+                        "TRIM_DURATION",
+                        mapOf(
+                            "mode" to "encode",
+                            "target" to duration.toString(),
+                            "actual" to (encoded?.toString() ?: "-"),
+                            "drift" to drift.toString(),
+                            "allowed" to allowed.toString(),
+                        ),
+                    )
+                    if (encoded == null || encoded <= 0) {
+                        done(false, "duration_missing", info, mode = mode)
+                        return@execute
+                    }
+                    if (drift in 1..allowed) {
+                        PlayTraceNative.mark(
+                            "TRIM_DRIFT_WARN",
+                            mapOf("drift" to drift.toString(), "allowed" to allowed.toString()),
+                        )
+                    }
+                    if (drift > allowed) {
+                        done(
+                            false,
+                            "duration_off",
+                            "actual=$encoded target=$duration allowed=$allowed",
+                            mode = mode,
+                        )
+                        return@execute
+                    }
                 }
                 if (!ok) {
                     done(false, "ffmpeg_failed", info, mode = mode)
@@ -2815,7 +3004,19 @@ class YtdlpPlugin(
                     val renamed = renameRow(newUri, File(videoPath).name)
                     if (!renamed.isNullOrEmpty()) finalVideo = File(renamed)
                 }
-                done(true, "-", finalVideo.name + " " + info, finalVideo.absolutePath, mode)
+                // المدد اللي بيقارنها التقرير: طول الأصل، وطول المقطع الناتج،
+                // والمطلوب. من غيرها «القص نجح» كانت بتتقال على ملف كامل.
+                val durIn = probeDurationSeconds(input)
+                val durOut = probeDurationSeconds(finalVideo)
+                done(
+                    true,
+                    "-",
+                    finalVideo.name + " " + info,
+                    finalVideo.absolutePath,
+                    mode,
+                    durIn ?: -1,
+                    durOut ?: -1,
+                )
             } catch (t: Throwable) {
                 done(false, "exception", describeThrowable(t))
             } finally {
@@ -2827,14 +3028,21 @@ class YtdlpPlugin(
         }
     }
 
-    /// مدة الملف المقطوع قريبة من المطلوب؟ النسخ على حدود مش keyframe
-    /// بيرجّع ملف أقصر/أطول بشكل واضح، وساعتها بنعيد الترميز بدل ما نسيب
-    /// المستخدم بمقطع غلط.
-    private fun durationLooksRight(file: File, expectedSeconds: Int): Boolean {
-        val actual = probeDurationSeconds(file) ?: return true
-        val diff = kotlin.math.abs(actual - expectedSeconds)
-        return diff <= (expectedSeconds / 4).coerceAtLeast(2)
-    }
+    /// مدة الملف المقطوع قريبة من المطلوب؟
+    ///
+    /// النسخ على حدود مش keyframe بيرجّع ملف أطول أو أقصر بشكل واضح، وساعتها
+    /// بنعيد الترميز بدل ما نسيب المستخدم بمقطع غلط. التسامح ثابت بالثواني
+    /// (مش نسبة من الطول): القص ثانيتين كان بيتسامح فيه ٢ ثانية، والقص
+    /// دقيقة كان بيتسامح فيه ١٥ — وده كان بيخلّي مقطع غلط يعدّي.
+    private fun durationLooksRight(
+        file: File,
+        expectedSeconds: Int,
+        toleranceSeconds: Int,
+    ): Boolean = TrimProgress.durationLooksRight(
+        probeDurationSeconds(file),
+        expectedSeconds,
+        toleranceSeconds,
+    )
 
     /// مدة الملف بالثواني من ffprobe (المحزوم في نفس الحزمة).
     private fun probeDurationSeconds(file: File): Int? {
@@ -5833,7 +6041,9 @@ class YtdlpPlugin(
                 } catch (_: Throwable) {
                 }
             }
-            val first = out.lineSequence().firstOrNull()?.take(60) ?: "-"
+            // ٦٠ حرف كانوا بيقفوا عند نص المسار في سطر CANNOT LINK EXECUTABLE،
+            // والمكتبة اللي ناقصة بتيجي بعد المسار. السطر ده هو اللي بيحل المشكلة.
+            val first = out.lineSequence().firstOrNull()?.take(400) ?: "-"
             "FFMPEG_EXEC ok=" + (if (code == 0) "1" else "0") +
                 " code=" + code + " out=" + first.replace('\n', ' ') + "\n"
         } catch (t: Throwable) {
@@ -5902,6 +6112,11 @@ class YtdlpPlugin(
             val nativeTrace = PlayTraceNative.text()
             if (nativeTrace.isNotEmpty()) {
                 append("--- play trace (native clock) ---\n").append(nativeTrace).append('\n')
+                // صفر هنا معناه إن الأثر الأصلي مش واصل خالص (setPlayTraceId
+                // وmark)، مش إن الساعة الأصلية غلط.
+                append("(native marks: ").append(PlayTraceNative.nativeCount())
+                    .append(", total lines: ").append(nativeTrace.lines().size)
+                    .append(")\n")
             }
         }
         result.success(writeDiagnosticNamed("safi-diagnostic-" + stamp + ".txt", text))

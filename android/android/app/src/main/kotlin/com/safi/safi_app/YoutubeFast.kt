@@ -154,8 +154,28 @@ internal class YoutubeFast(
         try {
             val code = connection.responseCode
             if (code == 403 || code == 410) throw Fallback("http_" + code)
+            // ٤١٦: المقطع المطلوب بره حدود الملف. إعادة المحاولة بنفس
+            // الطلب بتفشل تاني، فبنروح للمحرك بدل ما نلف في حلقة.
+            if (code == 416) throw Fallback("range_416")
             if (code == 200 && start > 0L) throw Fallback("no_range")
             if (code != 200 && code != 206) throw Fallback("http_" + code)
+            // ٢٠٦ من غير Content-Range مطابق معناه إن السيرفر بيرد بحاجة
+            // تانية غير اللي طلبناه. الكتابة في المكان الغلط بتخرّب الملف
+            // كله بصمت، فبنرفض بدل ما نكتب.
+            if (code == 206 &&
+                !HttpRange.startsAt(connection.getHeaderField("Content-Range"), start)
+            ) {
+                throw Fallback("bad_range")
+            }
+            // رد مضغوط معناه إن البايتات اللي بتتكتب مش هي الميديا: الهيدر
+            // بيعوز فك ضغط قبل الكتابة، وملف .mp4 مضغوط بيفضل تالف. بنرفض
+            // بدل ما نكتب بايتات مضغوطة في الملف.
+            val encoding = (connection.contentEncoding ?: "").lowercase()
+            if (encoding.contains("gzip") || encoding.contains("br") ||
+                encoding.contains("deflate")
+            ) {
+                throw Fallback("encoded_" + encoding)
+            }
             val offset = if (code == 200) 0L else start
             RandomAccessFile(part.file, "rw").use { file ->
                 file.seek(offset)
@@ -200,8 +220,7 @@ internal class YoutubeFast(
             ) {
                 throw Fallback("not_media")
             }
-            val range = connection.getHeaderField("Content-Range") ?: ""
-            val total = range.substringAfterLast('/', "").trim().toLongOrNull() ?: 0L
+            val total = HttpRange.totalOf(connection.getHeaderField("Content-Range")) ?: 0L
             if (total <= 0L) throw Fallback("no_length")
             return total
         } finally {
@@ -226,6 +245,9 @@ internal class YoutubeFast(
         connection.setRequestProperty("Range", range)
         if (userAgent.isNotBlank()) connection.setRequestProperty("User-Agent", userAgent)
         connection.setRequestProperty("Accept", "*/*")
+        // ضغط الرد بيكسر الملف: بنطلب بايتات زي ما هي، والحراسة فوق بترفض
+        // أي رد مضغوط رغم الطلب ده.
+        connection.setRequestProperty("Accept-Encoding", "identity")
         connection.setRequestProperty("Accept-Language", "en-US,en;q=0.9")
         connection.setRequestProperty("Referer", "https://www.youtube.com/")
         connection.setRequestProperty("Origin", "https://www.youtube.com")

@@ -4,6 +4,7 @@ import '../format_utils.dart';
 import '../models/models.dart';
 import '../services/download_counts.dart';
 import '../services/media_deleter.dart';
+import '../services/title_clean.dart';
 import '../services/ytdlp_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/download_row.dart';
@@ -20,7 +21,6 @@ class DownloadsScreen extends StatefulWidget {
     required this.onOpenSubtitle,
     this.onOverrideNetwork,
     required this.onOpenTranscript,
-    required this.onShield,
     required this.onShare,
     required this.onOpenFolder,
     required this.onPause,
@@ -30,7 +30,6 @@ class DownloadsScreen extends StatefulWidget {
     required this.onSubtitle,
     required this.canMoveUp,
     required this.canMoveDown,
-    required this.onOpenTranscriptsFolder,
   });
 
   final SaveFolders folders;
@@ -50,12 +49,10 @@ class DownloadsScreen extends StatefulWidget {
   final ValueChanged<DownloadItem> onOpenTranscript;
 
   /// الدرع: تسليم الملف للتطبيق المساعد. مابيتعرضش على كارت نص.
-  final ValueChanged<DownloadItem> onShield;
   final ValueChanged<DownloadItem> onShare;
   final ValueChanged<DownloadItem> onOpenFolder;
 
   /// فتح مجلد الترجمات (Documents/Safi/الترجمات) على طول.
-  final VoidCallback onOpenTranscriptsFolder;
   final ValueChanged<DownloadItem> onPause;
   final ValueChanged<DownloadItem> onResume;
   final ValueChanged<DownloadItem> onMoveUp;
@@ -210,29 +207,6 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                   )
                 else
                   const Spacer(),
-                // فتح مجلد الترجمات من غير ما تدوّر على ملف: مكانه ثابت
-                // ومكتوب في السطر ده.
-                TextButton.icon(
-                  key: const ValueKey<String>('open-transcripts-folder'),
-                  onPressed: widget.onOpenTranscriptsFolder,
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                    minimumSize: const Size(0, 28),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    textStyle: const TextStyle(
-                      fontFamily: 'Noto Sans Arabic',
-                      fontFamilyFallback: kFontFallback,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  icon: const Icon(
-                    Icons.folder_special_rounded,
-                    size: 15,
-                    color: SafiColors.gold,
-                  ),
-                  label: const Text('الترجمات'),
-                ),
               ],
             ),
           ),
@@ -386,7 +360,6 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                               ? null
                               : () => widget.onOverrideNetwork!(item),
                           onOpenTranscript: () => widget.onOpenTranscript(item),
-                          onShield: () => widget.onShield(item),
                           onShare: () => widget.onShare(item),
                           onOpenFolder: () => widget.onOpenFolder(item),
                           onPause: () => widget.onPause(item),
@@ -545,7 +518,8 @@ class _DetailsSheet extends StatelessWidget {
               Row(
                 children: [
                   Expanded(
-                    child: Text(item.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: SafiText.cardTitle),
+                    // نفس سبب كارت التنزيل: العنوان الخام فيه عدّادات فيسبوك.
+                    child: Text(displayTitle(item.title), maxLines: 2, overflow: TextOverflow.ellipsis, style: SafiText.cardTitle),
                   ),
                   const SizedBox(width: 10),
                   Container(

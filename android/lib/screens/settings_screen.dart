@@ -2,12 +2,10 @@ import 'package:flutter/material.dart';
 
 import '../build_flags.dart';
 import '../format_utils.dart';
-import '../models/shield_settings.dart';
 import '../services/update_service.dart';
 import '../services/ytdlp_service.dart';
 import '../widgets/contact_sheet.dart';
 import '../widgets/credit_banner.dart';
-import '../widgets/shield_settings_section.dart';
 import '../theme/app_theme.dart';
 import 'privacy_screen.dart';
 
@@ -20,8 +18,6 @@ class SettingsScreen extends StatelessWidget {
 
     required this.clipboardDetection,
     required this.onClipboardDetection,
-    required this.shield,
-    required this.onShield,
     required this.onWifiOnly,
     this.onDownloadSettings,
     required this.onDefaultQuality,
@@ -53,9 +49,6 @@ class SettingsScreen extends StatelessWidget {
   final bool clipboardDetection;
   final ValueChanged<bool> onClipboardDetection;
 
-  /// درع صافي: المفتاح والـPIN (shield_settings_section.dart).
-  final ShieldSettings shield;
-  final Future<void> Function(ShieldSettings settings) onShield;
   final ValueChanged<bool> onWifiOnly;
 
   /// فتح شاشة «إعدادات التنزيل» (المسار، التزامن، السرعة، بيانات الهاتف).
@@ -95,39 +88,6 @@ class SettingsScreen extends StatelessWidget {
   final double? updateProgress;
   final Future<void> Function() onInstallUpdate;
 
-  void _showFolder(BuildContext context) {
-    showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: const Color(0xFF14110A),
-        title: const Text('مكان الملفات', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('فيديو: ${folders.video}',
-                style: const TextStyle(fontSize: 13, color: SafiColors.gold), textDirection: TextDirection.ltr),
-            const SizedBox(height: 4),
-            Text('صوت: ${folders.audio}',
-                style: const TextStyle(fontSize: 13, color: SafiColors.gold), textDirection: TextDirection.ltr),
-            const SizedBox(height: 10),
-            const Text(
-              'الفيديو بيروح Movies/Safi وبيظهر في الجاليري، والصوت بيروح Music/Safi '
-              'وبيظهر في تطبيق الموسيقى وفي تطبيق الملفات. '
-              'التطبيقات ممنوعة من الكتابة في أي مجلد عشوائي، فالمكانين دول هما المسموح بيهم.',
-              style: TextStyle(fontSize: 11.5, height: 1.7, color: SafiColors.muted),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('تمام'),
-          ),
-        ],
-      ),
-    );
-  }
 
   void _pickQuality(BuildContext context) {
     const options = ['1080p', '720p', '480p', '360p'];
@@ -215,18 +175,10 @@ class SettingsScreen extends StatelessWidget {
         _Group(
           title: 'التنزيل',
           children: [
+            // الجودة دي بتحدد الجودة اللي شيت التنزيل بيفتح عليها، مش
+            // التشغيل: المشغّل مابيختارش جودة، بيلعب اللي السيرفر يديه.
             _ValueRow(
-              label: 'مجلد الفيديو',
-              value: folders.video,
-              onTap: () => _showFolder(context),
-            ),
-            _ValueRow(
-              label: 'مجلد الصوت',
-              value: folders.audio,
-              onTap: () => _showFolder(context),
-            ),
-            _ValueRow(
-              label: 'الجودة الافتراضية',
+              label: 'جودة التنزيل الافتراضية',
               value: defaultQuality,
               onTap: () => _pickQuality(context),
             ),
@@ -245,7 +197,6 @@ class SettingsScreen extends StatelessWidget {
             ),
           ],
         ),
-        ShieldSettingsSection(settings: shield, onChanged: onShield),
         _Group(
           title: 'السجل',
           children: [

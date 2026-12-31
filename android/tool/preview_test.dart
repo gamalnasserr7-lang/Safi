@@ -20,7 +20,6 @@ import 'package:safi_app/screens/download_settings_screen.dart';
 import 'package:safi_app/screens/player_screen.dart';
 import 'package:safi_app/screens/transcript_screen.dart';
 import 'package:safi_app/models/download_settings.dart';
-import 'package:safi_app/services/shield_filter.dart';
 import 'package:safi_app/services/suggest_service.dart';
 import 'package:safi_app/services/subtitles.dart';
 import 'package:safi_app/services/transcript.dart';
@@ -29,8 +28,8 @@ import 'package:safi_app/theme/app_theme.dart';
 import 'package:safi_app/widgets/download_row.dart';
 import 'package:safi_app/services/player_logic.dart';
 import 'package:safi_app/widgets/format_sheet.dart';
+import 'package:safi_app/widgets/playlist_sheet.dart';
 import 'package:safi_app/widgets/search_field.dart';
-import 'package:safi_app/widgets/shield_blocked_view.dart';
 
 /// ثيم التطبيق نفسه، وبس بنضيف عيلة احتياطية للخط: خط التطبيق عربي،
 /// والأرقام واللاتيني بيتاخدوا من Roboto. على الجهاز النظام بيعمل ده لوحده،
@@ -176,7 +175,6 @@ DownloadItem card(String id, String title, DownloadPhase phase,
       percent: percent,
       savedPath: '/storage/emulated/0/Movies/Safi/$id.mp4',
       expectedBytes: 12400000,
-      isTextOnly: textOnly,
       transcriptPath: textOnly ? 'content://media/$id.txt' : null,
       subtitlePath: id == 'c1' ? '/storage/emulated/0/Movies/Safi/c1.ar.srt' : null,
     );
@@ -229,7 +227,68 @@ Future<void> pumpSheet(WidgetTester tester) async {
                         {embedSubtitle = false,
                         hardSubtitle = false,
                         transcript = true}) {},
-                    onStartTextOnly: (_) async {},
+                  ),
+                  child: const Text('open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.tap(find.text('open'));
+  await tester.pump(const Duration(milliseconds: 300));
+  await tester.pump(const Duration(milliseconds: 300));
+}
+
+/// قايمة تشغيل للتجربة: عناوين عربية ومدد مختلفة، زي اللي في الشيت الحقيقي.
+PlaylistInfo _playlistPreview() => PlaylistInfo(
+  title: 'قايمة تشغيل',
+  items: <PlaylistItem>[
+    for (var i = 1; i <= 6; i++)
+      PlaylistItem(
+        id: 'pl$i',
+        title: 'حلقة $i — ازاي تذاكر صح من غير ما تتعب',
+        url: 'https://www.youtube.com/watch?v=pl$i',
+        durationSeconds: 600 + i * 97,
+      ),
+  ],
+);
+
+/// شيت القايمة: نفس إعداد التطبيق (عربي + rtl على مستوى MaterialApp).
+Future<void> pumpPlaylistSheet(WidgetTester tester) async {
+  tester.view.physicalSize = phone;
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(
+    RepaintBoundary(
+      key: shotKey,
+      child: MaterialApp(
+        theme: previewTheme(),
+        debugShowCheckedModeBanner: false,
+        locale: const Locale('ar'),
+        supportedLocales: const <Locale>[Locale('ar'), Locale('en')],
+        localizationsDelegates: const <LocalizationsDelegate<dynamic>>[
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
+        builder: (context, child) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: child ?? const SizedBox.shrink(),
+        ),
+        home: Scaffold(
+          backgroundColor: SafiColors.background,
+          body: SafiBackground(
+            child: Center(
+              child: Opacity(
+                opacity: 0,
+                child: TextButton(
+                  onPressed: () => showPlaylistSheet(
+                    context: tester.element(find.byType(Scaffold)),
+                    playlist: _playlistPreview(),
+                    onNext: (_) {},
                   ),
                   child: const Text('open'),
                 ),
@@ -339,7 +398,6 @@ void main() {
             isLocal: true,
             subtitles: const <SubtitleTrack>[],
             quality: '1080p',
-            onShield: (_) {},
           ),
         ),
       ),
@@ -351,23 +409,152 @@ void main() {
     await savePng(tester, '04_player_toolbar');
   });
 
-  testWidgets('اتق الله screen', (tester) async {
-    await shoot(
-      tester,
-      '05_shield_reminder',
-      Scaffold(
-        backgroundColor: SafiColors.background,
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: ShieldBlockedView(
-              reason: ShieldReason.term,
-              onBack: () {},
+
+  // المشغّل بعد إعادة التصميم: فيديو وهمي (مش ملف حقيقي) عشان الشكل
+  // يتشاف بالظبط زي ما هيطلع على الجهاز.
+  Widget playerFrame({int seconds = 0, bool playing = false}) => PlayerView(
+        title: 'حلقة ١٢ — ازاي تذاكر صح',
+        quality: '1080p',
+        ready: true,
+        position: const Duration(minutes: 3, seconds: 21),
+        duration: const Duration(minutes: 12, seconds: 34),
+        // واقف: الشريط بيظهر دايمًا، فالصورة بتوري التصميم كامل.
+        playing: playing,
+        cueText: 'الترجمة لازم تفضل ظاهرة والشريط مخفي.',
+        hasTracks: true,
+        trackLabel: 'عربي',
+        tapSeekSeconds: seconds,
+        onTapSeekSeconds: (_) {},
+        onPlayPause: () {},
+        onSeek: (_) {},
+        onPickTracks: () {},
+        onRetryTrack: () {},
+        onClose: () {},
+        onSpeed: () {},
+        onRepeat: () {},
+        onMute: () {},
+        onFit: () {},
+        onPrev: () {},
+        onNext: () {},
+        onQueue: () {},
+        queueLength: 3,
+        onPip: () {},
+        onBackgroundAudio: () {},
+        video: Container(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              colors: <Color>[Color(0xFF1B2436), Color(0xFF0A0E16)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
             ),
+          ),
+        ),
+      );
+
+  testWidgets('player redesign', (tester) async {
+    tester.view.physicalSize = phone;
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: shotKey,
+        child: MaterialApp(
+          theme: previewTheme(),
+          debugShowCheckedModeBanner: false,
+          locale: const Locale('ar'),
+          supportedLocales: const <Locale>[Locale('ar'), Locale('en')],
+          localizationsDelegates: const <LocalizationsDelegate<dynamic>>[
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          builder: (context, child) => Directionality(
+            textDirection: TextDirection.rtl,
+            child: child ?? const SizedBox.shrink(),
+          ),
+          home: Scaffold(
+            backgroundColor: const Color(0xFF0A0E16),
+            body: playerFrame(),
           ),
         ),
       ),
     );
+    await tester.pump(const Duration(milliseconds: 200));
+    await savePng(tester, '14_player_redesign');
+  });
+
+  testWidgets('player redesign - 360dp large text', (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: shotKey,
+        child: MaterialApp(
+          theme: previewTheme(),
+          debugShowCheckedModeBanner: false,
+          locale: const Locale('ar'),
+          supportedLocales: const <Locale>[Locale('ar'), Locale('en')],
+          localizationsDelegates: const <LocalizationsDelegate<dynamic>>[
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          builder: (context, child) => Directionality(
+            textDirection: TextDirection.rtl,
+            child: child ?? const SizedBox.shrink(),
+          ),
+          home: Scaffold(
+            backgroundColor: const Color(0xFF0A0E16),
+            body: playerFrame(),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+    await savePng(tester, '15_player_redesign_360');
+  });
+
+  testWidgets('player redesign - caption with the bar hidden', (tester) async {
+    tester.view.physicalSize = phone;
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: shotKey,
+        child: MaterialApp(
+          theme: previewTheme(),
+          debugShowCheckedModeBanner: false,
+          locale: const Locale('ar'),
+          supportedLocales: const <Locale>[Locale('ar'), Locale('en')],
+          localizationsDelegates: const <LocalizationsDelegate<dynamic>>[
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          builder: (context, child) => Directionality(
+            textDirection: TextDirection.rtl,
+            child: child ?? const SizedBox.shrink(),
+          ),
+          home: Scaffold(
+            backgroundColor: const Color(0xFF0A0E16),
+            body: playerFrame(playing: true),
+          ),
+        ),
+      ),
+    );
+    // شغّال: الشريط بيختفي لوحده بعد ٣ ثواني، والترجمة بتنزل تحت معاه.
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(milliseconds: 400));
+    await savePng(tester, '16_player_caption_hidden');
+  });
+
+  testWidgets('playlist sheet - bulk download button', (tester) async {
+    await pumpPlaylistSheet(tester);
+    await savePng(tester, '17_playlist_sheet');
   });
 
   testWidgets('search suggestions', (tester) async {
@@ -477,7 +664,6 @@ void main() {
               onPickTracks: () {},
               onRetryTrack: () {},
               onClose: () {},
-              onShield: (_) {},
               speed: 1,
               onSpeed: () {},
               repeat: PlayerRepeat.all,
@@ -561,7 +747,6 @@ void main() {
               onPickTracks: () {},
               onRetryTrack: () {},
               onClose: () {},
-              onShield: (_) {},
               speed: 1,
               onSpeed: () {},
               repeat: PlayerRepeat.all,
@@ -583,6 +768,148 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     await tester.pump(const Duration(milliseconds: 200));
     await savePng(tester, '12_player_overlay_large');
+  });
+
+  // 360dp في الوضع الأفقي مع خط ١.٦ وترجمة طويلة: المساحة الضيقة اللي
+  // العمود ممكن يفيض فيها. الشريط واقف (playing: false) عشان يظهر.
+  testWidgets('player 360dp landscape - long caption at 1.6 text', (tester) async {
+    tester.view.physicalSize = const Size(780, 360);
+    tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: shotKey,
+        child: MaterialApp(
+          theme: previewTheme(),
+          debugShowCheckedModeBanner: false,
+          locale: const Locale('ar'),
+          supportedLocales: const <Locale>[Locale('ar'), Locale('en')],
+          localizationsDelegates: const <LocalizationsDelegate<dynamic>>[
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          builder: (context, child) => Directionality(
+            textDirection: TextDirection.rtl,
+            child: child ?? const SizedBox.shrink(),
+          ),
+          home: Scaffold(
+            backgroundColor: Colors.black,
+            body: PlayerView(
+              title: 'حلقة ١٢ — ازاي تذاكر صح',
+              quality: '1080p',
+              ready: true,
+              position: const Duration(minutes: 3, seconds: 21),
+              duration: const Duration(minutes: 12, seconds: 34),
+              playing: false,
+              tapSeekSeconds: 10,
+              onTapSeekSeconds: (_) {},
+              cueText: 'الترجمة لازم تفضل ظاهرة والشريط مخفي، ولو السطر طال '
+                  'أكتر من سطرين بيتقطع بنقط بدل ما يغطي الصورة كلها.',
+              hasTracks: true,
+              trackLabel: 'عربي',
+              onPlayPause: () {},
+              onSeek: (_) {},
+              onPickTracks: () {},
+              onRetryTrack: () {},
+              onClose: () {},
+              onSpeed: () {},
+              onRepeat: () {},
+              onMute: () {},
+              onFit: () {},
+              onPrev: () {},
+              onNext: () {},
+              onQueue: () {},
+              queueLength: 3,
+              onPip: () {},
+              onBackgroundAudio: () {},
+              video: const ColoredBox(color: Color(0xFF141821)),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(milliseconds: 200));
+    await savePng(tester, '18_player_360_landscape_large');
+  });
+
+  // عرض ٣٦٠ مع ترجمة طويلة: سطرين وبس، والباقي نقط. من غير الحد ده
+  // العمود كان بيكبر لحد ما يغطي الصورة.
+  testWidgets('player 360 wide - long caption clamps', (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: shotKey,
+        child: MaterialApp(
+          theme: previewTheme(),
+          debugShowCheckedModeBanner: false,
+          locale: const Locale('ar'),
+          supportedLocales: const <Locale>[Locale('ar'), Locale('en')],
+          localizationsDelegates: const <LocalizationsDelegate<dynamic>>[
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          builder: (context, child) => Directionality(
+            textDirection: TextDirection.rtl,
+            child: child ?? const SizedBox.shrink(),
+          ),
+          // شريط إيماءات أسفل الشاشة: ٢٤ نقطة، زي ما بيحصل على الجهاز.
+          home: Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                padding: const EdgeInsets.only(bottom: 24),
+                viewPadding: const EdgeInsets.only(bottom: 24),
+              ),
+              child: Scaffold(
+            backgroundColor: Colors.black,
+            body: PlayerView(
+              title: 'حلقة ١٢ — ازاي تذاكر صح',
+              quality: '1080p',
+              ready: true,
+              position: const Duration(minutes: 3, seconds: 21),
+              duration: const Duration(minutes: 12, seconds: 34),
+              playing: false,
+              tapSeekSeconds: 10,
+              onTapSeekSeconds: (_) {},
+              cueText: 'الترجمة لازم تفضل ظاهرة والشريط مخفي، ولو السطر طال '
+                  'أكتر من سطرين بيتقطع بنقط بدل ما يغطي الصورة كلها، '
+                  'والكلام الزيادة مش بيزق الأدوات ولا بيطلع برا الشاشة.',
+              hasTracks: true,
+              trackLabel: 'عربي',
+              onPlayPause: () {},
+              onSeek: (_) {},
+              onPickTracks: () {},
+              onRetryTrack: () {},
+              onClose: () {},
+              onSpeed: () {},
+              onRepeat: () {},
+              onMute: () {},
+              onFit: () {},
+              onPrev: () {},
+              onNext: () {},
+              onQueue: () {},
+              queueLength: 3,
+              onPip: () {},
+              onBackgroundAudio: () {},
+              video: const ColoredBox(color: Color(0xFF141821)),
+            ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(milliseconds: 200));
+    await savePng(tester, '19_player_360_long_caption');
   });
 }
 

@@ -24,6 +24,9 @@ object PlayTraceNative {
     private var startNs: Long = 0L
     private val lines = ArrayList<String>()
     private var dropped = 0
+    /// عدد السطور اللي كتبها الجانب الأصلي (مش السطور اللي جت من Dart).
+    /// بيتطبع في التقرير عشان يبان فورًا لو الأثر الأصلي مش واصل أصلًا.
+    private var nativeLines = 0
 
     /** بيبدأ أثر جديد بنفس المعرّف اللي Dart بعته. */
     fun begin(id: String) {
@@ -80,6 +83,9 @@ object PlayTraceNative {
         }
     }
 
+    /// كام سطر أصلي في الأثر؟ صفر معناه إن `setPlayTraceId`/`mark` ماوصلوش.
+    fun nativeCount(): Int = synchronized(lock) { nativeLines }
+
     fun text(): String = synchronized(lock) {
         val body = lines.joinToString("\n")
         if (dropped == 0) body else body + "\n(truncated: " + dropped + " more lines)"
@@ -89,6 +95,7 @@ object PlayTraceNative {
         synchronized(lock) {
             lines.clear()
             dropped = 0
+            nativeLines = 0
             traceId = "-"
             startNs = 0L
         }
@@ -112,6 +119,7 @@ object PlayTraceNative {
             builder.append(' ').append(sanitize(key)).append('=').append(sanitize(value))
         }
         lines.add(builder.toString())
+        nativeLines++
     }
 
     /** مسافة أو = في القيمة بتكسر الصيغة، فبتتحوّل لـ_ */

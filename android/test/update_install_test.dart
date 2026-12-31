@@ -4,7 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:safi_app/screens/settings_screen.dart';
 import 'package:safi_app/services/update_service.dart';
 import 'package:safi_app/services/ytdlp_service.dart';
-import 'package:safi_app/models/shield_settings.dart';
 
 const UpdateInfo _info = UpdateInfo(
   versionCode: 54,
@@ -25,8 +24,6 @@ Widget _settings({
           wifiOnly: false,
           defaultQuality: '1080p',
           clipboardDetection: false,
-      shield: const ShieldSettings(),
-      onShield: (_) async {},
           onClipboardDetection: (_) {},
                   onWifiOnly: (_) {},
           onDefaultQuality: (_) {},

@@ -85,13 +85,16 @@ void main() {
       expect(formatSectionTime(3661), '01:01:01');
     });
 
-    test('المقطع السليم بيطلع فلاجين', () {
+    test('المقطع بيطلع علامة داخلية واحدة، مش فلاج للمحرك', () {
       final flags = trimOptions(600, 630);
-      expect(flags.length, 2);
-      expect(flags.first.key, '--download-sections');
-      expect(flags.first.value, '*00:10:00-00:10:30');
-      expect(flags.last.key, '--force-keyframes-at-cuts');
-      expect(flags.last.value, isNull);
+      expect(flags.length, 1);
+      expect(flags.single.key, trimMarkerKey);
+      expect(flags.single.value, '*00:10:00-00:10:30');
+      // مفيش أي فلاج قص بيوصل للمحرك: القص محلي.
+      expect(
+        flags.any((option) => option.key == '--download-sections'),
+        isFalse,
+      );
     });
 
     test('مقطع مقلوب أو فاضي مابيطلعش فلاجز', () {

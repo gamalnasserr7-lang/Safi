@@ -779,10 +779,27 @@ class YtdlpService {
   ///
   /// النسخ بلا إعادة ترميز الأول (mode=copy)، وإعادة ترميز دقيقة لو النسخ
   /// طلع مقطوع (mode=encode).
+  /// مدة الملف بالثواني (ffprobe). null معناها إننا ماعرفناش نقيس.
+  Future<int?> fileDurationSeconds(String path) async {
+    try {
+      return await _channel.invokeMethod<int>('fileDurationSeconds', <String, dynamic>{
+        'path': path,
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<Map<String, String>?> trimVideo({
     required String videoPath,
     required int startSeconds,
     required int endSeconds,
+    String jobId = '',
+    // القص الدقيق: بيتطلب لما يكون في ترجمة هتظهر على المقطع. النسخ على
+    // حدود keyframe بيبدأ قبل الوقت المطلوب بشوية، والكيوات بتتزح على الوقت
+    // المطلوب، فالترجمة كانت بتطلع بدري. إعادة الترميز بتبدأ من المكان
+    // بالظبط، فمفيش فرق يتزح.
+    bool accurate = false,
   }) async {
     if (_demo) return null;
     try {
@@ -790,6 +807,10 @@ class YtdlpService {
         'videoPath': videoPath,
         'startSeconds': startSeconds,
         'endSeconds': endSeconds,
+        'accurate': accurate,
+        // رقم الصف: القص الطويل بيبعت تقدّم حقيقي على الأحداث، والحدث من
+        // غير الرقم ده كان بيضيع.
+        'jobId': jobId,
       });
       if (raw is Map) {
         return <String, String>{

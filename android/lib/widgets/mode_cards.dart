@@ -1,7 +1,7 @@
 /// اختيار الوضع في شيت التنزيل: تلات كروت متراكبة بدل صف تابات.
 ///
 /// كل كارت بيقول بيعمل إيه في سطر، والدوسة بتفتح خيارات الوضع ده. الفيديو
-/// والصوت والنص فقط — نفس الأوضاع اللي كانت في التابات، بمدخل أوضح.
+/// والصوت — نفس الأوضاع اللي كانت في التابات، بمدخل أوضح.
 library;
 
 import 'package:flutter/material.dart';
@@ -9,13 +9,12 @@ import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
 
 /// الأوضاع التلاتة.
-enum DownloadMode { video, audio, text }
+enum DownloadMode { video, audio }
 
 extension DownloadModeLabel on DownloadMode {
   String get title => switch (this) {
         DownloadMode.video => 'فيديو',
         DownloadMode.audio => 'صوت',
-        DownloadMode.text => 'نص فقط',
       };
 
   /// سطر واحد بيقول بيدّي إيه فعلًا.
@@ -24,14 +23,11 @@ extension DownloadModeLabel on DownloadMode {
           'أعلى جودة للصورة، ولو حبيت تقص مقطع أو تظهر الترجمة في الفيديو.',
         DownloadMode.audio =>
           'ملف صوت بس، أخف بكتير، ومعاه ملف الترجمة والنص لو موجودين.',
-        DownloadMode.text =>
-          'النص أو الترجمة كملف، بلا أي فيديو أو صوت على الجهاز.',
       };
 
   IconData get icon => switch (this) {
         DownloadMode.video => Icons.movie_outlined,
         DownloadMode.audio => Icons.music_note_rounded,
-        DownloadMode.text => Icons.article_outlined,
       };
 }
 
@@ -73,7 +69,7 @@ class _ModeCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final accent = mode == DownloadMode.text ? SafiColors.green : SafiColors.gold;
+    final accent = SafiColors.gold;
     return Opacity(
       opacity: busy ? 0.5 : 1,
       child: InkWell(

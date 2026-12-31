@@ -68,6 +68,51 @@ jobs:
             || echo "::warning::build-tools;36.0.0 not installed; Gradle will resolve it from the SDK"
           "$SDKMGR" --sdk_root="$SDK_ROOT" --list_installed | sed -n '1,40p'
 
+      # الـNDK اللي بييجي مع الصورة مش مضمون إنه r28. الافتراضي قبل r28 هو
+      # 4 ك.ب للصفحة، والفلاجز اللي بنمرّرها بتشتغل بس لو الأدوات نفسها
+      # بتفهم 16 ك.ب، ونسخة الـNDK بتغيّر رموز الـC++ اللي librubberband
+      # بيطلبها. فبنسطّبه صريح وبنطبع نسخته.
+      - name: Install NDK r28 or newer
+        id: ndk
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          SDKMGR="$(ls -1 "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | tail -1 || true)"
+          if [ -z "$SDKMGR" ]; then
+            echo "::error::sdkmanager not found under $SDK_ROOT"
+            exit 1
+          fi
+          NDK_DIR=""
+          for pkg in "ndk;28.2.13676358" "ndk;28.1.13356709" "ndk;28.0.13004108"; do
+            echo "trying $pkg"
+            if "$SDKMGR" --sdk_root="$SDK_ROOT" --install "$pkg" > /dev/null 2>&1; then
+              candidate="$SDK_ROOT/ndk/${pkg#ndk;}"
+              if [ -d "$candidate" ]; then NDK_DIR="$candidate"; break; fi
+            fi
+            echo "::warning::$pkg could not be installed, trying the next one"
+          done
+          if [ -z "$NDK_DIR" ]; then
+            NDK_DIR="$(ls -d "$SDK_ROOT"/ndk/* 2>/dev/null | sort -V | tail -1 || true)"
+            echo "::warning::falling back to the NDK already on the image: ${NDK_DIR:-none}"
+          fi
+          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
+            echo "::error::no NDK available; the 16 KB WebP build cannot run"
+            exit 1
+          fi
+          REV="$(sed -n 's/^Pkg.Revision *= *//p' "$NDK_DIR/source.properties" 2>/dev/null | head -1)"
+          MAJOR="${REV%%.*}"
+          echo "NDK: $NDK_DIR (revision ${REV:-unknown})"
+          if [ -z "$REV" ] || [ "${MAJOR:-0}" -lt 28 ]; then
+            echo "::error::NDK ${REV:-unknown} is older than r28; 16 KB page sizes need r28 or newer"
+            exit 1
+          fi
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$NDK_DIR" >> "$GITHUB_ENV"
+          # Gradle بيقرا الرقم ده ويثبّت بيه ndkVersion، عشان البناء والحزم
+          # يستخدموا نفس الـNDK اللي بنى WebP.
+          echo "SAFI_NDK_VERSION=$REV" >> "$GITHUB_ENV"
+          echo "revision=$REV" >> "$GITHUB_OUTPUT"
+
       - name: Set up Flutter (pinned)
         uses: subosito/flutter-action@v2
         with:
@@ -85,6 +130,52 @@ jobs:
 
       - name: Analyze
         run: flutter analyze --no-fatal-infos
+      # الملف التنفيذي لـffmpeg في nativeLibraryDir، وأندرويد ١٠+ بيمنع execve
+      # على حاجة بره المسار ده، واللينكر بيقبل بس مسارات الـnamespace. فقافلة
+      # DT_NEEDED بتتحط في jniLibs عشان تتفك جنبه بنفس الاسم.
+      # المكتبات التلاتة دي جاية من الـAAR بـp_align=0x1000، وأندرويد 15 على
+      # أجهزة بصفحات 16 ك.ب بيرفض تحميلها (upstream #365). بنبنيها من المصدر
+      # هنا بـ0x4000، وسكربت التحضير بيستعملها بدل نسخ الـAAR.
+      # ترقية الـAAR = مراجعة النسخ دي من جديد (الرموز والأسماء).
+      # المخرَج بره app/build عشان `flutter clean` مايمسحهوش، والمفتاح
+      # بيتغيّر مع نسخة WebP ونسخة الـNDK وهاش الهوك، فأي تغيير فيهم بيبني
+      # من جديد بدل ما يستعمل نسخة قديمة.
+      - name: Cache the 16 KB WebP libraries
+        uses: actions/cache@v4
+        with:
+          path: android/android/.webp-16k
+          key: webp-16k-${{ runner.os }}-1.6.0-ndk${{ steps.ndk.outputs.revision }}-${{ hashFiles('scripts/webp_strip_versions.cmake', 'scripts/build_webp_16k.sh') }}
+
+      - name: Build 16 KB aligned WebP libraries
+        run: bash ../scripts/build_webp_16k.sh --if-missing
+
+      # extractNativeLibs=true هو اللي بيخلي المكتبات تتفك على القرص وقت
+      # التثبيت، وuseLegacyPackaging=true هو نفس المعنى من ناحية Gradle.
+      # الاتنين شرط إن ffmpeg يتنفّذ من nativeLibraryDir، فبنفشل لو واحد راح.
+      - name: Assert extractNativeLibs and legacy packaging
+        run: |
+          set -euo pipefail
+          grep -q 'android:extractNativeLibs="true"' android/app/src/main/AndroidManifest.xml
+          grep -q 'useLegacyPackaging = true' android/app/build.gradle.kts
+          echo "extractNativeLibs=true and useLegacyPackaging=true"
+
+      - name: Stage the ffmpeg shared libraries beside the executable
+        run: python3 ../scripts/stage_ffmpeg_jnilibs.py
+
+      # libc++_shared.so: Flutter بيوصل الـC++ استاتيكيًا ومابيشحنهوش دايمًا
+      # (upstream #369)، وتسع مكتبات في القافلة بتطلبه. بيتحط هنا قبل البناء
+      # مش بعده: نسخة الـAAR الأول (لأنها بنفس الـNDK اللي بنى المكتبات)،
+      # وإلا نسخة الـNDK، والاتنين بيتفحصوا 16 ك.ب وتغطية الرموز.
+      - name: Stage libc++_shared.so beside the other libraries
+        run: python3 ../scripts/stage_libcxx.py --ndk "${ANDROID_NDK_HOME:-}"
+
+      # مكتبة مقاطعها مش متوافقة مع صفحات 16 ك.ب بترفض تتحمّل على أندرويد 15
+      # (أجهزة بصفحات 16 ك.ب)، وبالتالي libavcodec كله: القص والدمج والترجمة
+      # بيقفوا على الأجهزة دي. الفحص ده مانع للنشر مش تحذير: البناء بيفشل
+      # وبيطبع كل مكتبة مخالفة، لحد ما الـAAR يتغيّر لنسخة متوافقة.
+      - name: Check 16 KB page alignment of the staged libraries
+        run: python3 ../scripts/stage_ffmpeg_jnilibs.py --check --strict-align
+
       - name: Build release APK
         id: full
         continue-on-error: true
@@ -283,6 +374,81 @@ jobs:
             exit 1
           fi
           echo "### APK signed with the release key ($WANT)" >> "$GITHUB_STEP_SUMMARY"
+
+      # الحزمة نفسها هي الدليل، مش مجلد التحضير: بنفك الـAPK وبنفحص اللي
+      # جوّه. لو libc++_shared.so مش موجود (Flutter بيوصل الـC++ استاتيكيًا
+      # ومابيشحنهوش دايمًا، وupstream #369)، بيتحط من الـNDK ويتعمل بناء
+      # تاني مرة واحدة، وبعدها الرموز بتتطابق مع النسخة اللي اتحطت.
+      - name: Check the native libraries inside the APK
+        if: steps.full.outcome == 'success'
+        run: |
+          set -uo pipefail
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          STAGE=android/app/build/ffmpeg-jnilibs
+          for attempt in 1 2; do
+            python3 ../scripts/check_apk_native.py "$APK" \
+              --ndk "${ANDROID_NDK_HOME:-}" --stage-dir "$STAGE"
+            rc=$?
+            if [ "$rc" = 0 ]; then
+              echo "native libraries in the APK: OK"
+              break
+            fi
+            if [ "$rc" = 3 ] && [ "$attempt" = 1 ]; then
+              echo "::warning title=libc++_shared::it is missing from the APK; staging it from the NDK and rebuilding once"
+              flutter build apk --release --target-platform android-arm64 \
+                --build-number=${{ github.run_number }}
+              continue
+            fi
+            echo "::error title=native libraries::the APK's native libraries failed the 16 KB / closure / libc++ check"
+            exit 1
+          done
+
+      # الحزمة نفسها هي الدليل: المكتبات لازم تكون جوّه lib/arm64-v8a بالاسم
+      # اللي اللينكر بيدوّر عليه (SONAME)، مش بالاسم غير المرقّم.
+      - name: Verify the ffmpeg libraries are inside the APK
+        run: |
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          for lib in libavdevice61.so libavfilter10.so libavformat61.so libavcodec61.so \
+                     libpostproc58.so libswresample5.so libswscale8.so libavutil59.so \
+                     libcrypto3.so libc++_shared.so libexpat.so.1 libffmpeg_pp.so libffprobe_pp.so; do
+            unzip -l "$APK" | grep -q "lib/arm64-v8a/$lib" || {
+              echo "::error::lib/arm64-v8a/$lib is missing from the APK"; exit 1; }
+          done
+          echo "ffmpeg closure in the APK: $(unzip -l "$APK" | grep -c 'lib/arm64-v8a/') entries under lib/arm64-v8a"
+
+      # فحص الحزمة نفسها: 16 ك.ب. المكتبات غير المضغوطة جوّه الـAPK لازم تكون
+      # متحاذية على 4 بايت للـzip و16 ك.ب للـELF. لو مفيش build-tools 35+،
+      # الفحص بيفشل بدل ما يتخطى بصمت.
+      - name: Verify 16 KB zip alignment of the APK
+        run: |
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          ZIPALIGN="$(ls "$SDK"/build-tools/*/zipalign 2>/dev/null | sort -V | tail -1 || true)"
+          if [ -z "$ZIPALIGN" ]; then
+            echo "::error::zipalign not found (needs Build-Tools 35 or newer)"
+            exit 1
+          fi
+          echo "using $ZIPALIGN"
+          # useLegacyPackaging=true معناها إن المكتبات مضغوطة جوّه الحزمة
+          # وبتتفك وقت التثبيت (ده شرط تشغيل ffmpeg من nativeLibraryDir).
+          # zipalign بيعتبر المدخل المضغوط "OK - compressed"، فمحاذاة الـzip
+          # مش منطبقة عليه؛ اللي بيهم في الحالة دي هو محاذاة الـELF، وهي
+          # متفحوصة في الخطوة اللي فوق. عشان كده بنفشل بس لو فيه سطر عن
+          # مكتبة مش OK، مش لمجرد إن zipalign رجّع كود غير صفر.
+          set +e
+          ZIP_OUT="$("$ZIPALIGN" -c -P 16 -v 4 "$APK" 2>&1)"
+          ZIP_CODE=$?
+          set -e
+          printf '%s\n' "$ZIP_OUT" | tail -40
+          if [ $ZIP_CODE -ne 0 ]; then
+            BAD="$(printf '%s\n' "$ZIP_OUT" | grep -E '\.so' | grep -v '(OK' || true)"
+            if [ -n "$BAD" ]; then
+              echo "::error::the APK failed zipalign -P 16"
+              exit 1
+            fi
+            echo "::warning title=zipalign::the APK is not zip-aligned for uncompressed .so entries; with legacy packaging the libraries are compressed and the ELF alignment check is the one that applies"
+          fi
+          echo "### APK native libraries: ELF 16 KB aligned, zipalign checked" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7

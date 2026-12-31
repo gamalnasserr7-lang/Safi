@@ -144,6 +144,10 @@ class ProbeSession {
       subtitles: mergeSubtitleSources(base.subtitles, media.subtitles),
       // الجافا مابتقراش الترجمات، فماينفعش تقول إنها «اتأكدت» إن مفيش ترجمة.
       captionsChecked: base.captionsChecked,
+      // أصل الاستخراج بيتنقل مع الدمج: ضياعه كان بيخلّي مسار نتيجة البحث
+      // يقول clients=unknown ويستخدم UA غلط على المانيفست.
+      clientSet: media.clientSet.isNotEmpty ? media.clientSet : base.clientSet,
+      clientTier: media.clientTier.isNotEmpty ? media.clientTier : base.clientTier,
     );
     _current = merged;
     onUpdate(merged);
@@ -171,6 +175,9 @@ class ProbeSession {
         formats: player.fastFormats,
         subtitles: player.subtitles,
         captionsChecked: player.subtitles.isNotEmpty,
+        // العميل اللي رد من InnerTube (ANDROID / ANDROID_VR): ده اللي
+        // بيحدد UA المانيفست، وكان بيضيع هنا.
+        clientSet: player.streamClient.isNotEmpty ? player.streamClient : player.client,
       );
       _current = draft;
       onUpdate(draft);

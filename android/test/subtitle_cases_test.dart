@@ -55,7 +55,7 @@ Future<void> _openSheet(
                   mediaNotifier: notifier,
                   videoUrl: videoUrl,
                   transcriptApi: transcriptApi,
-                  onStart: (option, extras, subtitle, {embedSubtitle = false, hardSubtitle = false}) {},
+                  onStart: (option, extras, subtitle, {embedSubtitle = false, hardSubtitle = false, transcript = true}) {},
                 ),
                 child: const Text('افتح'),
               ),
@@ -66,6 +66,10 @@ Future<void> _openSheet(
     ),
   );
   await tester.tap(find.text('افتح'));
+  await tester.pumpAndSettle();
+  // الشيت بقى بيوري الكروت التلاتة الأول، وصفوف الفيديو (ومفتاح الترجمة)
+  // مبتتبنيش غير لما يتختار وضع الفيديو.
+  await tester.tap(find.byKey(const ValueKey<String>('mode-card-video')));
   await tester.pumpAndSettle();
 }
 
@@ -260,7 +264,7 @@ void main() {
     expect(again.subtitleTracks, isEmpty);
   });
 
-  testWidgets('١٦٠ لغة: بيعرض ١٢ وزرار «كل اللغات»', (tester) async {
+  testWidgets('١٦٠ لغة: القايمة المصغّرة عربي وإنجليزي وزرار الإظهار', (tester) async {
     final tracks = <SubtitleTrack>[
       const SubtitleTrack(code: 'ar', name: 'Arabic', auto: true, url: 'https://example.com/ar'),
       const SubtitleTrack(code: 'en', name: 'English', url: 'https://example.com/en'),
@@ -270,16 +274,27 @@ void main() {
     await _openSheet(tester, _media(tracks));
     await _answer(tester);
 
+    // المصغّرة: عربي وإنجليزي بس — مش ١٢ لغة زي الأول.
     expect(find.text('العربية · تلقائي'), findsOneWidget);
     expect(find.text('الإنجليزية'), findsOneWidget);
-    expect(find.text('كل اللغات (160)'), findsOneWidget);
+    expect(find.text('Language 0 · تلقائي'), findsNothing);
+    expect(find.text('إظهار باقي الترجمات'), findsOneWidget);
 
-    await tester.ensureVisible(find.text('كل اللغات (160)'));
+    await tester.ensureVisible(find.text('إظهار باقي الترجمات'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('كل اللغات (160)'));
+    await tester.tap(find.text('إظهار باقي الترجمات'));
     await tester.pumpAndSettle();
-    expect(find.text('كل اللغات (160)'), findsNothing);
-    expect(find.text('Language 157 · تلقائي'), findsOneWidget);
+    // بعد الإظهار: الزرار بيتحول لإخفاء، والباقي بيظهر.
+    expect(find.text('إظهار باقي الترجمات'), findsNothing);
+    expect(find.text('إخفاء باقي الترجمات'), findsOneWidget);
+    expect(find.text('Language 0 · تلقائي'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('إخفاء باقي الترجمات'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('إخفاء باقي الترجمات'));
+    await tester.pumpAndSettle();
+    expect(find.text('إظهار باقي الترجمات'), findsOneWidget);
+    expect(find.text('Language 0 · تلقائي'), findsNothing);
   });
 
   group('خدمة الترجمة أول طريقة', () {

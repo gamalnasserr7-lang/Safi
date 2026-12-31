@@ -7,6 +7,7 @@ import 'package:safi_app/widgets/credit_banner.dart';
 import 'package:safi_app/services/update_service.dart';
 import 'package:safi_app/services/ytdlp_service.dart';
 import 'package:safi_app/widgets/download_row.dart';
+import 'package:safi_app/models/shield_settings.dart';
 
 const String _rawPermissionError =
     'ConnectivityService: Neither user 10427 nor current process has android.permission.ACCESS_NETWORK_STATE.';
@@ -28,6 +29,8 @@ SettingsScreen _settings() => SettingsScreen(
       wifiOnly: true,
       defaultQuality: '1080p',
       clipboardDetection: false,
+      shield: const ShieldSettings(),
+      onShield: (_) async {},
       onClipboardDetection: (_) {},
       onWifiOnly: (_) {},
       onDefaultQuality: (_) {},
@@ -164,7 +167,8 @@ void main() {
 
   testWidgets('مفيش أي مدخل لصفحة الأدمن في الإعدادات', (tester) async {
     tester.view.devicePixelRatio = 2.0;
-    tester.view.physicalSize = const Size(390 * 2, 1400 * 2);
+    // أطول من الأول: قسم «درع صافي» بقى فوق التوقيع.
+    tester.view.physicalSize = const Size(390 * 2, 2600 * 2);
     addTearDown(tester.view.reset);
 
     await tester.pumpWidget(_host(_settings()));
@@ -177,7 +181,8 @@ void main() {
 
   testWidgets('الإعدادات بتوري الخصوصية للمستخدم العادي، وإصدار المحرك لأ', (tester) async {
     tester.view.devicePixelRatio = 2.0;
-    tester.view.physicalSize = const Size(390 * 2, 1400 * 2);
+    // أطول من الأول: قسم «درع صافي» بقى فوق التوقيع.
+    tester.view.physicalSize = const Size(390 * 2, 2600 * 2);
     addTearDown(tester.view.reset);
 
     await tester.pumpWidget(_host(_settings()));
@@ -197,7 +202,8 @@ void main() {
   testWidgets('مع أدوات المطوّر إصدار المحرك بيظهر كمان', (tester) async {
     SafiBuild.developerTools = true;
     tester.view.devicePixelRatio = 2.0;
-    tester.view.physicalSize = const Size(390 * 2, 1400 * 2);
+    // أطول من الأول: قسم «درع صافي» بقى فوق التوقيع.
+    tester.view.physicalSize = const Size(390 * 2, 2600 * 2);
     addTearDown(tester.view.reset);
 
     await tester.pumpWidget(_host(_settings()));

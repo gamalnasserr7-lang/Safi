@@ -10,6 +10,7 @@ DownloadItem _item({
   bool starting = false,
   double percent = 0,
   String? message,
+  int? ackMs,
 }) {
   return DownloadItem(
     id: 'dl_1',
@@ -20,7 +21,8 @@ DownloadItem _item({
     message: message,
     friendlyMessage: message != null,
     url: 'https://youtu.be/a',
-  )..starting = starting;
+  )..starting = starting
+   ..ackMs = ackMs;
 }
 
 Widget _host(Widget child) => MaterialApp(
@@ -32,12 +34,32 @@ Widget _host(Widget child) => MaterialApp(
     );
 
 void main() {
-  testWidgets('صف بدأ من الطابور ولسه مفيش تقدّم: بيقول بيبدأ مش بينزل', (tester) async {
+  testWidgets('صف بدأ والمحرك لسه ماردّش: بيقول بيجهّز الملف مش 0%', (tester) async {
     await tester.pumpWidget(_host(DownloadRow(item: _item(phase: DownloadPhase.running, starting: true))));
     await tester.pump();
-    expect(find.text('بيبدأ'), findsOneWidget);
+    expect(find.text('بيجهّز'), findsOneWidget);
     expect(find.text('بينزل'), findsNothing);
-    expect(find.text('بنجهّز التنزيل…'), findsOneWidget);
+    expect(find.text('بنجهّز الملف…'), findsOneWidget);
+    // نسبة 0% لوحدها مش معلومة: مابتظهرش والصف لسه بيجهّز.
+    expect(find.text('0%'), findsNothing);
+  });
+
+  testWidgets('المحرك رد ولسه مفيش بايت: بيقول بيستخرج الرابط', (tester) async {
+    await tester.pumpWidget(_host(DownloadRow(
+      item: _item(phase: DownloadPhase.running, starting: true, ackMs: 4200),
+    )));
+    await tester.pump();
+    expect(find.text('بيستخرج'), findsOneWidget);
+    expect(find.text('بنستخرج الرابط…'), findsOneWidget);
+    expect(find.text('0%'), findsNothing);
+  });
+
+  testWidgets('نسبة بدأت والسرعة لسه: بيبدأ التحميل بدل سطر فاضي', (tester) async {
+    await tester.pumpWidget(_host(DownloadRow(
+      item: _item(phase: DownloadPhase.running, percent: 3, starting: false),
+    )));
+    await tester.pump();
+    expect(find.text('بيبدأ التحميل…'), findsOneWidget);
   });
 
   testWidgets('أول تقدّم حقيقي: الحالة بتبقى بينزل', (tester) async {
@@ -49,17 +71,17 @@ void main() {
     expect(find.text('بيبدأ'), findsNothing);
   });
 
-  testWidgets('صف خلص والحرق ماحصلش: السطر بيبان على الصف', (tester) async {
+  testWidgets('صف خلص والترجمة مادخلتش الفيديو: السطر بيبان على الصف', (tester) async {
     await tester.pumpWidget(_host(DownloadRow(
       item: _item(
         phase: DownloadPhase.done,
         percent: 100,
-        message: 'الحرق ماحصلش: الفيديو نزل بملف ترجمة جنبه، ومش هيبان في معرض الصور.',
+        message: 'الترجمة مادخلتش في الفيديو: نزل بملف ترجمة جنبه، ومش هتبان في معرض الصور.',
       ),
     )));
     await tester.pump();
     expect(
-      find.text('الحرق ماحصلش: الفيديو نزل بملف ترجمة جنبه، ومش هيبان في معرض الصور.'),
+      find.text('الترجمة مادخلتش في الفيديو: نزل بملف ترجمة جنبه، ومش هتبان في معرض الصور.'),
       findsOneWidget,
     );
   });

@@ -32,7 +32,7 @@ void main() {
                     folder: 'Safi',
                     folders: SaveFolders.fallback,
                     loading: loading,
-                    onStart: (option, extras, subtitle, {embedSubtitle = false, hardSubtitle = false}) {},
+                    onStart: (option, extras, subtitle, {embedSubtitle = false, hardSubtitle = false, transcript = true}) {},
                   ),
                   child: const Text('افتح'),
                 ),
@@ -45,7 +45,11 @@ void main() {
     await tester.tap(find.text('افتح'));
     // إطارين بس: pumpAndSettle بيمشي بالوقت لحد ما مؤقت الـ٤٥ ثانية يضرب.
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.tap(find.byKey(const ValueKey<String>('mode-card-video')));
+    // مفيش pumpAndSettle هنا: بيمشي بالوقت ويضرب مؤقت المهلة.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
   }
 
   testWidgets('الانتظار الطويل بيقفل بهياكل ويقول جملة مفهومة', (tester) async {

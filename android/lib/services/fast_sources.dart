@@ -4,6 +4,7 @@ import 'dart:io';
 
 import '../format_utils.dart';
 import '../models/models.dart';
+import 'play_trace.dart';
 
 /// مصدر سريع: فيسبوك أو تيك توك. الطلب واحد، والنتيجة رابط MP4 مباشر
 /// بيتشغّل على طول بدل ما المحرك يستخرج الفيديو في عشرات الثواني.
@@ -319,7 +320,10 @@ final Map<String, FastSource> _fastCache = <String, FastSource>{};
 /// مفتاح الكاش: المضيف والبروتوكول بحروف صغيرة، والمسار والاستعلام زي ما
 /// هم. تحويل الرابط كله لحروف صغيرة كان بيخلّي fb.watch/A1b2 وfb.watch/a1B2
 /// نفس المفتاح، فكود قصير بيتخدّم بدل التاني.
-String _cacheKey(String url) {
+String _cacheKey(String url) => fastCacheKey(url);
+
+/// نسخة عامة للاختبار: نفس مفتاح الكاش بالحرف.
+String fastCacheKey(String url) {
   final trimmed = url.trim();
   final uri = Uri.tryParse(trimmed);
   if (uri == null || uri.host.isEmpty) return trimmed;
@@ -331,6 +335,9 @@ String _cacheKey(String url) {
 Future<FastSource?> fastProbe(String url, void Function(String event, Map<String, String> fields) trace) async {
   final started = DateTime.now();
   String elapsed() => '${DateTime.now().difference(started).inMilliseconds}';
+  // طابع مرحلة على نفس trace المشترك: من غير كده التقرير بيوري المدة
+  // الكلية من غير ما يقول أي جزء خدها.
+  PlayTrace.instance.log('PHASE', fields: <String, String>{'name': 'fast_probe_start'});
   final cached = _fastCache[_cacheKey(url)];
   if (cached != null) {
     trace('FAST_CACHE', <String, String>{
@@ -344,6 +351,12 @@ Future<FastSource?> fastProbe(String url, void Function(String event, Map<String
     final page = await _fetch(url, _facebookUa);
     if (page == null) {
       trace('FACEBOOK_FAST', <String, String>{'source': 'facebook_fast', 'ok': '0', 'ms': elapsed(), 'reason': 'http'});
+      PlayTrace.instance.log('PHASE', fields: <String, String>{
+        'name': 'facebook_fast_end',
+        'ok': '0',
+        'ms': elapsed(),
+        'reason': 'http',
+      });
       return null;
     }
     final urls = facebookMp4Urls(page.body);
@@ -353,6 +366,12 @@ Future<FastSource?> fastProbe(String url, void Function(String event, Map<String
       return null;
     }
     trace('FACEBOOK_FAST', <String, String>{'source': 'facebook_fast', 'ok': '1', 'ms': elapsed(), 'reason': urls.hd != null ? 'hd' : 'sd'});
+    PlayTrace.instance.log('PHASE', fields: <String, String>{
+      'name': 'facebook_fast_end',
+      'ok': '1',
+      'ms': elapsed(),
+      'reason': urls.hd != null ? 'hd' : 'sd',
+    });
     final facebook = FastSource(
       kind: 'facebook_fast',
       title: _metaContent(page.body, 'og:title') ?? 'فيديو فيسبوك',

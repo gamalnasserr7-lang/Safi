@@ -143,7 +143,7 @@ void main() {
               error: null,
               onUrlChanged: (_) {},
               onFetch: (_) {},
-              onStartDownload: (_, _, _, {embedSubtitle = false, hardSubtitle = false}) {},
+              onStartDownload: (_, _, _, {embedSubtitle = false, hardSubtitle = false, transcript = true}) {},
               folder: 'Download/Safi',
               folders: SaveFolders.fallback,
               onFolderTap: () {},

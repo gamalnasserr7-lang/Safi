@@ -9,12 +9,18 @@ import 'package:video_player/video_player.dart';
 import '../services/play_trace.dart';
 import '../services/stream_probe.dart';
 import '../services/reconnect.dart';
+import '../services/player_logic.dart';
+import '../services/pip_service.dart';
+import '../services/playback_service.dart';
 import '../services/stream_policy.dart';
 import '../services/subtitles.dart';
 import '../services/url_validator.dart';
 import '../theme/app_theme.dart';
 import '../widgets/busy_pulse.dart';
 import '../widgets/waiting_ring.dart';
+import '../widgets/player_controls.dart';
+import '../widgets/player_chrome.dart';
+import '../widgets/player_queue_drawer.dart';
 
 /// مشاهدة قبل التنزيل: بيشغّل الستريم المباشر اللي جواه صوت، وبيرسم الترجمة
 /// اللي المستخدم اختارها فوق الفيديو.
@@ -70,6 +76,7 @@ class PlayerScreen extends StatefulWidget {
     this.subtitles = const <SubtitleTrack>[],
     this.isLocal = false,
     this.visitorData,
+    this.onShield,
     this.resolveTarget,
     this.onOrphanTarget,
     this.httpHeaders = const <String, String>{},
@@ -78,7 +85,19 @@ class PlayerScreen extends StatefulWidget {
     this.onRefreshStream,
     this.thumbnailUrl,
     this.isYouTube = true,
+    this.queue = const <PlayerQueueItem>[],
+    this.queueIndex = 0,
+    this.backgroundAudio = false,
   });
+
+  /// «صوت في الخلفية» من إعدادات التنزيل (P7): بيفتح الخدمة الأمامية عشان
+  /// الصوت يكمّل والشاشة مقفولة.
+  final bool backgroundAudio;
+
+  /// القايمة اللي بيتنقّل فيها المشغّل (المكتبة أو الطابور). فاضية = فيديو
+  /// واحد، وأزرار التالي/السابق بتتقفل.
+  final List<PlayerQueueItem> queue;
+  final int queueIndex;
 
   final String title;
   final String url;
@@ -119,6 +138,10 @@ class PlayerScreen extends StatefulWidget {
   /// ومن غيره بيرد 200 بجسم فاضي. نفس اللي `_fetchSubtitleCues` بيبعته.
   final String? visitorData;
 
+  /// الدرع من المشغّل: بياخد الموضع الحالي بالمللي ثانية، وبيتفتح بس لما
+  /// يكون فيه ملف على الجهاز (المساعد بياخد ملف، مش بث).
+  final void Function(int positionMs)? onShield;
+
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
 }
@@ -126,6 +149,25 @@ class PlayerScreen extends StatefulWidget {
 class _PlayerScreenState extends State<PlayerScreen>
     with WidgetsBindingObserver {
   VideoPlayerController? _controller;
+  // حالة التحكّم: كل واحدة ليها قرار في services/player_logic.dart.
+  final PipService _pip = PipService();
+  StreamSubscription<bool>? _pipModes;
+  StreamSubscription<void>? _pipToggles;
+  bool _pipSupported = false;
+  bool _pipActive = false;
+
+  /// «صوت في الخلفية»: مفتاح من إعدادات التنزيل (P7). لسه مقفول افتراضيًا
+  /// لحد ما الشاشة دي تتوصّل بالمفتاح الحقيقي.
+  late bool _backgroundAudio = widget.backgroundAudio;
+  final PlaybackServiceBridge _playback = PlaybackServiceBridge();
+  StreamSubscription<String>? _playbackActions;
+  late int _queueIndex = widget.queueIndex;
+  bool _queueOpen = false;
+  bool _handledEnd = false;
+  double _speed = 1;
+  PlayerRepeat _repeat = PlayerRepeat.off;
+  VolumeState _volume = const VolumeState();
+  VideoFit _fit = VideoFit.contain;
   String? _error;
   bool _ready = false;
   // المشغّل بيشتغل من الشبكة: لما الاتصال يتقطع بنعرض «بنستنى النت» وبنجرّب
@@ -233,6 +275,35 @@ class _PlayerScreenState extends State<PlayerScreen>
     } else {
       _open();
     }
+    // صورة في صورة: لما النافذة تتقفل، الصوت بيوقف إلا لو المستخدم شغّل
+    // «صوت في الخلفية» (P7). القرار من shouldPauseOnBackground.
+    _pipModes = _pip.modeChanges.listen((active) {
+      _pipActive = active;
+      if (mounted) setState(() {});
+      if (active) return;
+      if (shouldPauseOnBackground(backgroundAudio: false, pipActive: false)) {
+        unawaited(_controller?.pause() ?? Future<void>.value());
+      }
+    });
+    _pipToggles = _pip.toggles.listen((_) => unawaited(_toggleFromPip()));
+    _playbackActions = _playback.actions.listen((action) async {
+      switch (action) {
+        case 'toggle':
+          await _toggleFromPip();
+        case 'next':
+          await _stepQueue(1);
+        case 'prev':
+          await _stepQueue(-1);
+        case 'close':
+          await _playback.stop();
+          if (mounted) Navigator.of(context).maybePop();
+      }
+    });
+    unawaited(_pip.supported().then((value) {
+      if (mounted && value != _pipSupported) {
+        setState(() => _pipSupported = value);
+      }
+    }));
     // ترجمة واحدة على الجهاز جنب الفيديو: بتتفتح لوحدها. المستخدم مش
     // محتاج يدوّر عليها في قايمة عشان يشوف النص اللي نزّله.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -346,6 +417,11 @@ class _PlayerScreenState extends State<PlayerScreen>
       trace.log('SOURCE_SET_BEGIN');
       await controller.play();
       trace.log('SOURCE_SET_END', fields: <String, String>{'ok': '1'});
+      // صوت في الخلفية مفتوح: الخدمة الأمامية بتفتح مع أول تشغيل، فالصوت
+      // بيكمّل والشاشة مقفولة.
+      if (_backgroundAudio) {
+        await _playback.start(title: widget.title, playing: true);
+      }
       controller.addListener(_onPlayerValue);
       _startCueTicker(controller);
     } on TimeoutException {
@@ -429,7 +505,9 @@ class _PlayerScreenState extends State<PlayerScreen>
         'sig': facts.signed ? '1' : '0',
         'range': facts.ranged ? '1' : '0',
         'codec': _playCodec.isEmpty ? '-' : _playCodec,
-        'detail': message,
+        // رسالة ExoPlayer ممكن تحتوي على الرابط نفسه (وفيها توقيع): بتتنضّف
+        // قبل ما تدخل التقرير.
+        'detail': redactText(message, limit: 400),
         if (probe != null) ...probe.fields(),
       },
     );
@@ -494,6 +572,22 @@ class _PlayerScreenState extends State<PlayerScreen>
           'ms_pos': '${value.position.inMilliseconds}',
         },
       );
+    }
+    // آخر المقطع: كل وضع ليه نتيجة (وقف/إعادة/التالي). من غير السطر ده
+    // الفيديو كان بيقف على آخر إطار ومفيش حاجة بتحصل.
+    if (value.isCompleted && !_handledEnd) {
+      _handledEnd = true;
+      PlayTrace.instance.log(
+        'PLAYER_ENDED',
+        fields: <String, String>{
+          'repeat': _repeat.name,
+          'index': '$_queueIndex',
+          'queue': '${widget.queue.length}',
+        },
+      );
+      unawaited(_onEnded());
+    } else if (!value.isCompleted) {
+      _handledEnd = false;
     }
     if (value.hasError) {
       PlayTrace.instance.log(
@@ -729,12 +823,28 @@ class _PlayerScreenState extends State<PlayerScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive) {
+      // الخروج بيوقف بس لما «صوت في الخلفية» مقفول والـPiP مش مفتوح.
+      // قبل كده كان بيوقف دايمًا: المستخدم يفتح نافذة صغيرة أو يسمع وهو
+      // شاشة مقفولة، والصوت يقف من غير سبب.
+      final shouldPause = shouldPauseOnBackground(
+        backgroundAudio: _backgroundAudio,
+        pipActive: _pipActive,
+      );
       final controller = _controller;
-      if (controller != null && controller.value.isPlaying) {
+      if (shouldPause && controller != null && controller.value.isPlaying) {
         unawaited(controller.pause());
         PlayTrace.instance.log(
           'PLAYER_BACKGROUND_PAUSE',
-          fields: <String, String>{'state': state.name},
+          fields: <String, String>{'state': state.name, 'pip': _pipActive ? '1' : '0'},
+        );
+      } else {
+        PlayTrace.instance.log(
+          'PLAYER_BACKGROUND_KEEP',
+          fields: <String, String>{
+            'state': state.name,
+            'pip': _pipActive ? '1' : '0',
+            'bg': _backgroundAudio ? '1' : '0',
+          },
         );
       }
     }
@@ -742,6 +852,12 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   @override
   void dispose() {
+    _pipModes?.cancel();
+    _pipToggles?.cancel();
+    _pip.dispose();
+    _playbackActions?.cancel();
+    unawaited(_playback.stop());
+    _playback.dispose();
     WidgetsBinding.instance.removeObserver(this);
     // أي محاولة إعادة اتصال شغّالة بقت قديمة: نسختها بتتخلص ومابتنزلش
     // على شاشة اتقفلت.
@@ -760,7 +876,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     final controller = _controller;
     return Scaffold(
       backgroundColor: Colors.black,
-      body: PlayerView(
+      body: Stack(
+        children: [
+          PlayerView(
         title: widget.title,
         quality: _quality,
         thumbnailUrl: widget.thumbnailUrl,
@@ -792,15 +910,187 @@ class _PlayerScreenState extends State<PlayerScreen>
           if (track != null) unawaited(_pickTrack(track));
         },
         onClose: () => Navigator.of(context).pop(),
+        speed: _speed,
+        onSpeed: _cycleSpeed,
+        repeat: _repeat,
+        onRepeat: _cycleRepeat,
+        volume: _volume,
+        onMute: _toggleMute,
+        fit: _fit,
+        onFit: _cycleFit,
+        queueLength: widget.queue.length,
+        onPrev: widget.queue.isEmpty
+            ? null
+            : () => unawaited(_stepQueue(-1)),
+        onNext: widget.queue.isEmpty
+            ? null
+            : () => unawaited(_stepQueue(1)),
+        onQueue: widget.queue.isEmpty
+            ? null
+            : () => setState(() => _queueOpen = !_queueOpen),
+        onPip: _pipSupported ? () => unawaited(_enterPip()) : null,
+        onShield: widget.onShield,
+        backgroundAudio: _backgroundAudio,
+        onBackgroundAudio: () => unawaited(_toggleBackgroundAudio()),
         video: _ready && controller != null
-            ? AspectRatio(
-                aspectRatio: controller.value.aspectRatio,
-                child: VideoPlayer(controller),
+            ? SizedBox.expand(
+                child: FittedBox(
+                  // وضع الصورة: احتواء (كامل)، ملء (بيغطي)، أو تقريب.
+                  fit: switch (_fit) {
+                    VideoFit.contain => BoxFit.contain,
+                    VideoFit.cover => BoxFit.cover,
+                    VideoFit.fill => BoxFit.fill,
+                  },
+                  child: SizedBox(
+                    width: controller.value.size.width,
+                    height: controller.value.size.height,
+                    child: VideoPlayer(controller),
+                  ),
+                ),
               )
             : null,
+          ),
+          if (_queueOpen && widget.queue.isNotEmpty)
+            PlayerQueueDrawer(
+              items: widget.queue,
+              currentIndex: _queueIndex,
+              onPick: (index) => unawaited(_playQueueIndex(index)),
+              onClose: () => setState(() => _queueOpen = false),
+            ),
+        ],
       ),
     );
   }
+
+  Future<void> _toggleFromPip() async {
+    final controller = _controller;
+    if (controller == null) return;
+    if (controller.value.isPlaying) {
+      await controller.pause();
+    } else {
+      await controller.play();
+    }
+    await _pip.update(playing: controller.value.isPlaying);
+    await _syncPlaybackService();
+  }
+
+  /// زرار السماعة: بيشغّل/بيقفل «صوت في الخلفية» من المشغّل نفسه.
+  ///
+  /// القاعدة: الصوت بيكمل والشاشة مقفولة لما السماعة مفتوحة. ومفتوح =
+  /// خدمة أمامية شغالة + إشعار بأزرار. الزرار بيعرض الحالة بنفسه، والقرار
+  /// في `didChangeAppLifecycleState` بيقرا نفس القيمة دي.
+  Future<void> _toggleBackgroundAudio() async {
+    final next = !_backgroundAudio;
+    setState(() => _backgroundAudio = next);
+    PlayTrace.instance.log(
+      'PLAYER_BG_AUDIO',
+      fields: <String, String>{'on': next ? '1' : '0'},
+    );
+    if (next) {
+      final playing = _controller?.value.isPlaying ?? false;
+      await _playback.start(title: widget.title, playing: playing);
+    } else {
+      await _playback.stop();
+    }
+  }
+
+  /// الخدمة الأمامية بتتفتح بس لما «صوت في الخلفية» مفتوح: من غير كده
+  /// إشعار تشغيل دايم على شاشة المستخدم بلا سبب.
+  Future<void> _syncPlaybackService() async {
+    if (!_backgroundAudio) return;
+    final playing = _controller?.value.isPlaying ?? false;
+    await _playback.update(title: widget.title, playing: playing);
+  }
+
+  /// دخول صورة في صورة من زرار في المشغّل.
+  Future<void> _enterPip() async {
+    final controller = _controller;
+    final size = controller?.value.size;
+    final ok = await _pip.enter(
+      width: size == null || size.width <= 0 ? 16 : size.width.round(),
+      height: size == null || size.height <= 0 ? 9 : size.height.round(),
+      playing: controller?.value.isPlaying ?? false,
+    );
+    PlayTrace.instance.log('PIP_ENTER', fields: <String, String>{'ok': ok ? '1' : '0'});
+  }
+
+  /// تشغيل عنصر تاني من القايمة: نفس المشغّل، مصدر جديد.
+  Future<void> _playQueueIndex(int index) async {
+    if (index < 0 || index >= widget.queue.length) return;
+    final item = widget.queue[index];
+    setState(() {
+      _queueIndex = index;
+      _queueOpen = false;
+      _error = null;
+      _ready = false;
+    });
+    setState(() {
+      _resolvedUrl = item.url;
+      _resolvedLocal = item.isLocal;
+      _resolvedSubtitles = const <SubtitleTrack>[];
+      _resolvedQuality = item.quality;
+      _resolvedDash = false;
+      _resolvedHeaders = const <String, String>{};
+    });
+    await _open();
+  }
+
+  /// التالي/السابق في القايمة (نفس قاعدة الدرج).
+  Future<void> _stepQueue(int delta) async {
+    final next = queueStep(
+      index: _queueIndex,
+      delta: delta,
+      length: widget.queue.length,
+      repeatAll: _repeat == PlayerRepeat.all,
+    );
+    if (next == null) return;
+    await _playQueueIndex(next);
+  }
+
+  /// آخر المقطع: القرار من `onTrackEnded`، والتنفيذ هنا.
+  Future<void> _onEnded() async {
+    final controller = _controller;
+    switch (onTrackEnded(_repeat)) {
+      case EndOfTrack.stop:
+        await controller?.pause();
+      case EndOfTrack.replaySame:
+        await controller?.seekTo(Duration.zero);
+        await controller?.play();
+      case EndOfTrack.nextTrack:
+        final next = queueStep(
+          index: _queueIndex,
+          delta: 1,
+          length: widget.queue.length,
+          repeatAll: true,
+        );
+        if (next == null) {
+          await controller?.pause();
+          return;
+        }
+        await _playQueueIndex(next);
+    }
+  }
+
+  /// سرعة التشغيل: لفة على 0.5 / 0.75 / 1 / 1.25 / 1.5 / 2.
+  Future<void> _cycleSpeed() async {
+    final next = nextSpeed(_speed);
+    setState(() => _speed = next);
+    final controller = _controller;
+    if (controller != null) await controller.setPlaybackSpeed(next);
+  }
+
+  void _cycleRepeat() => setState(() => _repeat = nextRepeat(_repeat));
+
+  /// كتم/فك: المستوى اللي كان قبل الكتم بيرجع زي ما هو.
+  Future<void> _toggleMute() async {
+    final next = _volume.toggled();
+    setState(() => _volume = next);
+    final controller = _controller;
+    if (controller != null) await controller.setVolume(next.effective);
+  }
+
+  void _cycleFit() => setState(() => _fit = nextFit(_fit));
+
 }
 
 /// مشغّل حقيقي ورا الواجهة اللي إعادة الاتصال بتتعامل معاها.
@@ -868,7 +1158,48 @@ class PlayerView extends StatelessWidget {
     this.buffering = false,
     this.stalled = false,
     this.thumbnailUrl,
+    this.speed = 1,
+    this.onSpeed,
+    this.repeat = PlayerRepeat.off,
+    this.onRepeat,
+    this.volume = const VolumeState(),
+    this.onMute,
+    this.fit = VideoFit.contain,
+    this.onFit,
+    this.onPrev,
+    this.onNext,
+    this.onQueue,
+    this.queueLength = 0,
+    this.onPip,
+    this.backgroundAudio = false,
+    this.onBackgroundAudio,
+    this.onShield,
   });
+
+  /// زرار «صورة في صورة»: بيظهر بس لو الجهاز بيدعمها.
+  final VoidCallback? onPip;
+
+  /// «صوت في الخلفية»: الصوت يكمّل والشاشة مقفولة.
+  final bool backgroundAudio;
+  final VoidCallback? onBackgroundAudio;
+
+  /// الدرع من المشغّل: الموضع الحالي بالمللي ثانية.
+  final void Function(int positionMs)? onShield;
+
+  /// عدد عناصر القايمة: الدرج بيظهر بس لما يكون فيه أكتر من واحد.
+  final int queueLength;
+  final VoidCallback? onQueue;
+
+  final double speed;
+  final VoidCallback? onSpeed;
+  final PlayerRepeat repeat;
+  final VoidCallback? onRepeat;
+  final VolumeState volume;
+  final VoidCallback? onMute;
+  final VideoFit fit;
+  final VoidCallback? onFit;
+  final VoidCallback? onPrev;
+  final VoidCallback? onNext;
 
   final String title;
   final String? quality;
@@ -937,68 +1268,72 @@ class PlayerView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final total = duration.inMilliseconds == 0
-        ? 1.0
-        : duration.inMilliseconds.toDouble();
-    final progress = (position.inMilliseconds / total).clamp(0.0, 1.0);
     return SafeArea(
-      child: Stack(
-        children: [
+      // شريط الأدوات بيدير نفسه: إخفاء بعد ٣ ثواني، لمسة تظهره،
+      // وقفل لمس بيمنع أي لمسة بالغلط.
+      child: PlayerChrome(
+        playing: playing,
+        child: Stack(
+          children: [
           Center(
-            child:
-                video ??
-                (error != null
-                    ? Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              error!,
-                              textAlign: TextAlign.center,
-                              style: SafiText.label,
-                            ),
-                            const SizedBox(height: 12),
-                            TextButton(
-                              onPressed: onClose,
-                              child: const Text('رجوع'),
-                            ),
-                          ],
-                        ),
-                      )
-                    // نفس حلقة الانتظار الدهبية اللي في التطبيق كله، مش
-                    // سبينر مختلف.
-                    : _loadingState()),
-          ),
-          if (buffering && ready)
-            // مؤشر الانتظار فوق الفيديو: الحركة الدهبية نفسها اللي في باقي
-            // التطبيق، والنص بيقول إننا مستنيين الشبكة مش بنجهّز تنزيل.
-            Positioned.fill(
-              child: IgnorePointer(
-                child: ColoredBox(
-                  color: const Color(0x66000000),
-                  child: Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        const BusyEmoji(size: 34),
-                        const SizedBox(height: 8),
-                        Text(
-                          stalled
-                              ? 'النت قطع، بنحاول نرجّع الفيديو…'
-                              : 'بنستنى النت…',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: SafiColors.text,
+              child:
+                  video ??
+                  (error != null
+                      ? Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                error!,
+                                textAlign: TextAlign.center,
+                                style: SafiText.label,
+                              ),
+                              const SizedBox(height: 12),
+                              TextButton(
+                                onPressed: onClose,
+                                child: const Text('رجوع'),
+                              ),
+                            ],
                           ),
-                        ),
-                      ],
+                        )
+                      // نفس حلقة الانتظار الدهبية اللي في التطبيق كله، مش
+                      // سبينر مختلف.
+                      : _loadingState()),
+            ),
+            if (buffering && ready)
+              // مؤشر الانتظار فوق الفيديو: الحركة الدهبية نفسها اللي في باقي
+              // التطبيق، والنص بيقول إننا مستنيين الشبكة مش بنجهّز تنزيل.
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: ColoredBox(
+                    color: const Color(0x66000000),
+                    child: Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          const BusyEmoji(size: 34),
+                          const SizedBox(height: 8),
+                          Text(
+                            stalled
+                                ? 'النت قطع، بنحاول نرجّع الفيديو…'
+                                : 'بنستنى النت…',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: SafiColors.text,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
+          ],
+        ),
+        overlay: (context, visible, locked, wake) => Stack(
+          children: [
           if (cueText != null)
             Positioned(
               left: 20,
@@ -1030,7 +1365,9 @@ class PlayerView extends StatelessWidget {
           Positioned(
             left: 12,
             right: 12,
-            top: 8,
+            // شريط علوي بيسيب مساحة شريط الحالة: على الجهاز الحقيقي
+            // العنوان وزرار القفل كانوا لازقين في الحافة.
+            top: 8 + MediaQuery.viewPaddingOf(context).top,
             child: Row(
               children: [
                 IconButton(
@@ -1047,6 +1384,41 @@ class PlayerView extends StatelessWidget {
                 ),
                 if (quality != null && quality!.isNotEmpty)
                   Text(quality!, style: SafiText.meta),
+                if (onPip != null)
+                  IconButton(
+                    key: const ValueKey<String>('player-pip-button'),
+                    onPressed: onPip,
+                    icon: const Icon(
+                      Icons.picture_in_picture_alt_rounded,
+                      color: Colors.white,
+                      size: 21,
+                    ),
+                    tooltip: 'صورة في صورة',
+                  ),
+                if (onShield != null)
+                  IconButton(
+                    key: const ValueKey<String>('player-shield-button'),
+                    // الموضع من الحالة اللي الشريط بيعرضها، مش من كونترولر
+                    // ممكن يكون null قبل التهيئة.
+                    onPressed: () => onShield!(position.inMilliseconds),
+                    icon: const Icon(
+                      Icons.shield_outlined,
+                      color: Colors.white,
+                      size: 21,
+                    ),
+                    tooltip: 'الدرع',
+                  ),
+                if (onQueue != null)
+                  IconButton(
+                    key: const ValueKey<String>('player-queue-button'),
+                    onPressed: onQueue,
+                    icon: const Icon(
+                      Icons.playlist_play_rounded,
+                      color: Colors.white,
+                      size: 22,
+                    ),
+                    tooltip: 'القايمة',
+                  ),
               ],
             ),
           ),
@@ -1054,62 +1426,73 @@ class PlayerView extends StatelessWidget {
             Positioned(
               left: 12,
               right: 12,
-              bottom: 10,
+              // آخر صف أدوات (زي «احتواء») كان بيتقطع في الحافة: المسافة
+              // بقت أكبر + ارتفاع شريط التنقّل السفلي.
+              bottom: 16 + MediaQuery.viewPaddingOf(context).bottom,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  SliderTheme(
-                    data: SliderTheme.of(context).copyWith(
-                      trackHeight: 3,
-                      thumbShape: const RoundSliderThumbShape(
-                        enabledThumbRadius: 6,
+                  // الشريط بقى هو نفسه اللي بيرسم فقاعة الوقت وقت السحب
+                  // والساعتين على الطرفين.
+                  // حالة الترجمة سطر لوحده فوق الشريط: في صف الأدوات كانت
+                  // بتزاحم الأزرار وتفيض في العرض الضيق.
+                  if (hasTracks)
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton.icon(
+                        onPressed: onPickTracks,
+                        icon: const Icon(
+                          Icons.subtitles_outlined,
+                          size: 16,
+                          color: SafiColors.gold,
+                        ),
+                        label: Text(
+                          trackLabel ?? 'ترجمة',
+                          style: SafiText.meta.copyWith(color: SafiColors.gold),
+                        ),
                       ),
-                      overlayShape: const RoundSliderOverlayShape(
-                        overlayRadius: 12,
+                    )
+                  else
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Padding(
+                        padding: const EdgeInsets.only(bottom: 2),
+                        child: Text(
+                          'الفيديو ده مفيهوش ترجمة.',
+                          style: SafiText.meta,
+                        ),
                       ),
-                      activeTrackColor: SafiColors.gold,
-                      inactiveTrackColor: Colors.white24,
-                      thumbColor: SafiColors.gold,
                     ),
-                    child: Slider(
-                      value: progress,
-                      onChanged: (value) {
-                        onSeek(Duration(milliseconds: (value * total).round()));
-                      },
-                    ),
+                  PlayerSeekBar(
+                    position: position,
+                    duration: duration,
+                    onSeek: onSeek,
                   ),
                   Row(
                     children: [
-                      IconButton(
-                        onPressed: onPlayPause,
-                        icon: Icon(
-                          playing ? Icons.pause : Icons.play_arrow_rounded,
-                          color: Colors.white,
+                      // Expanded مهم هنا: شريط الأدوات جواه Spacer، وSpacer
+                      // جوه ابن Row من غير Expanded بياخد عرض لانهائي في
+                      // الديبج (Assertion) وصفر في الريلز — يعني الشريط
+                      // بيطلع غلط في النسخة اللي بتتوزّع من غير ما حد يشوف
+                      // خطأ.
+                      Expanded(
+                        child: PlayerControlBar(
+                          playing: playing,
+                          onPlayPause: onPlayPause,
+                          speed: speed,
+                          onSpeed: onSpeed ?? () {},
+                          repeat: repeat,
+                          onRepeat: onRepeat ?? () {},
+                          volume: volume,
+                          onMute: onMute ?? () {},
+                          backgroundAudio: backgroundAudio,
+                          onBackgroundAudio: onBackgroundAudio,
+                          fit: fit,
+                          onFit: onFit ?? () {},
+                          onPrev: onPrev,
+                          onNext: onNext,
                         ),
                       ),
-                      if (hasTracks)
-                        TextButton.icon(
-                          onPressed: onPickTracks,
-                          icon: const Icon(
-                            Icons.subtitles_outlined,
-                            size: 18,
-                            color: SafiColors.gold,
-                          ),
-                          label: Text(
-                            trackLabel ?? 'ترجمة',
-                            style: SafiText.meta.copyWith(
-                              color: SafiColors.gold,
-                            ),
-                          ),
-                        )
-                      else
-                        Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: Text(
-                            'الفيديو ده مفيهوش ترجمة.',
-                            style: SafiText.meta,
-                          ),
-                        ),
                       // سطر فشل الترجمة بياخد المساحة الفاضية كلها: الجملة
                       // في سطر أو اتنين، وزرار «جرّب تاني» جنبها. قبل كده كان
                       // Spacer بيزاحمه فالجملة كانت بتتقطع على تلات سطور.
@@ -1137,17 +1520,17 @@ class PlayerView extends StatelessWidget {
                             ],
                           ),
                         )
-                      else ...[
-                        const Spacer(),
-                        if (loadingTrack)
-                          Text('بيحمّل الترجمة…', style: SafiText.meta),
-                      ],
+                      else if (loadingTrack)
+                        // من غير Spacer: شريط الأدوات نفسه بقى Expanded،
+                        // وSpacer تاني كان بياخد نص العرض ويزحلق الشريط
+                        // لليمين (٣٦٦ بقت ١٨٣).
+                        Text('بيحمّل الترجمة…', style: SafiText.meta),
                     ],
                   ),
                 ],
               ),
-            ),
-        ],
+            ),          ],
+        ),
       ),
     );
   }

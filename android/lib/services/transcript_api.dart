@@ -331,3 +331,49 @@ class TranscriptApi {
     return text;
   }
 }
+
+/// حارس بسيط لحد الطلبات (429).
+///
+/// الخدمة لما ترد 429، إعادة المحاولة فورًا بتزوّد المشكلة وبتخلي الرد
+/// يطول. فبعد أول 429 بنستنى فترة قبل أي طلب تاني، والتركة اللي فشلت
+/// مابنضربهاش تاني في نفس الجلسة. ده مش إعادة محاولة ذكية: ده كفّ عن
+/// الطرق على نفس الباب.
+class TranscriptRateGuard {
+  TranscriptRateGuard({
+    this.cooldown = const Duration(seconds: 45),
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now;
+
+  final Duration cooldown;
+  final DateTime Function() _clock;
+  DateTime? _blockedUntil;
+  final Set<String> _deadTracks = <String>{};
+
+  /// التركة دي فشلت بـ429 قبل كده؟
+  bool isDead(String key) => _deadTracks.contains(key);
+
+  /// لسه في فترة الهدنة؟
+  bool get cooling {
+    final until = _blockedUntil;
+    if (until == null) return false;
+    if (_clock().isAfter(until)) {
+      _blockedUntil = null;
+      return false;
+    }
+    return true;
+  }
+
+  /// الطلب ده يستاهل يتبعت؟
+  bool allow(String key) => !isDead(key) && !cooling;
+
+  /// رد 429: التركة بتموت، والهدنة بتبدأ.
+  void noteRateLimited(String key) {
+    _deadTracks.add(key);
+    _blockedUntil = _clock().add(cooldown);
+  }
+
+  /// رد ناجح: الهدنة بتتشال (المشكلة كانت مؤقتة).
+  void noteSuccess() {
+    _blockedUntil = null;
+  }
+}

@@ -7,6 +7,9 @@
     <!-- التنزيل بيكمّل والشاشة مقفولة: خدمة أمامية من نوع dataSync. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+    <!-- صوت في الخلفية: خدمة أمامية من نوع mediaPlayback (أندرويد 14+ بيفرض
+         نوع صريح لكل خدمة أمامية). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
     <!-- تحديث التطبيق من جوه التطبيق: تنزيل الـAPK وتسليمه لمثبّت النظام. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <!-- فحص التحديث الدوري بيفضل مجدول بعد إعادة تشغيل الجهاز. -->
@@ -25,6 +28,7 @@
             android:taskAffinity=""
             android:theme="@style/LaunchTheme"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:supportsPictureInPicture="true"
             android:hardwareAccelerated="true"
             android:windowSoftInputMode="adjustResize">
             <!-- Specifies an Android theme to apply to this Activity as soon as
@@ -58,6 +62,13 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+
+        <!-- صوت في الخلفية: خدمة أمامية بنوع mediaPlayback، عشان
+             التشغيل يكمّل والشاشة مقفولة. -->
+        <service
+            android:name=".PlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback"/>
 
         <!-- خدمة التنزيل: بتخلي التطبيق شغّال طول ما فيه تنزيل جاري. -->
         <service
@@ -112,6 +123,38 @@
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
+        </intent>
+        <!-- أندرويد ١١+ مابيشوفش التطبيقات التانية غير اللي معلنة هنا. من
+             غير السطور دي، «مشغّل خارجي» و«فتح الملف» و«مجلد الترجمات»
+             بيرجعوا ActivityNotFoundException والناس تشوف «مش لاقي تطبيق»
+             وفيه تطبيق. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:mimeType="video/*"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:mimeType="audio/*"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:mimeType="text/plain"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:mimeType="application/x-subrip"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:mimeType="application/vnd.android.document/directory"/>
+        </intent>
+        <!-- التطبيق المساعد (درع صافي): صافي بيبعتله الفيديو بـcontent URI
+             مع ClipData. الباكدج معلن هنا عشان أندرويد ١١+ يشوفه، والنشاط
+             المصدَّر بيتأكد في الكود قبل ما نبعت أي حاجة. -->
+        <package android:name="com.safi.shield" />
+        <intent>
+            <action android:name="com.safi.shield.ACTION_PROCESS_VIDEO"/>
+            <data android:mimeType="video/*"/>
         </intent>
     </queries>
 </manifest>

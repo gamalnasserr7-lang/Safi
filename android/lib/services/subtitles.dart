@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'dart:io';
 
 import 'dart:convert';
@@ -238,6 +240,72 @@ List<SubtitleTrack> withTranslations(
     if (translated == null) continue;
     if (out.any((track) => track.id == translated.id)) continue;
     out.add(translated);
+  }
+  return out;
+}
+
+/// الترجمات المعروضة والشيت مقفول: العربي والإنجليزي بس.
+///
+/// القاعدة: القايمة المصغّرة عربي + إنجليزي، والباقي ورا «إظهار باقي
+/// الترجمات». لو الفيديو أصله لغة تانية خالص، بنعرض أول اتنين متاحين عشان
+/// الشيت مايفضلش فاضي، وأصل الفيديو نفسه بيبقى جوّه القايمة الموسّعة.
+List<SubtitleTrack> primarySubtitleTracks(List<SubtitleTrack> tracks) {
+  if (tracks.isEmpty) return const <SubtitleTrack>[];
+  SubtitleTrack? arabic;
+  SubtitleTrack? english;
+  for (final track in tracks) {
+    final target = (track.translateTo ?? '').trim();
+    final code = (target.isNotEmpty ? target : track.code)
+        .toLowerCase()
+        .split(RegExp(r'[-_]'))
+        .first;
+    if (code == 'ar' && arabic == null) arabic = track;
+    if (code == 'en' && english == null) english = track;
+  }
+  final out = <SubtitleTrack>[
+    if (arabic != null) arabic,
+    if (english != null) english,
+  ];
+  if (out.isEmpty) return tracks.take(2).toList();
+  return out;
+}
+
+/// باقي الترجمات اللي بتظهر بعد «إظهار باقي الترجمات».
+List<SubtitleTrack> extraSubtitleTracks(List<SubtitleTrack> tracks) {
+  final primary = primarySubtitleTracks(tracks).map((t) => t.id).toSet();
+  return <SubtitleTrack>[
+    for (final track in tracks)
+      if (!primary.contains(track.id)) track,
+  ];
+}
+
+/// تحريك الكيوات لمقطع مقصوص: المقطع بيبدأ من ٠، فالترجمة لازم تبدأ من ٠.
+///
+/// [start] بداية المقطع في الفيديو الأصلي، و[length] طول المقطع. أي كيو خارج
+/// المقطع بيتشال، واللي على الحد بيتقص، واللي بيبدأ قبل البداية بيتقص عند ٠.
+List<Cue> shiftCuesToClip(
+  List<Cue> cues, {
+  required int start,
+  required int length,
+}) {
+  if (start <= 0 && length <= 0) return cues;
+  final end = length > 0 ? start + length : null;
+  final out = <Cue>[];
+  for (final cue in cues) {
+    final cueStart = cue.start.inMilliseconds / 1000.0;
+    final cueEnd = cue.end.inMilliseconds / 1000.0;
+    if (end != null && cueStart >= end) continue;
+    final from = cueStart < start ? 0.0 : cueStart - start;
+    final rawTo = cueEnd - start;
+    final to = end == null ? rawTo : math.min(rawTo, (end - start).toDouble());
+    if (to <= from) continue;
+    out.add(
+      Cue(
+        start: Duration(milliseconds: (from * 1000).round()),
+        end: Duration(milliseconds: (to * 1000).round()),
+        text: cue.text,
+      ),
+    );
   }
   return out;
 }

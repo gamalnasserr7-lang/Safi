@@ -59,7 +59,7 @@ void main() {
                     media: _videoOnly(),
                     folder: 'Movies/Safi',
                     folders: SaveFolders.fallback,
-                    onStart: (option, extras, subtitle, {embedSubtitle = false, hardSubtitle = false}) {},
+                    onStart: (option, extras, subtitle, {embedSubtitle = false, hardSubtitle = false, transcript = true}) {},
                     onPrepareWatch: (option, onProgress) async {
                       started.add(option);
                       onProgress(40);
@@ -76,6 +76,8 @@ void main() {
       ),
     );
     await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey<String>('mode-card-video')));
     await tester.pumpAndSettle();
 
     // الشيت بقى شيت تنزيل: مفيش صف مشاهدة ولا تجهيز جوّاه، والزرار
@@ -99,7 +101,7 @@ void main() {
                     media: _videoOnly(),
                     folder: 'Movies/Safi',
                     folders: SaveFolders.fallback,
-                    onStart: (option, extras, subtitle, {embedSubtitle = false, hardSubtitle = false}) {},
+                    onStart: (option, extras, subtitle, {embedSubtitle = false, hardSubtitle = false, transcript = true}) {},
                   ),
                   child: const Text('open'),
                 ),
@@ -110,6 +112,8 @@ void main() {
       ),
     );
     await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey<String>('mode-card-video')));
     await tester.pumpAndSettle();
     expect(find.textContaining('شاهد دلوقتي'), findsNothing);
   });

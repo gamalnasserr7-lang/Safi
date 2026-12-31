@@ -21,7 +21,7 @@ Widget _home({String? offer, VoidCallback? onUse, VoidCallback? onDismiss}) {
         error: null,
         onUrlChanged: (_) {},
         onFetch: (_) {},
-        onStartDownload: (option, extras, subtitle, {embedSubtitle = false, hardSubtitle = false}) {},
+        onStartDownload: (option, extras, subtitle, {embedSubtitle = false, hardSubtitle = false, transcript = true}) {},
         folder: 'Movies/Safi',
         folders: SaveFolders.fallback,
         onFolderTap: () {},

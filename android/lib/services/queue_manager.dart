@@ -6,8 +6,9 @@ import '../models/models.dart';
 /// «في الانتظار» هو اللي بيبدأ، ولما تنزيل يخلص أو يفشل أو يتلغي بيتنادى
 /// `pump` تاني فيبدأ اللي بعده.
 class QueueManager {
-  QueueManager({required this.onStart, int limit = 1})
-      : _limit = limit.clamp(minLimit, maxLimit);
+  QueueManager({required this.onStart, int limit = 1, int directLimit = 2})
+      : _limit = limit.clamp(minLimit, maxLimit),
+        _directLimit = directLimit.clamp(minDirectLimit, maxDirectLimit);
 
   /// سقف ثابت جوه الطابور: اتنين في نفس الوقت. الرقم مش إعداد للمستخدم
   /// ومفيش واجهة بتغيّره — هو نفس سقف المحرك (`MAX_PARALLEL_DOWNLOADS` في
@@ -16,11 +17,23 @@ class QueueManager {
   static const int minLimit = 1;
   static const int maxLimit = 2;
 
+  /// سقف المسار المباشر (HTTP من غير بايثون): المستخدم بيظبطه من إعدادات
+  /// التنزيل لحد ٥. السقف ده مايتخطاش ٥ مهما كان الرقم المحفوظ.
+  static const int minDirectLimit = 1;
+  static const int maxDirectLimit = 5;
+
   /// بيتنادى لما عنصر يبقى دوره، بعد ما حالته تتحول لـ`running`.
   final void Function(DownloadItem item) onStart;
 
   int _limit;
   int get limit => _limit;
+
+  int _directLimit;
+
+  /// سقف التنزيلات المباشرة في نفس الوقت (من إعدادات التنزيل).
+  int get directLimit => _directLimit;
+  set directLimit(int value) =>
+      _directLimit = value.clamp(minDirectLimit, maxDirectLimit);
 
   /// تغيير الحد الداخلي (بيستخدمه الاختبار). الرقم بيتحصر بين ١ و٢،
   /// والقيمة الغريبة بتترجع للحد الأقصى أو الأدنى زي ما هي.
@@ -36,12 +49,39 @@ class QueueManager {
   ///
   /// المتوقّف مؤقتًا مابيتحسبش شغّال ومابيتحركش من مكانه: التكميل قرار
   /// المستخدم مش الطابور.
-  void pump(List<DownloadItem> items) {
-    var running = runningCount(items);
+  /// بيبدأ من أول الطابور، بس بعدّادين:
+  ///
+  /// - المسار المباشر (HTTP) سقفه [directLimit] — لحد ٥ زي ما المستخدم ظبط.
+  /// - المحرك (بايثون + yt-dlp + ffmpeg) سقفه [limit] — ٢، لأن كل تنزيل
+  ///   فيه عمليتين تقيلتين على الجهاز.
+  ///
+  /// السقفين منفصلين عن قصد: خمسة صفوف مباشرة مش هتزحم بايثون، وصف المحرك
+  /// اللي مستني مابيتحسبش على المباشر. العنصر اللي سقفه مليان بيتخطى
+  /// (continue) مش بيوقف الطابور كله.
+  void pump(List<DownloadItem> items, {bool Function(DownloadItem)? isDirect}) {
+    var engineRunning = 0;
+    var directRunning = 0;
+    for (final item in items) {
+      if (!item.isActive) continue;
+      if (isDirect?.call(item) ?? false) {
+        directRunning += 1;
+      } else {
+        engineRunning += 1;
+      }
+    }
     for (final item in waiting(items)) {
-      if (running >= _limit) return;
+      final direct = isDirect?.call(item) ?? false;
+      if (direct) {
+        if (directRunning >= _directLimit) continue;
+      } else {
+        if (engineRunning >= _limit) continue;
+      }
       item.phase = DownloadPhase.running;
-      running += 1;
+      if (direct) {
+        directRunning += 1;
+      } else {
+        engineRunning += 1;
+      }
       onStart(item);
     }
   }

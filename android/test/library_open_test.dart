@@ -29,7 +29,6 @@ DownloadItem _done({
 
 Future<void> _pumpLibrary(WidgetTester tester, List<DownloadItem> items,
     {required void Function(DownloadItem) onOpen,
-    required void Function(DownloadItem) onOpenExternal,
     void Function(DownloadItem)? onSubtitle}) async {
   await tester.pumpWidget(
     MaterialApp(
@@ -43,11 +42,12 @@ Future<void> _pumpLibrary(WidgetTester tester, List<DownloadItem> items,
             onRemove: (_) {},
             onRetry: (_) {},
             onOpen: onOpen,
-            onOpenExternal: onOpenExternal,
             onOpenSubtitle: (_) {},
             onOpenTranscript: (_) {},
+            onShield: (_) {},
             onShare: (_) {},
             onOpenFolder: (_) {},
+            onOpenTranscriptsFolder: () {},
             onPause: (_) {},
             onResume: (_) {},
             onMoveUp: (_) {},
@@ -69,7 +69,7 @@ void main() {
     final external = <DownloadItem>[];
     final item = _done();
     await _pumpLibrary(tester, <DownloadItem>[item],
-        onOpen: opened.add, onOpenExternal: external.add);
+        onOpen: opened.add);
 
     await tester.tap(find.text('فتح'));
     await tester.pump();
@@ -79,21 +79,18 @@ void main() {
     expect(external, isEmpty);
   });
 
-  testWidgets('المشغّل التاني موجود كاختيار صريح لوحده', (tester) async {
-    final external = <DownloadItem>[];
-    await _pumpLibrary(tester, <DownloadItem>[_done()],
-        onOpen: (_) {}, onOpenExternal: external.add);
-
-    expect(find.text('مشغّل تاني'), findsOneWidget);
-    await tester.tap(find.text('مشغّل تاني'));
-    await tester.pump();
-    expect(external.length, 1);
+  testWidgets('«مشغّل تاني» اتشال من الصف خلاص', (tester) async {
+    // القرار: الزرار ده بيتشال من التطبيق مش يتصلح. الفتح جوّه التطبيق هو
+    // المسار الوحيد، ومفيش زرار بيفتح مشغّل خارجي.
+    await _pumpLibrary(tester, <DownloadItem>[_done()], onOpen: (_) {});
+    expect(find.text('مشغّل تاني'), findsNothing);
+    expect(find.text('فتح'), findsOneWidget);
   });
 
   testWidgets('ملف نزل من غير مسار معروف: مفيش زرار فتح بيكدب', (tester) async {
     final opened = <DownloadItem>[];
     await _pumpLibrary(tester, <DownloadItem>[_done(savedPath: null)],
-        onOpen: opened.add, onOpenExternal: (_) {});
+        onOpen: opened.add);
 
     // الصف بيفضل موجود في المكتبة، لكن مفيش «فتح» ولا «مشاركة» من غير مسار.
     expect(find.text('فيديو'), findsOneWidget);
@@ -113,7 +110,6 @@ void main() {
       tester,
       <DownloadItem>[_done(subtitlePath: sub.path)],
       onOpen: (_) {},
-      onOpenExternal: (_) {},
     );
 
     expect(find.text('الترجمة · عربي'), findsOneWidget);
@@ -125,7 +121,6 @@ void main() {
       tester,
       <DownloadItem>[_done(subtitlePath: 'Movies/Safi/مش-موجود.ar.vtt')],
       onOpen: (_) {},
-      onOpenExternal: (_) {},
       onSubtitle: (_) {},
     );
 
@@ -136,13 +131,19 @@ void main() {
     // لون سطر الترجمة نفسه: باهت = الملف مش على القرص.
     final line = tester.widget<Text>(find.text('الترجمة · عربي'));
     expect(line.style?.color, SafiColors.muted);
+    // جلب ترجمة بقى في قائمة ⋮: بنفتحها ونتأكد إن العنصر موجود.
+    await tester.tap(find.byKey(const ValueKey<String>('row-overflow')));
+    await tester.pumpAndSettle();
     expect(find.text('ترجمة'), findsOneWidget);
   });
 
   testWidgets('من غير ترجمة محفوظة: زرار الترجمة بيظهر', (tester) async {
     await _pumpLibrary(tester, <DownloadItem>[_done()],
-        onOpen: (_) {}, onOpenExternal: (_) {}, onSubtitle: (_) {});
+        onOpen: (_) {}, onSubtitle: (_) {});
 
+    // العنصر في قائمة ⋮، مش زرار عريض على الكارت.
+    await tester.tap(find.byKey(const ValueKey<String>('row-overflow')));
+    await tester.pumpAndSettle();
     expect(find.text('ترجمة'), findsOneWidget);
     expect(find.text('الترجمة'), findsNothing);
   });

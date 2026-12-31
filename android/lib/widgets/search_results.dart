@@ -96,18 +96,31 @@ class SearchSelectionBar extends StatelessWidget {
     required this.count,
     required this.onDownload,
     required this.onCancel,
+    this.total = 0,
+    this.onSelectAll,
   });
 
   final int count;
   final VoidCallback? onDownload;
   final VoidCallback? onCancel;
 
+  /// عدد النتائج الظاهرة دلوقتي: منه بنعرف «الكل» اتحدد ولا لسه.
+  final int total;
+
+  /// تحديد كل النتائج الظاهرة مرة واحدة.
+  final VoidCallback? onSelectAll;
+
   /// زرارين صغيرين على نفس السطر: الشريط بيفضل سطر واحد على أضيق شاشة.
   static final ButtonStyle _barButtonStyle = TextButton.styleFrom(
     padding: const EdgeInsets.symmetric(horizontal: 8),
     minimumSize: const Size(0, 30),
     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-    textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+    textStyle: const TextStyle(
+      fontSize: 12,
+      fontWeight: FontWeight.w800,
+      fontFamily: 'Noto Sans Arabic',
+      fontFamilyFallback: kFontFallback,
+    ),
   );
 
   @override
@@ -133,10 +146,18 @@ class SearchSelectionBar extends StatelessWidget {
                 ),
               ),
             ),
+            // «تحميل الكل»: تحديد كل النتائج الظاهرة بدل ما المستخدم يدوس
+            // صف صف. بيختفي لما الكل متحدد خلاص (مالوش معنى ساعتها).
+            if (onSelectAll != null && total > 0 && count < total)
+              TextButton(
+                onPressed: onSelectAll,
+                style: _barButtonStyle,
+                child: const Text('تحميل الكل'),
+              ),
             TextButton(
               onPressed: count == 0 ? null : onDownload,
               style: _barButtonStyle,
-              child: const Text('تنزيل المحدد'),
+              child: Text(count == 0 ? 'تنزيل' : 'تنزيل ($count)'),
             ),
             TextButton(
               onPressed: onCancel,
@@ -341,15 +362,16 @@ String? formatViews(int? count) {
   if (count >= 1000) {
     return '${_short(count / 1000)} ألف مشاهدة';
   }
-  return '$count مشاهدة';
+  return '${arabicDigits('$count')} مشاهدة';
 }
 
 /// فاصلة عربية: النقطة اللاتينية جوه نص عربي بتقلب ترتيب الرقم.
 String _short(double value) {
-  if (value >= 100) return value.round().toString();
+  if (value >= 100) return arabicDigits(value.round().toString());
   final text = value.toStringAsFixed(1);
-  if (text.endsWith('.0')) return text.substring(0, text.length - 2);
-  return text.replaceAll('.', '\u066B');
+  final trimmed =
+      text.endsWith('.0') ? text.substring(0, text.length - 2) : text;
+  return arabicDigits(trimmed).replaceAll('.', '\u066B');
 }
 
 /// مكان الصورة وهي بتتحمّل أو لو مفتحتش: لون هادي وأيقونة، مش مربع مكسور.

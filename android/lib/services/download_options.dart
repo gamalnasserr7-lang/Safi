@@ -115,6 +115,25 @@ List<DownloadOption> subtitleOptions(SubtitleTrack track) {
   ];
 }
 
+/// حدود المقطع من فلاجز المحرك: `*HH:MM:SS-HH:MM:SS`.
+///
+/// الشيت بيحوّل الحقلين لفلاجز، والطابور بيعيد بناء العنصر من الحفظ. القراءة
+/// من الفلاجز نفسها بتخلي الحدود تعيش مع العنصر من غير عقد تاني بين الشيت
+/// والطابور.
+({int start, int end})? parseTrimSection(List<DownloadOption> extras) {
+  for (final option in extras) {
+    if (option.key != '--download-sections') continue;
+    final value = option.value ?? '';
+    final match = RegExp(r'^\*([0-9:]+)-([0-9:]+)$').firstMatch(value.trim());
+    if (match == null) continue;
+    final start = parseMmSs(match.group(1)!);
+    final end = parseMmSs(match.group(2)!);
+    if (start == null || end == null || end <= start) continue;
+    return (start: start, end: end);
+  }
+  return null;
+}
+
 /// سبب رفض المقطع بالعربي، أو null لو سليم. الحقلين فاضيين معناه «الفيديو
 /// كله» ومش خطأ.
 String? trimProblem(String from, String to, {int? durationSeconds}) {

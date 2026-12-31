@@ -1,5 +1,5 @@
 String formatBytes(int? bytes) {
-  if (bytes == null || bytes <= 0) return '—';
+  if (bytes == null || bytes <= 0) return '-';
   const units = ['بايت', 'ك.ب', 'م.ب', 'ج.ب'];
   var value = bytes.toDouble();
   var unit = 0;
@@ -22,12 +22,12 @@ String formatDuration(int seconds) {
 }
 
 String formatSpeed(double? bytesPerSecond) {
-  if (bytesPerSecond == null || bytesPerSecond <= 0) return '—';
+  if (bytesPerSecond == null || bytesPerSecond <= 0) return '-';
   return '${formatBytes(bytesPerSecond.round())}/ث';
 }
 
 String formatEta(int? seconds) {
-  if (seconds == null || seconds <= 0) return '—';
+  if (seconds == null || seconds <= 0) return '-';
   if (seconds < 60) return 'باقي $seconds ث';
   final m = seconds ~/ 60;
   final s = seconds % 60;
@@ -153,7 +153,7 @@ String _decodeOnce(String input) {
     '&gt;': '>',
     '&nbsp;': ' ',
     '&hellip;': '…',
-    '&mdash;': '—',
+    '&mdash;': '-',
     '&ndash;': '–',
     '&rsquo;': '’',
     '&lsquo;': '‘',
@@ -178,4 +178,20 @@ String sourceLabel(String source) {
     default:
       return '';
   }
+}
+
+/// الأرقام العربية الهندية. الواجهة عربية بالكامل، و«481 ألف» وسط نص عربي
+/// بتتقرا غلط وبتقلب ترتيب الرقم مع الألف.
+const String _arabicDigitTable = '٠١٢٣٤٥٦٧٨٩';
+
+String arabicDigits(String text) {
+  final buffer = StringBuffer();
+  for (final rune in text.runes) {
+    if (rune >= 0x30 && rune <= 0x39) {
+      buffer.write(_arabicDigitTable[rune - 0x30]);
+    } else {
+      buffer.writeCharCode(rune);
+    }
+  }
+  return buffer.toString();
 }

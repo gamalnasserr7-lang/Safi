@@ -16,6 +16,9 @@ import android.os.SystemClock
  */
 object PlayTraceNative {
     private const val MAX_LINES = 800
+
+    /// أطول سطر مقبول: التقرير بيتبعت نص، وسطر ضخم بيضيّع الباقي.
+    private const val MAX_LINE_CHARS = 400
     private val lock = Any()
     private var traceId: String = "-"
     private var startNs: Long = 0L
@@ -46,8 +49,11 @@ object PlayTraceNative {
         }
     }
 
-    /// سطر جاهز من Dart بنفس الصيغة. بيتضاف زي ما هو (بعد تنضيف)، عشان
-    /// سطور Dart وسطور Kotlin يطلعوا في تقرير واحد بنفس الـtrace.
+    /// سطر جاهز من Dart بنفس الصيغة.
+    ///
+    /// **مايتنضفش**: قبل كده كان بيمر على sanitize فكل مسافة و`=` بيتحولوا
+    /// لـ`_`، والتقرير يبقى مرآة مشوّهة بدل سطور Dart زي ما هي. اللي بيتعمل
+    /// هنا بس: شيل أسطر جديدة (عشان سطر = سطر) وقص الطول.
     fun appendRaw(line: String) {
         try {
             synchronized(lock) {
@@ -56,7 +62,18 @@ object PlayTraceNative {
                     dropped++
                     return
                 }
-                lines.add(sanitize(line))
+                val oneLine = line
+                    .replace("\r", " ")
+                    .replace("\n", " ")
+                    .trim()
+                if (oneLine.isEmpty()) return
+                lines.add(
+                    if (oneLine.length <= MAX_LINE_CHARS) {
+                        oneLine
+                    } else {
+                        oneLine.substring(0, MAX_LINE_CHARS) + "…"
+                    },
+                )
             }
         } catch (t: Throwable) {
             // متعمّد: القياس مايكسرش التشغيل.
@@ -88,6 +105,9 @@ object PlayTraceNative {
         builder.append(" event=").append(sanitize(event))
         builder.append(" elapsed_ms=").append(elapsedMs)
         builder.append(" thread=").append(sanitize(Thread.currentThread().name))
+        // الساعة أصلية هنا، والسطر بيقولها عشان أرقام Dart وأرقام Kotlin
+        // ماتتخلطش في التقرير.
+        builder.append(" clock=native")
         for ((key, value) in fields) {
             builder.append(' ').append(sanitize(key)).append('=').append(sanitize(value))
         }

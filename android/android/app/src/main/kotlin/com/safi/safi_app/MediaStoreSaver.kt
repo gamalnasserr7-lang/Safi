@@ -21,6 +21,11 @@ object MediaStoreSaver {
     /// مكان الترجمة: مجموعة Downloads بتقبل «Download» و«Documents» بس
     /// كأول مجلد. «Movies/Safi» عليها بترمي IllegalArgumentException،
     /// والملف كان بيروح لمساحة التطبيق بدل ما يبان للمستخدم.
+    /// مجلد الترجمات والنصوص. المستخدم طلبه بنفسه: مجلد عربي جوّه Documents
+    /// عشان يلاقي النص من غير ما يدوّر في مجلد التنزيلات.
+    private const val TRANSCRIPTS_DIR = "Documents/Safi/الترجمات"
+
+    /// ملف الترجمة (.srt) بيفضل جنب الفيديو في مجلد الوسائط، مش في الترجمات.
     private const val SUBTITLE_DIR = "Download/Safi"
     private const val AUDIO_DIR = "Music/Safi"
 
@@ -28,6 +33,18 @@ object MediaStoreSaver {
         val relative = if (isAudio) AUDIO_DIR else VIDEO_DIR
         val mime = mimeFor(source)
         val displayName = safeDisplayName(source.name)
+
+        // المستخدم اختار مجلد تنزيل بنفسه؟ الملف بيتكتب جوّه المجلد ده فعلًا.
+        // لو الكتابة فشلت (صلاحية اتشالت، مزوّد مش متاح) بنكمّل على
+        // MediaStore بدل ما التنزيل يضيع.
+        val chosen = SafiFolder.publish(context, source, mime, displayName)
+        if (chosen != null) {
+            try {
+                source.delete()
+            } catch (_: Throwable) {
+            }
+            return chosen
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {
@@ -89,7 +106,13 @@ object MediaStoreSaver {
     /// [videoStem] اسم ملف الفيديو المحفوظ من غير امتداده: لو MediaStore
     /// غيّر اسم الفيديو لـ«العنوان (1).mp4»، الترجمة بتتسمّى «العنوان (1).srt»
     /// بدل «العنوان.srt»، والمشغّل بيلاقيها.
-    fun publishText(context: Context, source: File, mime: String, videoStem: String? = null): String {
+    fun publishText(
+        context: Context,
+        source: File,
+        mime: String,
+        videoStem: String? = null,
+        relativeDir: String = TRANSCRIPTS_DIR,
+    ): String {
         val extension = source.extension.ifEmpty { "srt" }
         val wanted = if (videoStem != null && videoStem.isNotBlank()) "$videoStem.$extension" else source.name
         val displayName = safeDisplayName(wanted)
@@ -99,7 +122,7 @@ object MediaStoreSaver {
                 val values = ContentValues().apply {
                     put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
                     put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                    put(MediaStore.MediaColumns.RELATIVE_PATH, SUBTITLE_DIR)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, relativeDir)
                     put(MediaStore.MediaColumns.IS_PENDING, 1)
                 }
                 val resolver = context.contentResolver
@@ -125,10 +148,10 @@ object MediaStoreSaver {
                     // «Movies/Safi/x.srt» مش ملف على الجهاز.
                     val absolute = File(
                         Environment.getExternalStorageDirectory(),
-                        "$SUBTITLE_DIR/$actualName",
+                        "$relativeDir/$actualName",
                     )
                     if (absolute.exists()) return absolute.absolutePath
-                    return "$SUBTITLE_DIR/$actualName"
+                    return "$relativeDir/$actualName"
                 }
             } catch (t: Throwable) {
                 // بنكمّل على مساحة التطبيق بدل ما نضيّع الملف.

@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 
 import '../format_utils.dart';
 import '../models/models.dart';
+import '../services/download_progress.dart';
 import '../services/error_mapper.dart';
+import '../services/subtitles.dart';
+import '../services/text_only.dart';
 import '../theme/app_theme.dart';
 
 /// صف واحد في شاشة التنزيلات، بأسلوب «زجاج»: كارت شفاف، النسبة كبيرة، شريط
@@ -26,9 +29,10 @@ class DownloadRow extends StatelessWidget {
     this.onMoveDown,
     this.onDetails,
     this.onSubtitle,
+    this.onOverrideNetwork,
     this.onOpenSubtitle,
     this.onOpenTranscript,
-    this.onOpenExternal,
+    this.onShield,
   });
 
   final DownloadItem item;
@@ -50,18 +54,23 @@ class DownloadRow extends StatelessWidget {
   /// فتح شيت التفاصيل: الضغط على اسم الملف بيفتحه.
   final VoidCallback? onDetails;
 
-  /// فتح الملف في مشغّل تاني على الجهاز.
-  final VoidCallback? onOpenExternal;
 
   /// جلب ترجمة لملف نزل خلاص. بيظهر بس لما يكون فيه لغات متاحة ولسه
   /// مفيش ترجمة محفوظة مع الملف.
   final VoidCallback? onSubtitle;
+
+  /// «نزّل دلوقتي» على صف ممسوك «في انتظار Wi-Fi»: تجاوز بلمسة واحدة.
+  final VoidCallback? onOverrideNetwork;
 
   /// فتح ملف الترجمة اللي نزل مع الفيديو وقراءة نصه.
   final VoidCallback? onOpenSubtitle;
 
   /// فتح النص الكامل (الترجمة + النص الأصلي) في شاشة قراءة.
   final VoidCallback? onOpenTranscript;
+
+  /// الدرع: تسليم الملف للتطبيق المساعد (شيل موسيقى / تمويه). مابيظهرش
+  /// على كارت نص: مالوش معنى على ملف نص.
+  final VoidCallback? onShield;
 
   @override
   Widget build(BuildContext context) {
@@ -118,7 +127,9 @@ class DownloadRow extends StatelessWidget {
                   ),
                 ),
               ),
-              if (active) ...[
+              // نسبة فاضية (0%) وهي مش بتتحرك مش معلومة: بتتشال والصف
+              // بيقول مرحلته في السطر اللي تحت بدلها.
+              if (active && !item.starting) ...[
                 const SizedBox(width: 8),
                 Text(
                   '${item.percent.toStringAsFixed(0)}%',
@@ -132,9 +143,12 @@ class DownloadRow extends StatelessWidget {
           // تشغيل التطبيق — ولو الملف مش موجود بنقول السبب بدل زرار ميت.
           if ((item.subtitlePath ?? '').isNotEmpty) ...[
             const SizedBox(height: 8),
-            _subtitleLine(),
+            _subtitleLine(context),
           ],
-          if (active || done || item.isPaused) ...[
+          // الشريط بس وهو شغّال أو متوقف. «تم» مابياخدش شريط أخضر بعرض
+          // الكارت: الصف الخلصان بيبقى هادي ومضغوط، وأربعة أو خمسة يبانوا
+          // على شاشة واحدة.
+          if ((active || item.isPaused) && !item.isTextOnly) ...[
             const SizedBox(height: 11),
             if (item.merging && item.phase == DownloadPhase.running)
               _indeterminateBar(accent)
@@ -151,13 +165,13 @@ class DownloadRow extends StatelessWidget {
             const SizedBox(height: 10),
             _errorBox(context),
           ],
-          // «تم» بس فيه حاجة تتقال (الحرق ماحصلش): سطر هادي، مش صندوق خطأ.
+          // «تم» بس فيه حاجة تتقال (الإظهار ماحصلش): سطر هادي، مش صندوق خطأ.
           if (done && (item.message ?? '').isNotEmpty) ...[
             const SizedBox(height: 8),
             _noteLine(),
           ],
           const SizedBox(height: 11),
-          _actions(failed: failed, active: active),
+          _actions(context, failed: failed, active: active),
         ],
       ),
     );
@@ -168,12 +182,24 @@ class DownloadRow extends StatelessWidget {
     required bool active,
     required Color accent,
   }) {
-    final (label, color) = switch (item.phase) {
+    final (label, color) = item.isTextOnly
+        ? ('نص فقط', SafiColors.gold)
+        : switch (item.phase) {
       DownloadPhase.queued => ('في الانتظار', SafiColors.muted),
       // بينزل بجد ولا لسه بيبدأ؟ قبل كده كان بيقول «بينزل» و0% من غير
       // سرعة، والمستخدم يقعد يستنى وهو مش عارف هو شغال ولا واقف.
-      DownloadPhase.running =>
-        item.starting ? ('بيبدأ', SafiColors.gold) : ('بينزل', SafiColors.gold),
+      // المرحلة الحقيقية بدل «بيبدأ» المبهمة: قبل ما المحرك يرد إحنا
+      // بنجهّز الملف، وبعد ما يرد إحنا بنستخرج الرابط من يوتيوب. الاتنين
+      // ممكن ياخدوا وقت، والمستخدم لازم يعرف هو واقف فين.
+      // القص بيحصل بعد ما التنزيل يخلص، والصف بيقولها بدل «تم» وهو لسه
+      // بيقص الملف.
+      DownloadPhase.done when item.trimming => ('بيقص', SafiColors.gold),
+      DownloadPhase.done when item.postStage.isNotEmpty => ('بيجهّز', SafiColors.gold),
+      DownloadPhase.running => item.starting
+          ? (item.ackMs == null
+                ? ('بيجهّز', SafiColors.gold)
+                : ('بيستخرج', SafiColors.gold))
+          : ('بينزل', SafiColors.gold),
       DownloadPhase.paused => ('متوقف', SafiColors.gold),
       DownloadPhase.done => ('تم', SafiColors.green),
       // فشل بجملة جاهزة (تنزيل مباشر): بنقول «فشل» وبنعرض الجملة، بدل ما
@@ -296,66 +322,93 @@ class DownloadRow extends StatelessWidget {
     );
   }
 
-  /// سطر الترجمة: الاسم واللغة، وبيدوس عليه المستخدم يقرا النص.
-  Widget _subtitleLine() {
-    final language = item.subtitleLanguage;
-    final onDisk = item.subtitleOnDisk;
-    return InkWell(
-      onTap: onOpenSubtitle,
-      borderRadius: BorderRadius.circular(8),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 3),
-        child: Row(
-          children: [
-            Icon(
-              Icons.subtitles_outlined,
-              size: 14,
-              color: onDisk ? SafiColors.gold : SafiColors.muted,
+  /// تأكيد الحذف من القائمة: خطوة واحدة، وبتقول الملف بيفضل على الجهاز.
+  Future<void> _confirmRemove(BuildContext context) async {
+    if (onRemove == null) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          backgroundColor: SafiColors.surface,
+          title: const Text('حذف من القائمة؟', style: TextStyle(fontSize: 15)),
+          content: Text(
+            item.isTextOnly
+                ? 'الصف هيتشال، وملف النص هيتشال من المجلد كمان.'
+                : 'الصف هيتشال من القائمة، والملف اللي على الجهاز مابيتلمسش.',
+            style: SafiText.meta,
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('إلغاء'),
             ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                language.isEmpty ? 'الترجمة' : 'الترجمة · $language',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  color: onDisk ? SafiColors.gold : SafiColors.muted,
-                ),
+            FilledButton(
+              key: const ValueKey<String>('row-remove-confirm'),
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              style: FilledButton.styleFrom(
+                backgroundColor: SafiColors.red,
+                foregroundColor: const Color(0xFF1A0606),
               ),
+              child: const Text('حذف'),
             ),
-            if (onDisk)
-              const Icon(
-                Icons.open_in_new_rounded,
-                size: 13,
-                color: SafiColors.gold,
-              ),
-            if ((item.transcriptPath ?? '').isNotEmpty) ...[
-              const SizedBox(width: 10),
-              InkWell(
-                onTap: onOpenTranscript,
-                borderRadius: BorderRadius.circular(8),
-                child: const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  child: Text(
-                    'النص والترجمة',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: SafiColors.gold,
-                    ),
-                  ),
-                ),
-              ),
-            ],
           ],
         ),
       ),
     );
+    if (ok == true) onRemove!();
   }
 
-  /// سطر ملاحظة على صف خلص: بيقول إيه اللي حصل فعلًا (زي «الحرق ماحصلش»)
+  /// شيبس الترجمة والنص: جنب بعض في Wrap، مش سطر طويل بعنصر بعيد.
+  Widget _subtitleLine(BuildContext context) {
+    final fromFile = item.subtitleLanguage;
+    final chosen = item.subtitle;
+    final language = fromFile.isNotEmpty
+        ? fromFile
+        : (chosen == null ? '' : subtitleLanguageName(chosen.code, chosen.name));
+    final onDisk = item.subtitleOnDisk;
+    return Wrap(
+      spacing: 8,
+      runSpacing: 6,
+      children: [
+        _Chip(
+          key: const ValueKey<String>('row-subtitle-chip'),
+          icon: Icons.subtitles_outlined,
+          label: language.isEmpty ? 'الترجمة' : 'الترجمة · $language',
+          active: onDisk,
+          onTap: () {
+            if (!onDisk) {
+              ScaffoldMessenger.of(context)
+                ..hideCurrentSnackBar()
+                ..showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                      'ملف الترجمة مش موجود على الجهاز، يمكن اتمسح.',
+                      style: TextStyle(fontSize: 12.5),
+                    ),
+                    backgroundColor: Color(0xFF1B1C1F),
+                    behavior: SnackBarBehavior.floating,
+                    duration: Duration(milliseconds: 2200),
+                  ),
+                );
+              return;
+            }
+            onOpenSubtitle?.call();
+          },
+        ),
+        if ((item.transcriptPath ?? '').isNotEmpty)
+          _Chip(
+            key: const ValueKey<String>('row-transcript-chip'),
+            icon: Icons.description_outlined,
+            label: 'النص والترجمة',
+            active: true,
+            onTap: onOpenTranscript,
+          ),
+      ],
+    );
+  }
+
+  /// سطر ملاحظة على صف خلص: بيقول إيه اللي حصل فعلًا (زي «الإظهار ماحصلش»)
   /// من غير ما يبقى شكله فشل.
   Widget _noteLine() {
     return Row(
@@ -377,7 +430,27 @@ class DownloadRow extends StatelessWidget {
     );
   }
 
-  Widget _actions({required bool failed, required bool active}) {
+  Widget _actions(
+    BuildContext context, {
+    required bool failed,
+    required bool active,
+  }) {
+    // صف ممسوك عشان بيانات الهاتف: زرار واحد ينزّله دلوقتي، وده أهم من أي
+    // زرار تاني على الصف في الحالة دي.
+    if (item.waitingNetwork && item.isQueued && onOverrideNetwork != null) {
+      return Row(
+        children: [
+          Expanded(
+            child: _Primary(
+              icon: Icons.bolt_rounded,
+              label: 'نزّل دلوقتي',
+              color: SafiColors.gold,
+              onTap: onOverrideNetwork,
+            ),
+          ),
+        ],
+      );
+    }
     if (active) {
       return Row(
         children: [
@@ -477,75 +550,94 @@ class DownloadRow extends StatelessWidget {
       );
     }
     if (item.phase == DownloadPhase.done) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
+      // صف أكشن واحد نضيف: فتح (ذهبي)، مشاركة والمجلد (حبوب صغيرة)، و⋮
+      // لكل اللي نادر. شريط «حذف من القائمة» العريض اتشال من هنا ودخل
+      // القائمة، فالكارت بقى مضغوط وأربعة أو خمسة يبانوا على شاشة واحدة.
+      // كارت النص ممكن يكون مساره في transcriptPath: الاتنين مسار حقيقي.
+      final donePath = (item.savedPath ?? '').isNotEmpty
+          ? item.savedPath
+          : (item.isTextOnly ? item.transcriptPath : null);
+      final hasPath = (donePath ?? '').isNotEmpty;
+      // العرض الحقيقي بيحدد الشكل: لو المساحة مش كفاية لكلمة مقروءة،
+      // مشاركة والمجلد بينزلوا في ⋮ بدل ما يتقصّوا لـ«مشار...». زرار
+      // بأيقونة من غير اسم مقروء أسوأ من عنصر في القائمة بيقول اسمه.
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          // ٣٠٠ بيكفي: زرار أساسي ١١٢ + بيّلتين + ⋮. قبل كده كان ٣٤٠
+          // فالكارت العادي (٣٩٠ شاشة ناقص الحشو) كان بيقع في العرض الضيق
+          // والبيّلات تستخبى في ⋮ من غير داعي.
+          // الخط الكبير بيكبّر البيّلات، فالعرض المطلوب بيكبر معاه: عند
+          // ١.٦ مثلًا الصف الواسع مش بيدخل، فبنروح على ⋮ بدل ما يفيض.
+          final scale = MediaQuery.textScalerOf(context).scale(1.0);
+          final wide = constraints.maxWidth >= 272 * scale;
+          return Row(
             children: [
-              // فتح ومشاركة بيحتاجوا مسار حقيقي. لو المسار مش معروف (سجل قديم
-              // أو الملف اتمسح) مفيش زرار بيعمل حاجة فاضية — بنسيب المجلد
-              // والحذف بس.
-              if (item.savedPath?.isNotEmpty == true) ...[
+              // العرض الواسع: زرار أساسي بعرض ثابت (مش بيتمدّد فيقصّ
+              // كلامه). العرض الضيق: الزرار الأساسي بياخد الباقي،
+              // و«مشاركة» و«المجلد» بيروحوا جوّه ⋮.
+              if (hasPath && wide)
+                SizedBox(
+                  width: 96,
+                  child: _Primary(
+                    icon: item.isTextOnly
+                        ? Icons.article_outlined
+                        : Icons.play_arrow_rounded,
+                    label: item.isTextOnly ? 'افتح النص' : 'فتح',
+                    color: SafiColors.gold,
+                    onTap:
+                        item.isTextOnly ? (onOpenTranscript ?? onOpen) : onOpen,
+                  ),
+                )
+              else if (hasPath)
                 Expanded(
                   child: _Primary(
-                    icon: Icons.play_arrow_rounded,
-                    label: 'فتح',
+                    icon: item.isTextOnly
+                        ? Icons.article_outlined
+                        : Icons.play_arrow_rounded,
+                    label: item.isTextOnly ? 'افتح النص' : 'فتح',
                     color: SafiColors.gold,
-                    onTap: onOpen,
+                    onTap:
+                        item.isTextOnly ? (onOpenTranscript ?? onOpen) : onOpen,
                   ),
                 ),
-                const SizedBox(width: 8),
-                _Small(
-                  icon: Icons.ios_share_rounded,
-                  label: 'مشاركة',
-                  color: SafiColors.muted,
-                  onTap: onShare,
+              if (hasPath && wide) ...[
+                const SizedBox(width: 6),
+                Flexible(
+                  child: _Small(
+                    label: 'مشاركة',
+                    color: SafiColors.muted,
+                    onTap: onShare,
+                  ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
               ],
-              _Small(
-                icon: Icons.folder_open_rounded,
-                label: 'المجلد',
-                color: SafiColors.muted,
-                onTap: onOpenFolder,
+              if (wide) ...[
+                Flexible(
+                  child: _Small(
+                    label: 'المجلد',
+                    color: SafiColors.muted,
+                    onTap: onOpenFolder,
+                  ),
+                ),
+                const SizedBox(width: 2),
+              ],
+              if (!wide && hasPath) const Spacer(),
+              _RowOverflow(
+                hasTranscript: (item.transcriptPath ?? '').isNotEmpty,
+                canFetchSubtitle: onSubtitle != null &&
+                    !item.subtitleOnDisk &&
+                    item.subtitleTracks.isNotEmpty,
+                onSubtitle: onSubtitle,
+                canShield: onShield != null && !item.isTextOnly,
+                onTranscript: onOpenTranscript,
+                onShield: onShield,
+                onShare: wide ? null : onShare,
+                onFolder: wide ? null : onOpenFolder,
+                onRemove: () => _confirmRemove(context),
               ),
             ],
-          ),
-          // مشغّل تاني على الجهاز: اختيار صريح، مش المسار الأساسي.
-          if (onOpenExternal != null) ...[
-            const SizedBox(height: 8),
-            _Small(
-              icon: Icons.open_in_new_rounded,
-              label: 'مشغّل تاني',
-              color: SafiColors.muted,
-              onTap: onOpenExternal,
-              wide: true,
-            ),
-          ],
-          // ترجمة لملف نزل خلاص: بتظهر بس لما تكون فيه لغات معروفة ولسه
-          // مفيش ترجمة محفوظة على القرص. المسار لوحده مش دليل — الصف كان
-          // بيخفي الزرار ويقول «معاها» والملف مش موجود.
-          if (onSubtitle != null &&
-              !item.subtitleOnDisk &&
-              item.subtitleTracks.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            _Small(
-              icon: Icons.subtitles_outlined,
-              label: 'ترجمة',
-              color: SafiColors.gold,
-              onTap: onSubtitle,
-              wide: true,
-            ),
-          ],
-          const SizedBox(height: 8),
-          _Small(
-            icon: Icons.delete_outline,
-            label: 'حذف من القائمة',
-            color: SafiColors.muted,
-            onTap: onRemove,
-            wide: true,
-          ),
-        ],
+          );
+        },
       );
     }
     return _Primary(
@@ -570,27 +662,56 @@ class DownloadRow extends StatelessWidget {
   }
 
   String _statusLine() {
+    // «نص فقط»: اللغة والحجم بالكيلوبايت — مش جودة فيديو ولا مسار.
+    if (item.isTextOnly) {
+      final tag = item.label.replaceFirst('نص فقط · ', '').trim();
+      final size = textOnlySizeLabel(item.expectedBytes ?? 0);
+      return tag.isEmpty ? size : '$tag · $size';
+    }
     switch (item.phase) {
       case DownloadPhase.queued:
+        // ممسوك عشان بيانات الهاتف: السطر بيقول السبب الحقيقي بدل
+        // «مستني دوره» اللي بيخلي المستخدم يستنى من غير ما يعرف ليه.
+        if (item.waitingNetwork) {
+          return onOverrideNetwork != null ? 'في انتظار Wi-Fi' : 'مستني الشبكة…';
+        }
         if (item.retrying) return 'بيحاول تاني…';
         return 'مستني دوره في الطابور.';
       case DownloadPhase.paused:
         return 'متوقف عند ${item.percent.toStringAsFixed(0)}%، والتكميل بيكمّل من نفس النقطة.';
       case DownloadPhase.running:
+        // مرحلة محلية (دمج/قص/إظهار/تجهيز): الكلمة أهم من النسبة.
+        final stage = postStageLabel(postStageFromCode(item.postStage));
+        if (stage.isNotEmpty) return stage;
         // لسه مفيش رقم من المحرك: بنقول الحقيقة بدل «- -».
-        if (item.starting) return 'بنجهّز التنزيل…';
+        if (item.starting) {
+          // قبل رد المحرك: بنجهّز الملف (python + yt-dlp).
+          if (item.ackMs == null) return 'بنجهّز الملف…';
+          // بعد الرد وقبل أول بايت: المحرك بيستخرج الرابط.
+          return 'بنستخرج الرابط…';
+        }
         // النت قطع: الصف بيفضل شغّال ومستني، مش فاشل. المحرك بيكمّل من نفس
         // النقطة أول ما الشبكة ترجع.
-        if (item.waitingNetwork) return 'مستني الشبكة…';
-        if (item.updatingEngine) return 'المحرك قديم — بحدّثه وأحاول تاني…';
+        if (item.waitingNetwork) {
+          return item.isQueued && onOverrideNetwork != null
+              ? 'في انتظار Wi-Fi'
+              : 'مستني الشبكة…';
+        }
+        if (item.updatingEngine) return 'المحرك قديم - بحدّثه وأحاول تاني…';
         if (item.merging) return 'بيدمج الصورة والصوت…';
         final parts = <String>[
+          if (item.downloadedBytes != null) formatBytes(item.downloadedBytes),
           formatSpeed(item.speedBytesPerSecond),
           formatEta(item.etaSeconds),
-        ];
+        ].where((part) => part != '-' && part.isNotEmpty).toList();
         if (item.isDemo) parts.add('عرض');
+        // نسبة بدأت والسرعة لسه ماجتش: بنقول إنه بيبدأ بدل سطر فاضي.
+        if (parts.isEmpty) return 'بيبدأ التحميل…';
         return parts.join(' · ');
       case DownloadPhase.done:
+        if (item.trimming) return 'بيقص الفيديو…';
+        final doneStage = postStageLabel(postStageFromCode(item.postStage));
+        if (doneStage.isNotEmpty) return doneStage;
         // الجودة اللي نزل بيها فعلاً، من نفس الحقول اللي الطلب اتبني بيها.
         final quality = downloadedQualityLine(
           isAudio: item.isAudio,
@@ -692,12 +813,17 @@ class _Primary extends StatelessWidget {
             children: [
               Icon(icon, size: 17, color: color),
               const SizedBox(width: 6),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w800,
-                  color: color,
+              // النص بيتقصّر بدل ما يعدّي العرض على شاشة ضيقة بخط كبير.
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: color,
+                  ),
                 ),
               ),
             ],
@@ -711,18 +837,18 @@ class _Primary extends StatelessWidget {
 /// إجراء ثانوي صغير: نص وأيقونة من غير خلفية، عشان مايزاحمش الأساسي.
 class _Small extends StatelessWidget {
   const _Small({
-    required this.icon,
+    this.icon,
     required this.label,
     required this.color,
     this.onTap,
-    this.wide = false,
   });
 
-  final IconData icon;
+  /// اختياري: في صف الكارت البيّلة نص بس، عشان الصف كله يعدّي في العرض
+  /// المتاح من غير قص.
+  final IconData? icon;
   final String label;
   final Color color;
   final VoidCallback? onTap;
-  final bool wide;
 
   @override
   Widget build(BuildContext context) {
@@ -735,7 +861,6 @@ class _Small extends StatelessWidget {
         borderRadius: BorderRadius.circular(SafiRadius.small),
         child: Container(
           height: 38,
-          width: wide ? double.infinity : null,
           padding: const EdgeInsets.symmetric(horizontal: 10),
           alignment: Alignment.center,
           decoration: BoxDecoration(
@@ -745,8 +870,10 @@ class _Small extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 15, color: color),
-              const SizedBox(width: 5),
+              if (icon != null) ...[
+                Icon(icon, size: 15, color: color),
+                const SizedBox(width: 5),
+              ],
               Flexible(
                 child: Text(
                   label,
@@ -769,3 +896,150 @@ class _Small extends StatelessWidget {
 
 /// شفافية الإجراء اللي مالوش نداء: باين إنه مش شغّال، ولسه في مكانه.
 const double _disabledOpacity = 0.38;
+
+
+/// شيب صغير: أيقونة + نص، عرضه محكوم، ومابيكسرش السطر لو النص طويل.
+class _Chip extends StatelessWidget {
+  const _Chip({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.active,
+    this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool active;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = active ? SafiColors.gold : SafiColors.muted;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(SafiRadius.chip),
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 180),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+        decoration: BoxDecoration(
+          color: active
+              ? SafiColors.gold.withValues(alpha: 0.12)
+              : Colors.white.withValues(alpha: 0.04),
+          borderRadius: BorderRadius.circular(SafiRadius.chip),
+          border: Border.all(
+            color: active
+                ? SafiColors.gold.withValues(alpha: 0.35)
+                : SafiColors.line,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 12, color: color),
+            const SizedBox(width: 5),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w700,
+                  color: color,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// قائمة ⋮ على الكارت الخلصان: النص والترجمة، الدرع، وحذف بتأكيد.
+class _RowOverflow extends StatelessWidget {
+  const _RowOverflow({
+    required this.hasTranscript,
+    required this.canShield,
+    required this.onRemove,
+    this.canFetchSubtitle = false,
+    this.onSubtitle,
+    this.onTranscript,
+    this.onShield,
+    this.onShare,
+    this.onFolder,
+  });
+
+  final bool hasTranscript;
+  final bool canShield;
+  final bool canFetchSubtitle;
+  final VoidCallback? onSubtitle;
+  final VoidCallback? onTranscript;
+  final VoidCallback? onShield;
+
+  /// في العرض الضيق بس: مشاركة والمجلد بيدخلوا القائمة بدل ما يتقصّوا.
+  final VoidCallback? onShare;
+  final VoidCallback? onFolder;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    return PopupMenuButton<String>(
+      key: const ValueKey<String>('row-overflow'),
+      tooltip: 'المزيد',
+      color: SafiColors.surface,
+      icon: const Icon(Icons.more_vert_rounded, size: 18, color: SafiColors.muted),
+      onSelected: (value) {
+        switch (value) {
+          case 'transcript':
+            onTranscript?.call();
+          case 'subtitle':
+            onSubtitle?.call();
+          case 'shield':
+            onShield?.call();
+          case 'share':
+            onShare?.call();
+          case 'folder':
+            onFolder?.call();
+          case 'remove':
+            onRemove();
+        }
+      },
+      itemBuilder: (context) => <PopupMenuEntry<String>>[
+        if (hasTranscript)
+          const PopupMenuItem<String>(
+            value: 'transcript',
+            child: Text('النص والترجمة', style: TextStyle(fontSize: 12.5)),
+          ),
+        if (onShare != null)
+          const PopupMenuItem<String>(
+            value: 'share',
+            child: Text('مشاركة', style: TextStyle(fontSize: 12.5)),
+          ),
+        if (onFolder != null)
+          const PopupMenuItem<String>(
+            value: 'folder',
+            child: Text('المجلد', style: TextStyle(fontSize: 12.5)),
+          ),
+        if (canFetchSubtitle)
+          const PopupMenuItem<String>(
+            value: 'subtitle',
+            child: Text('ترجمة', style: TextStyle(fontSize: 12.5)),
+          ),
+        if (canShield)
+          const PopupMenuItem<String>(
+            value: 'shield',
+            child: Text('الدرع', style: TextStyle(fontSize: 12.5)),
+          ),
+        const PopupMenuItem<String>(
+          value: 'remove',
+          child: Text(
+            'حذف من القائمة',
+            style: TextStyle(fontSize: 12.5, color: SafiColors.red),
+          ),
+        ),
+      ],
+    );
+  }
+}

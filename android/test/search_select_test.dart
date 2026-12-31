@@ -96,7 +96,8 @@ void main() {
     await tester.pump();
 
     expect(find.text('3 محددين'), findsOneWidget);
-    await tester.tap(find.text('تنزيل المحدد'));
+    // الزرار بيقول العدد نفسه: «تنزيل (3)».
+    await tester.tap(find.text('تنزيل (3)'));
     expect(downloads, 1);
     await tester.tap(find.text('إلغاء'));
     expect(cancels, 1);
@@ -110,7 +111,7 @@ void main() {
     )));
     await tester.pump();
     final button = tester.widget<TextButton>(
-      find.widgetWithText(TextButton, 'تنزيل المحدد'),
+      find.widgetWithText(TextButton, 'تنزيل'),
     );
     expect(button.onPressed, isNull);
   });

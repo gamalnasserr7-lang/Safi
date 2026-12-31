@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
@@ -86,6 +87,17 @@ class YtdlpPlugin(
     // ناجح. android_vr وtv مش مطلوب منهم توكن (PO Token Guide، جدول
     // العملاء)، فالقايمة كلها بقت من غير web.
     private val clientChain = "android"
+
+    /// مجلد الترجمات والنصوص: Documents/Safi/الترجمات (اسم عربي، ومجلد
+    /// Documents مش مجلد وسائط فبيحتاج MediaStore.Downloads).
+    private val TRANSCRIPTS_DIR = "Documents/Safi/الترجمات"
+    private val EXTERNAL_STORAGE_AUTHORITY = "com.android.externalstorage.documents"
+
+    /// سطر فحص المحرك (`--version`) للتقرير. الفحص بيشغّل بايثون كامل،
+    /// وكان بيتشغّل مع كل تنزيل — بداية بايثون زيادة قبل كل ملف. النتيجة
+    /// ثابتة في نفس تشغيل التطبيق، فبتتحسب مرة واحدة.
+    @Volatile
+    private var selfTestLine: String? = null
 
     /// المحاولة التانية: web، بس كبديل مش كندّ.
     ///
@@ -312,6 +324,7 @@ class YtdlpPlugin(
             "nativeProbe" -> nativeProbe(call, result)
             // تشخيص رابط ميديا فشل المشغّل فيه (طلب واحد صغير، مش مسار تشغيل).
             "probeStream" -> probeStream(call, result)
+            "networkType" -> networkType(result)
             // تنزيل صف من رد InnerTube: مسارين + دمج بـffmpeg + نشر.
             "downloadMerged" -> downloadMerged(call, result)
             "download" -> download(call, result)
@@ -360,11 +373,15 @@ class YtdlpPlugin(
             // نص الترجمة الكامل كملف .txt في Documents/Safi، مش في مجلد
             // الفيديو: ده مستند بيتقرا، مش وسائط.
             "publishText" -> publishText(call, result)
+            "publishTextTo" -> publishTextTo(call, result)
+            "isShieldInstalled" -> result.success(ShieldBridge.isInstalled(context))
+            "openInShield" -> openInShield(call, result)
             // فتح ملف نصي بمساره أو بالـcontent URI اللي رجع من publishText.
             "openTextFile" -> openTextFile(call, result)
             // قراءة ملف نصي (مسار عادي أو content URI) للقارئ جوّه التطبيق.
             "readTextFile" -> readTextFile(call, result)
             "burnSubtitles" -> burnSubtitles(call, result)
+            "trimVideo" -> trimVideo(call, result)
             "extractAudio" -> extractAudio(call, result)
             "cancelBurn" -> { hardSubCancelled = true; result.success(null) }
             "storage" -> storage(result)
@@ -382,7 +399,12 @@ class YtdlpPlugin(
             }
             "diagnostics" -> diagnostics(result)
             "exportDiagnostics" -> exportDiagnostics(result)
-            "openFolder" -> openFolder(call.argument<Boolean>("isAudio") ?: false, result)
+            "cleanupTemp" -> cleanupTemp(result)
+            "openFolder" -> openFolder(
+                call.argument<Boolean>("isAudio") ?: false,
+                call.argument<String>("target") ?: "",
+                result,
+            )
             else -> result.notImplemented()
         }
     }
@@ -499,7 +521,7 @@ class YtdlpPlugin(
     /// `nativeLibraryDir`. أندرويد ١٠+ مع targetSdk ٢٩+ بيمنع `execve` على
     /// أي ملف تحت `/data/user/0/...` (SELinux W^X)، فالنسخة اللي تحت
     /// `packages/ffmpeg/usr/bin` بتفشل بـ EACCES في حدود ٥٠ مللي — وده
-    /// بالظبط اللي كان بيوقّع الحرق والدمج. مكتبة youtubedl-android نفسها
+    /// بالظبط اللي كان بيوقّع الإظهار والدمج. مكتبة youtubedl-android نفسها
     /// بتنجح لأنها بتشغّل الملف اللي في مجلد المكتبات الأصلية.
     private fun ffmpegExecutable(): File? {
         val native = try {
@@ -520,23 +542,63 @@ class YtdlpPlugin(
         return ffmpegBinary()
     }
 
-    /// مسار المكتبات لـffmpeg: مجلد `usr/lib` بتاع المكتبة + مجلد المكتبات
-    /// الأصلية، لأن الملف التنفيذي محتاج الاتنين.
+    /// مسار المكتبات لـffmpeg.
+    ///
+    /// **حزمة ffmpeg لوحدها مش كفاية.** readelf على اللي بيتنزّل فعلًا بيقول
+    /// إن libavformat/libavcodec/libavfilter بيعتمدوا على مكتبات **مش موجودة
+    /// في أرشيف ffmpeg خالص**:
+    ///   libexpat.so.1      ← libfontconfig ← libbluray ← libavformat
+    ///   libcrypto.so.3     ← libssh ← libavformat
+    ///   libc++_shared.so   ← libx265 ← libavcodec
+    ///   libandroid-support.so        ← libunistring ← libgnutls
+    ///   libandroid-posix-semaphore.so ← libx265
+    /// الخمسة دول موجودين في **حزمة python** (`packages/python/usr/lib`) لأن
+    /// youtubedl-android بيفكّها في نفس المكان. من غيرهم اللينكر بيفشل بـ
+    /// `CANNOT LINK EXECUTABLE … library "libexpat.so.1" not found` والإظهار
+    /// والدمج مايشتغلوش أبدًا. فالمسار بقى فيه الاتنين.
     private fun ffmpegLibraryPath(): String {
-        val parts = ArrayList<String>(2)
-        try {
-            val usrLib = File(
-                File(File(context.noBackupFilesDir, "youtubedl-android"), "packages/ffmpeg"),
-                "usr/lib",
-            )
-            if (usrLib.isDirectory) parts.add(usrLib.absolutePath)
-        } catch (_: Throwable) {
+        val parts = ArrayList<String>(3)
+        for (dir in libraryDirs()) {
+            if (dir.isDirectory) parts.add(dir.absolutePath)
         }
         try {
             parts.add(context.applicationInfo.nativeLibraryDir)
         } catch (_: Throwable) {
         }
         return parts.joinToString(":")
+    }
+
+    /// مجلدات `usr/lib` اللي اللينكر محتاجها: ffmpeg الأول (النسخ الصح من
+    /// مكتباته) وبعده python (المكتبات المشتركة الناقصة).
+    private fun libraryDirs(): List<File> {
+        val packages = File(File(context.noBackupFilesDir, "youtubedl-android"), "packages")
+        return listOf(
+            File(File(packages, "ffmpeg"), "usr/lib"),
+            File(File(packages, "python"), "usr/lib"),
+        )
+    }
+
+    /// معدل البت لمشفّر الجهاز: mediacodec مابياخدش crf، فبنختار رقم معقول
+    /// حسب الدقة. الهدف جودة قريبة من crf23 لـx264 مش مطابقة ليها.
+    private val burnBitrate: String
+        get() {
+            val h = burnTargetHeight
+            return when {
+                h >= 1080 -> "8M"
+                h >= 720 -> "5M"
+                h >= 480 -> "2500k"
+                else -> "1500k"
+            }
+        }
+
+    /// آخر دقة مطلوبة من الواجهة (طول الجودة المختارة)، ٠ لو مش معروفة.
+    @Volatile private var burnTargetHeight = 0
+
+    /// ffprobe: نفس فكرة ffmpeg — الملف التنفيذي في nativeLibraryDir وبس
+    /// (أندرويد بيمنع التنفيذ من مساحة التطبيق).
+    private fun ffprobeBinary(): File? {
+        val native = File(context.applicationInfo.nativeLibraryDir, "libffprobe.so")
+        return if (native.isFile) native else null
     }
 
     private fun ffmpegBinary(): File? {
@@ -571,7 +633,7 @@ class YtdlpPlugin(
     /// `nativeLibraryDir` هو الوحيد اللي أندرويد بيسمح بتشغيله من مساحة
     /// التطبيق (منع W^X على أندرويد ١٠+). مسار المكتبة تحت `no_backup`
     /// موجود و`canExecute` بيرجّع true عليه، لكن `exec` بيفشل عليه بـ
-    /// EACCES — وده اللي كان بيوقّع الحرق والدمج مع إن ffmpeg شغّال جوه
+    /// EACCES — وده اللي كان بيوقّع الإظهار والدمج مع إن ffmpeg شغّال جوه
     /// المحرك. فبنحاول كل المرشّحين بالترتيب بدل ما نصدّق أول واحد.
     private fun ffmpegCandidates(): List<File> {
         val out = ArrayList<File>(4)
@@ -612,6 +674,153 @@ class YtdlpPlugin(
         return parts.joinToString(" <- ").take(500)
     }
 
+    private fun ffmpegPackageDir(): File =
+        File(File(File(context.noBackupFilesDir, "youtubedl-android"), "packages"), "ffmpeg")
+
+    /// أرشيف ffmpeg اللي المكتبة بتفكّه فيه ملفات soname صغيرة (٢١-٢٤ بايت)
+    /// بدل ما تكون لينكات: `libavdevice.so.61` بيبقى ملف نصي جوّاه اسم الملف
+    /// الحقيقي `libavdevice.so.61.3.100`. اللينكر بيقرا الملف الصغير ويلاقيه
+    /// مش ELF فيقول «library not found» — وده سبب فشل الإظهار والدمج على
+    /// أندرويد. بنستبدل كل ملف صغير بالنسخة الحقيقية منه مرة واحدة.
+    @Volatile private var ffmpegLibsRepaired = false
+
+    private fun repairFfmpegLibs(): Int {
+        if (ffmpegLibsRepaired) return 0
+        synchronized(this) {
+            if (ffmpegLibsRepaired) return 0
+            var fixed = 0
+            val libDir = File(ffmpegPackageDir(), "usr/lib")
+            // نفس المشكلة بتحصل في حزمة python (libexpat.so.1 و libcrypto.so
+            // فيها ملفات soname صغيرة)، والاتنين بيتصلّحوا مع بعض.
+            for (dir in libraryDirs()) repairPlaceholders(dir)
+            try {
+                libDir.listFiles()?.forEach { file ->
+                    try {
+                        // أي ملف صغير جدًا (أقل من ٢٥٦ بايت) نصّه اسم ملف
+                        // تاني موجود جنبه: ده العنصر الناقص اللي كان بيخلي
+                        // الرابط يفشل. الحد واسع عن قصد عشان يشمل أي مكتبة
+                        // تانية (libx264.so.164، libz.so.1 …) مش الأسماء
+                        // الثمانية اللي كنا عارفينها.
+                        if (!file.isFile || file.length() >= 256L) return@forEach
+                        val targetName = file.readText(Charsets.UTF_8).trim()
+                        if (targetName.isEmpty() || targetName.length > 120) return@forEach
+                        if (targetName.contains('/') || targetName.contains('\n')) return@forEach
+                        // ملف بيشاور على نفسه: كتابة نفسه جواه بتلفّ وتضيّع
+                        // الملف. بنتخطاه.
+                        if (targetName == file.name) return@forEach
+                        val target = File(libDir, targetName)
+                        if (!target.isFile || target.length() < 4096L) return@forEach
+                        file.writeBytes(target.readBytes())
+                        file.setReadable(true, false)
+                        fixed++
+                    } catch (_: Throwable) {
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+            ffmpegLibsRepaired = true
+            if (fixed > 0) {
+                PlayTraceNative.mark(
+                    "FFMPEG_LIBS_REPAIRED",
+                    mapOf("fixed" to fixed.toString(), "dir" to libDir.absolutePath),
+                )
+            }
+            return fixed
+        }
+    }
+
+    /// بيمشي على مكتبات مجلد واحد: كل ملف أقل من ٢٥٦ بايت نصّه اسم ملف تاني
+    /// موجود جنبه (نتيجة إن الـunzip كتب اللينكات كنص) بيتستبدل بنسخة من
+    /// الملف الحقيقي. بيرجّع عدد اللي اتصلّح.
+    private fun repairPlaceholders(libDir: File): Int {
+        if (!libDir.isDirectory) return 0
+        var fixed = 0
+        try {
+            libDir.listFiles()?.forEach { file ->
+                try {
+                    if (!file.isFile || file.length() >= 256L) return@forEach
+                    val targetName = file.readText(Charsets.UTF_8).trim()
+                    if (targetName.isEmpty() || targetName.length > 120) return@forEach
+                    if (targetName.contains('/') || targetName.contains('\n')) return@forEach
+                    if (targetName == file.name) return@forEach
+                    val target = File(libDir, targetName)
+                    if (!target.isFile || target.length() < 4096L) return@forEach
+                    file.writeBytes(target.readBytes())
+                    file.setReadable(true, false)
+                    fixed++
+                } catch (_: Throwable) {
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        if (fixed > 0) {
+            PlayTraceNative.mark(
+                "FFMPEG_LIBS_REPAIRED",
+                mapOf("fixed" to fixed.toString(), "dir" to libDir.absolutePath),
+            )
+        }
+        return fixed
+    }
+
+    /// أول مرشّح بيتنفّذ فعلًا ويرد `ffmpeg version`: بيتجرّب مرة واحدة في
+    /// العمر، وبيرجّع كمان سبب فشل الباقي (بما فيه اسم المكتبة الناقصة).
+    @Volatile private var ffmpegWorking: File? = null
+    @Volatile private var ffmpegChecked = false
+    @Volatile private var ffmpegCheckError: String = "-"
+
+    @Synchronized
+    private fun workingFfmpeg(): File? {
+        if (ffmpegChecked) return ffmpegWorking
+        val fixed = repairFfmpegLibs()
+        val failures = StringBuilder()
+        for (candidate in ffmpegCandidates()) {
+            val log = File(context.cacheDir, "ffmpeg-check-" + System.currentTimeMillis() + ".log")
+            try {
+                val builder = ProcessBuilder(candidate.absolutePath, "-version")
+                    .redirectErrorStream(true)
+                    .redirectOutput(log)
+                builder.environment()["LD_LIBRARY_PATH"] = ffmpegLibraryPath()
+                val process = builder.start()
+                val done = process.waitFor(8, java.util.concurrent.TimeUnit.SECONDS)
+                if (!done) process.destroyForcibly()
+                val output = readTextOrEmpty(log)
+                val version = output.contains("ffmpeg version")
+                if (done && process.exitValue() == 0 && version) {
+                    ffmpegWorking = candidate
+                    ffmpegChecked = true
+                    PlayTraceNative.mark(
+                        "FFMPEG_EXEC",
+                        mapOf(
+                            "ok" to "1",
+                            "path" to candidate.absolutePath,
+                            "repaired" to fixed.toString(),
+                        ),
+                    )
+                    return candidate
+                }
+                val missing = Regex("library \"([^\"]+)\"").find(output)?.groupValues?.get(1)
+                if (failures.isNotEmpty()) failures.append(" | ")
+                failures.append(candidate.absolutePath)
+                    .append(" exit=").append(if (done) process.exitValue().toString() else "timeout")
+                    .append(" lib=").append(missing ?: "-")
+                    .append(" head=").append(lastMeaningfulLine(output).take(120))
+            } catch (t: Throwable) {
+                if (failures.isNotEmpty()) failures.append(" | ")
+                failures.append(candidate.absolutePath).append(" → ").append(describeThrowable(t))
+            } finally {
+                log.delete()
+            }
+        }
+        ffmpegChecked = true
+        ffmpegWorking = null
+        ffmpegCheckError = failures.toString().take(1200)
+        PlayTraceNative.mark(
+            "FFMPEG_EXEC",
+            mapOf("ok" to "0", "repaired" to fixed.toString(), "detail" to ffmpegCheckError.take(900)),
+        )
+        return null
+    }
+
     private class FfmpegRun(val process: Process?, val error: String)
 
     /// بيشغّل ffmpeg من أول مرشّح يقبل التنفيذ. مفيش `directory()` خالص:
@@ -622,23 +831,20 @@ class YtdlpPlugin(
         logFile: File,
         env: Map<String, String> = emptyMap(),
     ): FfmpegRun {
-        val failures = StringBuilder()
-        val candidates = ffmpegCandidates()
-        if (candidates.isEmpty()) return FfmpegRun(null, "no_ffmpeg_binary")
-        for (candidate in candidates) {
-            try {
-                val builder = ProcessBuilder(listOf(candidate.absolutePath) + args)
-                    .redirectErrorStream(true)
-                    .redirectOutput(logFile)
-                builder.environment()["LD_LIBRARY_PATH"] = ffmpegLibraryPath()
-                for ((key, value) in env) builder.environment()[key] = value
-                return FfmpegRun(builder.start(), "")
-            } catch (t: Throwable) {
-                if (failures.isNotEmpty()) failures.append(" | ")
-                failures.append(candidate.absolutePath).append(" → ").append(describeThrowable(t))
-            }
+        // المرشّح اللي بيتنفّذ فعلًا: بيتحدد مرة واحدة بنداء `ffmpeg -version`،
+        // وفشل اللينكر (مكتبة ناقصة) بيبان هناك بدل ما يبان كأن ffmpeg
+        // اشتغل وطلع بكود ١.
+        val binary = workingFfmpeg() ?: return FfmpegRun(null, ffmpegCheckError)
+        return try {
+            val builder = ProcessBuilder(listOf(binary.absolutePath) + args)
+                .redirectErrorStream(true)
+                .redirectOutput(logFile)
+            builder.environment()["LD_LIBRARY_PATH"] = ffmpegLibraryPath()
+            for ((key, value) in env) builder.environment()[key] = value
+            FfmpegRun(builder.start(), "")
+        } catch (t: Throwable) {
+            FfmpegRun(null, describeThrowable(t))
         }
-        return FfmpegRun(null, failures.toString().take(500))
     }
 
     /// مسار جوّه فلتر ffmpeg: النقطتين والشرطة المايلة بيقسموا الخيارات.
@@ -800,6 +1006,55 @@ class YtdlpPlugin(
     ///
     /// بيرجّع الـcontent URI كسلسلة، أو "" لو فشل. الفشل هنا مابيوقفش أي
     /// حاجة: الفيديو والترجمة اتحفظوا خلاص.
+    /// نص كامل في مجلد النص المختار (SAF) أو الافتراضي.
+    ///
+    /// بيرجّع Map: ok = المسار (أو ""), err = سبب واضح (revoked/failed/empty),
+    /// dir = المجلد اللي اتكتب فيه. الفشل هنا بيتقال للمستخدم بالعربي،
+    /// ومفيش كتابة صامتة في مكان تاني.
+    private fun publishTextTo(call: MethodCall, result: MethodChannel.Result) {
+        val name = call.argument<String>("name") ?: "safi-transcript.txt"
+        val text = call.argument<String>("text") ?: ""
+        worker.execute {
+            val map = try {
+                SafiTextFolder.writeText(context, name, text)
+            } catch (t: Throwable) {
+                lastProbeReport += "\npublishTextTo failed: " + describeThrowable(t)
+                mapOf("ok" to "", "err" to SafiTextFolder.FAILED, "dir" to "")
+            }
+            mainHandler.post { result.success(map) }
+        }
+    }
+
+    /// فتح الملف في التطبيق المساعد (درع صافي). بيرجّع {ok,err,detail}
+    /// ويسجّل SHIELD_BRIDGE_OPEN بلا مسارات ولا عناوين.
+    private fun openInShield(call: MethodCall, result: MethodChannel.Result) {
+        val video = call.argument<String>("video") ?: ""
+        val srt = call.argument<String>("srt")
+        val mode = call.argument<String>("mode") ?: ""
+        val title = call.argument<String>("title") ?: ""
+        val positionMs = call.argument<Number>("positionMs")?.toLong() ?: 0L
+        worker.execute {
+            val started = System.currentTimeMillis()
+            val map = try {
+                ShieldBridge.open(context, video, srt, mode, title, positionMs)
+            } catch (t: Throwable) {
+                mapOf("ok" to "", "err" to "failed", "detail" to t.javaClass.simpleName)
+            }
+            val ok = map["ok"] == "1"
+            PlayTraceNative.mark(
+                "SHIELD_BRIDGE_OPEN",
+                mapOf(
+                    "ok" to if (ok) "1" else "0",
+                    "err" to (map["err"] ?: ""),
+                    "mode" to mode,
+                    "srt" to if (srt.isNullOrBlank()) "0" else "1",
+                    "ms" to (System.currentTimeMillis() - started).toString(),
+                ),
+            )
+            mainHandler.post { result.success(map) }
+        }
+    }
+
     private fun publishText(call: MethodCall, result: MethodChannel.Result) {
         val name = call.argument<String>("name") ?: "safi-transcript.txt"
         val text = call.argument<String>("text") ?: ""
@@ -819,10 +1074,10 @@ class YtdlpPlugin(
                     put(MediaStore.MediaColumns.DISPLAY_NAME, name)
                     put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        put(
-                            MediaStore.MediaColumns.RELATIVE_PATH,
-                            Environment.DIRECTORY_DOCUMENTS + "/Safi",
-                        )
+                        // نفس مجلد الترجمات اللي المستخدم شايفه: Documents/
+                        // Safi/الترجمات. قبل كده كان Documents/Safi، فالنص
+                        // كان بيتحط جنب ملفات تانية في نفس المجلد.
+                        put(MediaStore.MediaColumns.RELATIVE_PATH, TRANSCRIPTS_DIR)
                         put(MediaStore.MediaColumns.IS_PENDING, 1)
                     }
                 }
@@ -886,20 +1141,20 @@ class YtdlpPlugin(
         }
     }
 
-    /// فتح ملف نصي: بالـcontent URI اللي رجع من `publishText` أو بمسار عادي.
+    /// فتح ملف نصي (.txt) في أي تطبيق بيعرض نص: content URI من MediaStore،
+    /// وإلا FileProvider. بيرجّع {ok, err, detail} زي openFile، فالواجهة
+    /// بتقول السبب الحقيقي بدل «مش لاقي تطبيق» في كل حال.
     private fun openTextFile(call: MethodCall, result: MethodChannel.Result) {
-        val target = call.argument<String>("path") ?: ""
-        if (target.isEmpty()) {
-            result.success(false)
-            return
-        }
-        val uri = try {
-            if (target.startsWith("content://")) Uri.parse(target) else resolveMediaUri(target, false)
-        } catch (t: Throwable) {
-            null
-        }
+        val path = call.argument<String>("path")
+        val uri = resolveTextUri(path)
         if (uri == null) {
-            result.success(false)
+            result.success(
+                mapOf(
+                    "ok" to false,
+                    "err" to "no_uri",
+                    "detail" to describePathFailure(path, false),
+                )
+            )
             return
         }
         try {
@@ -909,31 +1164,107 @@ class YtdlpPlugin(
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
-            result.success(true)
+            result.success(mapOf("ok" to true, "err" to "", "detail" to "text/plain"))
         } catch (t: Throwable) {
-            result.success(false)
+            result.success(
+                mapOf(
+                    "ok" to false,
+                    "err" to if (t is android.content.ActivityNotFoundException) "no_app" else t.javaClass.simpleName,
+                    "detail" to describeThrowable(t).take(400),
+                )
+            )
+        }
+    }
+
+    /// رابط لملف نصي: content URI جاهز، أو صف MediaStore، أو FileProvider.
+    private fun resolveTextUri(path: String?): Uri? {
+        if (path.isNullOrBlank()) return null
+        if (path.startsWith("content://")) {
+            return try {
+                Uri.parse(path)
+            } catch (t: Throwable) {
+                null
+            }
+        }
+        val file = File(path)
+        val name = file.name
+        if (name.isEmpty()) return null
+        val collections = listOf(
+            MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+            MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+        )
+        for (collection in collections) {
+            try {
+                context.contentResolver.query(
+                    collection,
+                    arrayOf(MediaStore.MediaColumns._ID),
+                    "${MediaStore.MediaColumns.DISPLAY_NAME}=?",
+                    arrayOf(name),
+                    null,
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        return ContentUris.withAppendedId(collection, cursor.getLong(0))
+                    }
+                }
+            } catch (t: Throwable) {
+                // جرّب اللي بعده.
+            }
+        }
+        return try {
+            if (!file.isFile) return null
+            androidx.core.content.FileProvider.getUriForFile(
+                context,
+                context.packageName + ".fileprovider",
+                file,
+            )
+        } catch (t: Throwable) {
+            null
         }
     }
 
     private fun openFile(call: MethodCall, result: MethodChannel.Result) {
         val path = call.argument<String>("path")
         val isAudio = call.argument<Boolean>("isAudio") ?: false
+        // سبب واضح بدل «false» الصامتة: الواجهة كانت بتقول «مش لاقي تطبيق»
+        // في كل الحالات، حتى لما الملف نفسه مش موجود أو الرابط غلط.
         val uri = resolveMediaUri(path, isAudio)
         if (uri == null) {
-            result.success(false)
+            result.success(
+                mapOf(
+                    "ok" to false,
+                    "err" to "no_uri",
+                    "detail" to describePathFailure(path, isAudio),
+                )
+            )
             return
         }
+        val mime = mimeForPath(path, isAudio)
         try {
             val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, mimeForPath(path, isAudio))
+                setDataAndType(uri, mime)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
-            result.success(true)
+            result.success(mapOf("ok" to true, "err" to "", "detail" to mime))
         } catch (t: Throwable) {
-            result.success(false)
+            result.success(
+                mapOf(
+                    "ok" to false,
+                    "err" to if (t is android.content.ActivityNotFoundException) "no_app" else t.javaClass.simpleName,
+                    "detail" to describeThrowable(t).take(400),
+                )
+            )
         }
+    }
+
+    /// ليه ماقدرناش نطلّع رابط للملف: موجود؟ نوعه؟ ولا المسار نفسه مش مقروء؟
+    private fun describePathFailure(path: String?, isAudio: Boolean): String {
+        if (path.isNullOrBlank()) return "empty_path"
+        val file = File(path)
+        if (!file.exists()) return "missing_file"
+        if (!file.isFile) return "not_a_file"
+        return "no_uri mime=" + mimeForPath(path, isAudio) + " size=" + file.length()
     }
 
     /// مشاركة نص جاهز (تقرير التشخيص) بشيت المشاركة بتاع النظام.
@@ -962,29 +1293,58 @@ class YtdlpPlugin(
     }
 
     /// مشاركة الملف اللي خلص مع تطبيق تاني.
+    /// مشاركة الملف مع تطبيق تاني.
+    ///
+    /// الرد خريطة `{ok, err, detail}` مش بوليان: «مش لاقي الملف» كانت بتظهر
+    /// لأي فشل (مفيش تطبيق، الصلاحية اترفضت، استثناء) فالمستخدم كان بيشوف
+    /// سبب غلط. الكود بيقول السبب الحقيقي، والواجهة تترجمه.
     private fun shareFile(call: MethodCall, result: MethodChannel.Result) {
         val path = call.argument<String>("path")
         val isAudio = call.argument<Boolean>("isAudio") ?: false
+        if (path.isNullOrBlank()) {
+            result.success(shareReply("no_path", "path empty"))
+            return
+        }
         val uri = resolveMediaUri(path, isAudio)
         if (uri == null) {
-            result.success(false)
+            result.success(shareReply("no_uri", "not in MediaStore and not a file: " + path))
             return
         }
         try {
+            val mime = mimeForPath(path, isAudio)
             val send = Intent(Intent.ACTION_SEND).apply {
-                type = mimeForPath(path, isAudio)
+                type = mime
                 putExtra(Intent.EXTRA_STREAM, uri)
+                // السطر ده هو الإصلاح: من غير ClipData الصلاحية
+                // (FLAG_GRANT_READ_URI_PERMISSION) مابتوصلش للتطبيق اللي
+                // المستخدم بيختاره على أندرويد ١٠+، فبيفتح على «الملف مش
+                // موجود» والملف موجود. الـchooser بيقرا الـgrant من الـclip
+                // data مش من الـextra.
+                clipData = ClipData.newRawUri("", uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             val chooser = Intent.createChooser(send, "مشاركة الملف").apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             context.startActivity(chooser)
-            result.success(true)
+            result.success(shareReply("", uri.toString()))
         } catch (t: Throwable) {
-            result.success(false)
+            val code = when (t) {
+                is android.content.ActivityNotFoundException -> "no_app"
+                is SecurityException -> "grant_failed"
+                else -> "error"
+            }
+            result.success(shareReply(code, describe(t)))
         }
     }
+
+    /// رد المشاركة الموحّد. `err` فاضي معناه نجحت.
+    private fun shareReply(err: String, detail: String): Map<String, Any?> = mapOf(
+        "ok" to if (err.isEmpty()) "1" else "0",
+        "err" to err,
+        "detail" to detail.take(200),
+    )
 
     /// بيحوّل مسار الملف لـcontent URI من MediaStore.
     ///
@@ -992,14 +1352,22 @@ class YtdlpPlugin(
     /// FileProvider هنا: بنسأل MediaStore عن الاسم والمجلد وناخد الـid.
     private fun resolveMediaUri(path: String?, isAudio: Boolean): Uri? {
         if (path.isNullOrBlank()) return null
+        // رابط content جاهز (من نسخة قديمة أو من publish): بنستخدمه زي ما هو.
+        if (path.startsWith("content://")) {
+            return try {
+                Uri.parse(path)
+            } catch (t: Throwable) {
+                null
+            }
+        }
         val name = File(path).name
         if (name.isEmpty()) return null
         val relative = path.substringBeforeLast('/', "")
-        val relativePath = when {
-            relative.isEmpty() -> null
-            relative.endsWith("/") -> relative
-            else -> "$relative/"
-        }
+        // MediaStore بيسجّل RELATIVE_PATH نسبة لجذر التخزين ("Movies/Safi/")،
+        // والمسار اللي عندنا مطلق ("/storage/emulated/0/Movies/Safi/").
+        // قبل كده كنا بنبعت المطلق، فالسؤال ماكانش بيلاقي حاجة أبدًا — وده
+        // كان سبب إن «مشغّل خارجي» بيقول «مش لاقي تطبيق» والملف موجود.
+        val relativePath = normaliseRelativePath(relative)
         val collection = if (isAudio) {
             MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         } else {
@@ -1020,6 +1388,16 @@ class YtdlpPlugin(
             null
         }
         if (fromStore != null) return fromStore
+        // محاولة تانية بالاسم لوحده: الملف ممكن يكون MediaStore سجّله في
+        // مجلد تاني (أو الصف اتعمل قبل ما نصلّح المسار النسبي).
+        val byName = try {
+            context.contentResolver.query(collection, projection, "${MediaStore.MediaColumns.DISPLAY_NAME}=?", arrayOf(name), null)?.use { cursor ->
+                if (cursor.moveToFirst()) ContentUris.withAppendedId(collection, cursor.getLong(0)) else null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        if (byName != null) return byName
         // مش في MediaStore: الملف ممكن يكون في مجلد التطبيق (خطة الاحتياط لما
         // الحفظ العام يرفض). بنسلّمه بالـFileProvider، وإلا «فتح» و«مشاركة»
         // كانوا بيقولوا «الملف مش موجود» وهو موجود.
@@ -1036,6 +1414,31 @@ class YtdlpPlugin(
         }
     }
 
+    /// "Movies/Safi/" من "/storage/emulated/0/Movies/Safi" — أو null لو
+    /// المسار مش جوّه التخزين المشترك أصلًا.
+    private fun normaliseRelativePath(absolute: String): String? {
+        if (absolute.isEmpty()) return null
+        var rel = absolute
+        val root = try {
+            Environment.getExternalStorageDirectory().absolutePath
+        } catch (t: Throwable) {
+            "/storage/emulated/0"
+        }
+        for (prefix in listOf(root, "/sdcard", "/storage/self/primary", "/mnt/sdcard")) {
+            if (rel == prefix) {
+                rel = ""
+                break
+            }
+            if (rel.startsWith("$prefix/")) {
+                rel = rel.removePrefix("$prefix/")
+                break
+            }
+        }
+        rel = rel.trim('/')
+        if (rel.isEmpty() || rel.startsWith("Android/") || rel.startsWith("data/")) return null
+        return "$rel/"
+    }
+
     private fun mimeForPath(path: String?, isAudio: Boolean): String {
         return when (File(path ?: "").extension.lowercase()) {
             "mp4" -> "video/mp4"
@@ -1046,6 +1449,9 @@ class YtdlpPlugin(
             "opus" -> "audio/opus"
             "ogg" -> "audio/ogg"
             "aac" -> "audio/aac"
+            "srt" -> "application/x-subrip"
+            "vtt" -> "text/vtt"
+            "txt" -> "text/plain"
             else -> if (isAudio) "audio/*" else "video/*"
         }
     }
@@ -1478,6 +1884,15 @@ class YtdlpPlugin(
         // ارتفاع الصف المختار: بيبني سلسلة بدائل لو المحرك ماعندهوش
         // نفس الـitag اللي اخترناه من رد InnerTube.
         val height = call.argument<Int>("height") ?: 0
+        // المسار السريع: UA العميل اللي جاب الرابط، وأصل الاستخراج للتقرير.
+        val userAgent = call.argument<String>("userAgent") ?: ""
+        val clientSet = call.argument<String>("clientSet") ?: ""
+        val clientTier = (call.argument<String>("clientTier") ?: "")
+            .ifEmpty { ClientPolicy.tierOf(clientSet) }
+        val fastAllowed = call.argument<Boolean>("fastPath") ?: true
+        val wifiOnly = call.argument<Boolean>("wifiOnly") ?: false
+        // سقف السرعة: صفر = مفيش سقف (مفيش إعداد في الواجهة لسه).
+        val speedLimitKbps = call.argument<Int>("speedLimitKbps") ?: 0
         // الرفض ده بيحصل قبل ما العامل يبدأ، فمن غير السطور دي الفشل كان
         // بيبان «واقف» من غير أي أثر في التقرير.
         if (videoUrl.isNullOrBlank()) {
@@ -1528,13 +1943,32 @@ class YtdlpPlugin(
                         height = height,
                     )
                 }
-                val produced = downloadThroughEngine(
+                // المسار السريع الأول: تنزيل مباشر بـHTTP من googlevideo.
+                // لو مش مناسب أو السيرفر رفض، بيرجع null والمحرك يكمّل —
+                // من غير أي كلام للمستخدم.
+                val fastProduced = tryFastHttp(
+                    jobId = jobId,
+                    videoUrl = videoUrl,
+                    audioUrl = audioUrl,
+                    audioOnly = audioOnly,
+                    dir = dir,
+                    userAgent = userAgent,
+                    clientSet = clientSet,
+                    clientTier = clientTier,
+                    fastAllowed = fastAllowed,
+                    wifiOnly = wifiOnly,
+                    speedLimitKbps = speedLimitKbps,
+                )
+                val produced = fastProduced ?: downloadThroughEngine(
                     jobId = jobId,
                     pageUrl = pageUrl.ifBlank { videoUrl },
                     selector = selector,
                     dir = dir,
                     merge = !audioOnly,
                     subtitleLang = call.argument<String>("subtitleLang") ?: "",
+                    // العميل اللي جاب الروابط، مش سلسلة فاضية.
+                    clientLabel = clientSet,
+                    speedLimitKbps = speedLimitKbps,
                 )
                 if (!audioOnly) {
                     val merged = File(dir, mergedName(title, quality))
@@ -1666,6 +2100,183 @@ class YtdlpPlugin(
     private val activeDownloadIds =
         java.util.concurrent.ConcurrentHashMap<String, String>()
 
+    /// الـmime من رابط googlevideo (`mime=video%2Fmp4`).
+    private fun mimeOfUrl(url: String?): String {
+        if (url.isNullOrBlank()) return ""
+        val query = url.substringAfter('?', "")
+        for (pair in query.split('&')) {
+            if (pair.startsWith("mime=")) {
+                return try {
+                    java.net.URLDecoder.decode(pair.removePrefix("mime="), "UTF-8")
+                } catch (_: Throwable) {
+                    ""
+                }
+            }
+        }
+        return ""
+    }
+
+    private fun isGooglevideo(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val host = try {
+            URL(url).host ?: ""
+        } catch (_: Throwable) {
+            return false
+        }
+        return host.endsWith("googlevideo.com")
+    }
+
+    /// المسار السريع: تنزيل الميديا نفسها بـHTTP مباشر، والفيديو والصوت في
+    /// نفس الوقت، ودمج نسخًا. بيرجّع الملف الجاهز، أو null لما المسار مش
+    /// مناسب — والمحرك هو اللي ينزّل ساعتها.
+    ///
+    /// شرط الجودة: mp4 بس. الموكسر بياخد تراك H.264/AAC زي ما هو، وwebm
+    /// (vp9/opus) محتاج إعادة ترميز — يعني مش مسار سريع أصلًا.
+    private fun tryFastHttp(
+        jobId: String,
+        videoUrl: String,
+        audioUrl: String?,
+        audioOnly: Boolean,
+        dir: File,
+        userAgent: String,
+        clientSet: String,
+        clientTier: String,
+        fastAllowed: Boolean,
+        wifiOnly: Boolean,
+        speedLimitKbps: Int,
+    ): File? {
+        val videoMime = mimeOfUrl(videoUrl)
+        val audioMime = mimeOfUrl(audioUrl)
+        val networkIssue = networkProblem(wifiOnly)
+        val eligible = fastAllowed &&
+            networkIssue == null &&
+            isGooglevideo(videoUrl) &&
+            videoMime == "video/mp4" &&
+            (if (audioOnly) {
+                audioMime == "audio/mp4"
+            } else {
+                isGooglevideo(audioUrl) && audioMime == "audio/mp4"
+            })
+        if (!eligible) {
+            val reason = when {
+                !fastAllowed -> "off"
+                networkIssue != null -> "network"
+                !isGooglevideo(videoUrl) -> "not_youtube"
+                videoMime != "video/mp4" -> "not_mp4"
+                else -> "no_audio_row"
+            }
+            emit(
+                mapOf(
+                    "jobId" to jobId,
+                    "status" to "preparing",
+                    "stage" to "fallback",
+                    "path" to "yt_dlp",
+                    "reason" to reason,
+                    "client" to clientSet.ifEmpty { "unknown" },
+                    "tier" to clientTier,
+                )
+            )
+            lastStage = "fast: skip " + reason
+            return null
+        }
+        val startedAt = System.currentTimeMillis()
+        emit(
+            mapOf(
+                "jobId" to jobId,
+                "status" to "preparing",
+                "stage" to "resolve",
+                "path" to "fast_http",
+                "client" to clientSet.ifEmpty { "unknown" },
+                "tier" to clientTier,
+            )
+        )
+        val videoFile = File(dir, if (audioOnly) "fast.audio" else "fast.video")
+        val audioFile = if (audioOnly) null else File(dir, "fast.audio")
+        val fast = YoutubeFast(
+            userAgent = userAgent,
+            speedLimitBytesPerSecond = if (speedLimitKbps > 0) speedLimitKbps * 1024L else 0L,
+            isStopped = { stoppedJobs[jobId] != null },
+            onProgress = { percent, speed, eta, downloaded, total ->
+                emit(
+                    mapOf(
+                        "jobId" to jobId,
+                        "status" to "downloading",
+                        "percent" to percent,
+                        "speed" to speed,
+                        "eta" to eta,
+                        "downloaded" to downloaded,
+                        "total" to total,
+                        "path" to "fast_http",
+                    )
+                )
+            },
+            onNote = { note -> lastProbeReport += "\nfast: " + note },
+        )
+        return try {
+            val bytes = fast.download(videoUrl, videoFile, audioUrl, audioFile)
+            lastStage = "fast: downloaded " + bytes
+            if (audioOnly) {
+                emit(
+                    mapOf(
+                        "jobId" to jobId,
+                        "status" to "preparing",
+                        "stage" to "fast_done",
+                        "path" to "fast_http",
+                        "bytes" to bytes,
+                        "ms" to (System.currentTimeMillis() - startedAt),
+                        "client" to clientSet.ifEmpty { "unknown" },
+                        "tier" to clientTier,
+                    )
+                )
+                videoFile
+            } else {
+                emit(
+                    mapOf(
+                        "jobId" to jobId,
+                        "status" to "processing",
+                        "stage" to "merge",
+                        "percent" to 99.0,
+                    )
+                )
+                val out = File(dir, "out.fast.mp4")
+                val muxed = muxParts(jobId, videoFile, audioFile!!, out) { note ->
+                    lastErrorText = note
+                }
+                if (muxed == null) throw YoutubeFast.Fallback("mux_failed")
+                emit(
+                    mapOf(
+                        "jobId" to jobId,
+                        "status" to "preparing",
+                        "stage" to "fast_done",
+                        "path" to "fast_http",
+                        "bytes" to bytes,
+                        "ms" to (System.currentTimeMillis() - startedAt),
+                        "client" to clientSet.ifEmpty { "unknown" },
+                        "tier" to clientTier,
+                    )
+                )
+                muxed
+            }
+        } catch (cancelled: YoutubeFast.Cancelled) {
+            throw IllegalStateException("cancelled")
+        } catch (fallback: YoutubeFast.Fallback) {
+            lastStage = "fast: fallback " + fallback.reason
+            emit(
+                mapOf(
+                    "jobId" to jobId,
+                    "status" to "preparing",
+                    "stage" to "fallback",
+                    "path" to "yt_dlp",
+                    "reason" to fallback.reason,
+                    "ms" to (System.currentTimeMillis() - startedAt),
+                    "client" to clientSet.ifEmpty { "unknown" },
+                    "tier" to clientTier,
+                )
+            )
+            null
+        }
+    }
+
     /// تنزيل بالمحرك (مسار أو مسارين مدموجين) وترجيع الملف الناتج.
     ///
     /// الإلغاء بيقتل العملية نفسها بـdestroyProcessById، مش بيسيبها تكمل في
@@ -1690,17 +2301,31 @@ class YtdlpPlugin(
         dir: File,
         merge: Boolean,
         subtitleLang: String = "",
+        clientLabel: String = "",
+        speedLimitKbps: Int = 0,
     ): File {
         val request = baseRequest(pageUrl)
-        // --ignore-errors: خطأ في أي خطوة تانية (ترجمة اتحددت على 429،
-        // post-processor فشل) مايخليش المحرك يخرج بكود فشل بعد ما الفيديو
-        // نزل. الحزام التاني إننا بننشر الملف اللي موجود برضه.
-        request.addOption("--ignore-errors")
+        // --ignore-errors **بس** في مسار الدمج: الدمج هو الخطوة اللي ممكن
+        // تفشل بعد ما الصورة والصوت نزلوا فعلًا، وساعتها الفشل بيضيّع
+        // الملفين. في المسار المفرد مابنستخدمهاش: كانت بتخفي أخطاء فيديو
+        // حقيقية، والملف الناقص كان بيتنشر كأنه نجاح.
+        if (merge) request.addOption("--ignore-errors")
         // مفيش --write-subs هنا: طلب الترجمة من المحرك كان بيخلّيه يطلب
         // لغة مترجمة آليًا (ar-en-GB) وياخد 429 على كل محاولة. الترجمة
         // بقت من خدمة النص + الترجمة في التطبيق، والمحرك مابيسألش عنها.
         // subtitleLang بقيت للتوافق بس، مش بتتحوّل لأي فلاج.
         request.addOption("-f", selector)
+        // نفس العميل اللي جاب الرابط في المسار السريع. من غير السطر ده
+        // المحرك بيستخرج من عميل تاني، والـitag اللي اخترناه بيبقى مش موجود
+        // عنده («Requested format is not available»).
+        if (clientLabel.isNotBlank() && isYouTubeHost(pageUrl)) {
+            request.addOption("--extractor-args", "youtube:player_client=" + clientLabel)
+        }
+        // حد السرعة من إعدادات التنزيل: نفس الرقم اللي المسار السريع بيستخدمه،
+        // بس هنا للمحرك (المحرك بيفهمه كـ--limit-rate).
+        if (speedLimitKbps > 0) {
+            request.addOption("--limit-rate", speedLimitKbps.toString() + "K")
+        }
         if (merge) request.addOption("--merge-output-format", "mp4")
         request.addOption("-o", File(dir, "out.%(ext)s").absolutePath)
         request.addOption("--no-part")
@@ -1715,11 +2340,14 @@ class YtdlpPlugin(
                     } catch (_: Throwable) {
                     }
                 }
+                // ٠..٩٩ خلال النقل. السقف القديم كان ٩٠ وبعده مفيش حاجة
+                // تملأ الـ١٠ الباقية، فالشريط كان بيقف عند ٩٠ لحد ما الملف
+                // يخلص. الـ١٠٠ بقت للحظة النشر بس.
                 emit(
                     mapOf(
                         "jobId" to jobId,
                         "status" to "downloading",
-                        "percent" to (progress.coerceIn(0f, 1f) * 90.0),
+                        "percent" to (progress.coerceIn(0f, 1f) * 99.0),
                     )
                 )
                 if (line.isNotBlank()) {
@@ -1735,6 +2363,16 @@ class YtdlpPlugin(
         lastEngineExit = run.exitCode
         lastStage = "merged: engine exit " + run.exitCode
         if (stoppedJobs[jobId] != null) throw IllegalStateException("cancelled")
+        // النقل خلص: من هنا الشغل محلي (دمج/نشر)، والشريط بيثبت على ٩٩
+        // والصف بيقول المرحلة بدل ما يبان واقف.
+        emit(
+            mapOf(
+                "jobId" to jobId,
+                "status" to "processing",
+                "stage" to "merge",
+                "percent" to 99.0,
+            )
+        )
         // الملف النهائي بس: مش جزء (out.f396.mp4)، مش مؤقت (.part/.ytdl)،
         // ولازم امتداد نهائي. لو فيه أكتر من واحد، الأكبر هو المدموج.
         val finalExts = setOf("mp4", "mkv", "webm", "m4a", "mp3")
@@ -1753,6 +2391,21 @@ class YtdlpPlugin(
                 lastProbeReport += "\nmerged: exit " + run.exitCode + " but the file is there"
             }
             return produced
+        }
+        if (run.exitCode != 0 && clientLabel.isNotBlank()) {
+            // العميل اللي نجح مع الـHTTP المباشر مش شرط يكون متاح في
+            // المحرك. محاولة واحدة من غير التقييد، بدل ما التنزيل يموت.
+            lastProbeReport += "\nengine: retry without player_client=" + clientLabel
+            return downloadThroughEngine(
+                jobId = jobId,
+                pageUrl = pageUrl,
+                selector = selector,
+                dir = dir,
+                merge = merge,
+                subtitleLang = subtitleLang,
+                clientLabel = "",
+                speedLimitKbps = speedLimitKbps,
+            )
         }
         if (run.exitCode != 0) {
             val text = run.err.ifEmpty { run.out }.trim()
@@ -1995,7 +2648,216 @@ class YtdlpPlugin(
         }
     }
 
-    /// حرق الترجمة في الصورة: تنفيذ منفصل تمامًا (ثريد لوحده) عشان إعادة
+    /// قص مقطع من فيديو منزّل.
+    ///
+    /// **سبب وجوده:** القص كان بيتبعت للمحرك كـ`--download-sections` بس، وده
+    /// بيخص مسار yt-dlp لوحده. مسار InnerTube المدموج ومسار التنزيل السريع
+    /// ماكانوش بيبصّوا على `extras` خالص، فالمقطع كان بيتقص في مسار وبيتجاهل
+    /// في التانيين — وده اللي كان المستخدم شايفه «القص مش شغال».
+    ///
+    /// الطريقة: نسخ بلا إعادة ترميز الأول (سريع، والجودة زي ما هي). لو النسخ
+    /// فشل أو طلع ملف مقطوع/مدته غلط، إعادة ترميز دقيقة. و`-avoid_negative_ts
+    /// make_zero` عشان الملف مايبدأش بطوابع سالبة بعد `-ss`.
+    private fun trimVideo(call: MethodCall, result: MethodChannel.Result) {
+        val videoPath = call.argument<String>("videoPath") ?: ""
+        val start = (call.argument<Int>("startSeconds") ?: -1)
+        val end = (call.argument<Int>("endSeconds") ?: -1)
+        val language = call.argument<String>("language") ?: "und"
+
+        fun done(ok: Boolean, stage: String, detail: String, path: String = "", mode: String = "-") {
+            PlayTraceNative.mark(
+                "TRIM_RESULT",
+                mapOf(
+                    "ok" to (if (ok) "1" else "0"),
+                    "lang" to language,
+                    "start" to start.toString(),
+                    "end" to end.toString(),
+                    "mode" to mode,
+                    "err" to stage,
+                    "detail" to detail.take(900),
+                ),
+            )
+            result.success(
+                mapOf(
+                    "ok" to (if (ok) "1" else "0"),
+                    "err" to stage,
+                    "detail" to detail.take(1500),
+                    "linkLib" to (Regex("library \"([^\"]+)\"").find(detail)?.groupValues?.get(1) ?: "-"),
+                    "mode" to mode,
+                    "videoPath" to path,
+                ),
+            )
+        }
+
+        if (videoPath.isEmpty()) {
+            done(false, "missing_path", "-")
+            return
+        }
+        if (start < 0 || end <= start) {
+            done(false, "bad_bounds", "start=$start end=$end")
+            return
+        }
+        hardSubPool.execute {
+            val work = File(context.cacheDir, "trim-" + System.currentTimeMillis())
+            try {
+                if (!work.mkdirs()) {
+                    done(false, "workdir_failed", "-")
+                    return@execute
+                }
+                val staged = stageFile(videoPath, "trim-in")
+                if (staged == null) {
+                    done(false, "video_missing", videoPath.takeLast(80))
+                    return@execute
+                }
+                val input = File(work, "in." + staged.file.extension.ifEmpty { "mp4" })
+                staged.file.copyTo(input, overwrite = true)
+                staged.copy?.delete()
+                if (ffmpegExecutable() == null) {
+                    done(false, "no_ffmpeg", "-")
+                    return@execute
+                }
+                val duration = (end - start).coerceAtLeast(1)
+                val logFile = File(work, "ffmpeg-trim.log")
+                val libPath = ffmpegLibraryPath()
+
+                fun attempt(args: List<String>, out: File): Pair<Boolean, String> {
+                    if (out.exists()) out.delete()
+                    val started = System.currentTimeMillis()
+                    val run = startFfmpeg(
+                        args,
+                        logFile,
+                        mapOf("LD_LIBRARY_PATH" to libPath),
+                    )
+                    val process = run.process
+                        ?: return false to ("exec: " + run.error)
+                    val finished = process.waitFor(180, java.util.concurrent.TimeUnit.SECONDS)
+                    if (!finished) {
+                        process.destroyForcibly()
+                        return false to "timeout"
+                    }
+                    val code = process.exitValue()
+                    val ok = code == 0 && out.exists() && out.length() > 16 * 1024L
+                    val ms = System.currentTimeMillis() - started
+                    return ok to ("code=$code ms=$ms " + lastMeaningfulLine(readTextOrEmpty(logFile)))
+                }
+
+                // ١) نسخ: سريع وبلا خسارة جودة.
+                val copyOut = File(work, "copy.mp4")
+                val copyArgs = listOf(
+                    "-y",
+                    "-ss", start.toString(),
+                    "-i", input.absolutePath,
+                    "-t", duration.toString(),
+                    "-c", "copy",
+                    "-avoid_negative_ts", "make_zero",
+                    "-movflags", "+faststart",
+                    copyOut.absolutePath,
+                )
+                var (ok, info) = attempt(copyArgs, copyOut)
+                var mode = "copy"
+                var output = copyOut
+                // ٢) النسخ طلع ملف مقطوع أو فاضي: إعادة ترميز دقيقة.
+                if (!ok || !durationLooksRight(output, duration)) {
+                    val encodeOut = File(work, "encode.mp4")
+                    val encodeArgs = listOf(
+                        "-y",
+                        "-ss", start.toString(),
+                        "-i", input.absolutePath,
+                        "-t", duration.toString(),
+                        "-c:v", "libx264",
+                        "-preset", "veryfast",
+                        "-crf", "23",
+                        "-c:a", "aac",
+                        "-avoid_negative_ts", "make_zero",
+                        "-movflags", "+faststart",
+                        encodeOut.absolutePath,
+                    )
+                    val second = attempt(encodeArgs, encodeOut)
+                    mode = "encode"
+                    if (!second.first) {
+                        done(false, "ffmpeg_failed", second.second + " | copy: " + info, mode = mode)
+                        return@execute
+                    }
+                    ok = true
+                    output = encodeOut
+                    info = second.second
+                }
+                if (!ok) {
+                    done(false, "ffmpeg_failed", info, mode = mode)
+                    return@execute
+                }
+                val published = try {
+                    MediaStoreSaver.publish(context, output, false)
+                } catch (t: Throwable) {
+                    ""
+                }
+                if (published.isNullOrEmpty()) {
+                    done(false, "publish_failed", info, mode = mode)
+                    return@execute
+                }
+                val newFile = File(published)
+                if (!newFile.exists() || newFile.length() < 16 * 1024L) {
+                    try {
+                        MediaDeleter.delete(context, published)
+                    } catch (_: Throwable) {
+                    }
+                    done(false, "verify_failed", newFile.length().toString(), mode = mode)
+                    return@execute
+                }
+                // القديم بيتشال بعد ما الجديد اتأكد، وبس.
+                try {
+                    MediaDeleter.delete(context, videoPath)
+                } catch (_: Throwable) {
+                }
+                var finalVideo = newFile
+                val newUri = mediaUriFor(newFile)
+                if (newUri != null) {
+                    val renamed = renameRow(newUri, File(videoPath).name)
+                    if (!renamed.isNullOrEmpty()) finalVideo = File(renamed)
+                }
+                done(true, "-", finalVideo.name + " " + info, finalVideo.absolutePath, mode)
+            } catch (t: Throwable) {
+                done(false, "exception", describeThrowable(t))
+            } finally {
+                try {
+                    work.deleteRecursively()
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    /// مدة الملف المقطوع قريبة من المطلوب؟ النسخ على حدود مش keyframe
+    /// بيرجّع ملف أقصر/أطول بشكل واضح، وساعتها بنعيد الترميز بدل ما نسيب
+    /// المستخدم بمقطع غلط.
+    private fun durationLooksRight(file: File, expectedSeconds: Int): Boolean {
+        val actual = probeDurationSeconds(file) ?: return true
+        val diff = kotlin.math.abs(actual - expectedSeconds)
+        return diff <= (expectedSeconds / 4).coerceAtLeast(2)
+    }
+
+    /// مدة الملف بالثواني من ffprobe (المحزوم في نفس الحزمة).
+    private fun probeDurationSeconds(file: File): Int? {
+        return try {
+            val probe = ffprobeBinary() ?: return null
+            val builder = ProcessBuilder(
+                probe.absolutePath,
+                "-v", "error",
+                "-show_entries", "format=duration",
+                "-of", "default=nw=1:nk=1",
+                file.absolutePath,
+            ).redirectErrorStream(true)
+            builder.environment()["LD_LIBRARY_PATH"] = ffmpegLibraryPath()
+            val process = builder.start()
+            val output = process.inputStream.bufferedReader().readText()
+            process.waitFor()
+            output.trim().toDoubleOrNull()?.toInt()
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /// إظهار الترجمة في الصورة: تنفيذ منفصل تمامًا (ثريد لوحده) عشان إعادة
     /// ترميز ٦٠-١٢٠ ثانية ماتسدّش الفحص ولا التنزيل.
     private val hardSubPool = Executors.newSingleThreadExecutor()
     @Volatile private var hardSubCancelled = false
@@ -2004,6 +2866,8 @@ class YtdlpPlugin(
         val videoPath = call.argument<String>("videoPath") ?: ""
         val assText = call.argument<String>("assText") ?: ""
         val language = call.argument<String>("language") ?: "und"
+        // طول الجودة المختارة (لو الواجهة بعتته) بيحدد معدل بت المشفّر الصلب.
+        burnTargetHeight = call.argument<Int>("height") ?: 0
 
         fun done(ok: Boolean, stage: String, detail: String, path: String = "") {
             PlayTraceNative.mark(
@@ -2012,14 +2876,15 @@ class YtdlpPlugin(
                     "ok" to (if (ok) "1" else "0"),
                     "lang" to language,
                     "err" to stage,
-                    "detail" to detail.take(300),
+                    "detail" to detail.take(900),
                 ),
             )
             result.success(
                 mapOf(
                     "ok" to (if (ok) "1" else "0"),
                     "err" to stage,
-                    "detail" to detail.take(400),
+                    "detail" to detail.take(1500),
+                    "linkLib" to (Regex("library \"([^\"]+)\"").find(detail)?.groupValues?.get(1) ?: "-"),
                     "videoPath" to path,
                 ),
             )
@@ -2085,55 +2950,115 @@ class YtdlpPlugin(
                 }
                 val logFile = File(work, "ffmpeg.log")
                 val outFile = File(work, "out.mp4")
-                val ffmpegDir = ffmpeg.parentFile?.absolutePath ?: ""
-                // كل مسار مطلق: مفيش اعتماد على مجلد العمل، والفلتر بياخد
-                // مسار ملف ass ومجلد الخطوط كاملين.
-                val run = startFfmpeg(
-                    listOf(
+                // نفس مسار المكتبات بتاع الفحص: ffmpeg + python مع بعض.
+                // قبل كده كان مجلد الملف التنفيذي بس، فمكتبات libav* (ومكتبات
+                // python المشتركة) ماكانوش على المسار خالص.
+                val libPath = ffmpegLibraryPath()
+                // الفلتر واحد للاتنين: مسار ass ومجلد الخطوط كاملين.
+                val filterArg =
+                    "ass=" + filterPath(ass) + ":fontsdir=" + filterPath(work)
+
+                fun burnArgs(encoder: String): List<String> {
+                    val head = mutableListOf(
                         "-y",
                         "-i", input.absolutePath,
-                        "-vf",
-                        "ass=" + filterPath(ass) + ":fontsdir=" + filterPath(work),
-                        "-c:v", "libx264",
-                        "-preset", "veryfast",
-                        "-crf", "23",
-                        "-pix_fmt", "yuv420p",
-                        "-c:a", "copy",
-                        "-movflags", "+faststart",
-                        outFile.absolutePath,
-                    ),
-                    logFile,
-                    mapOf(
-                        "FONTCONFIG_FILE" to fontsConf.absolutePath,
-                        "LD_LIBRARY_PATH" to ffmpegDir,
-                    ),
-                )
-                val process = run.process
-                if (process == null) {
-                    done(false, "ffmpeg_exec", run.error)
-                    return@execute
+                        "-vf", filterArg,
+                        "-c:v", encoder,
+                    )
+                    if (encoder == "libx264") {
+                        head.addAll(listOf("-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"))
+                    } else {
+                        // mediacodec مابيعرفش crf ولا preset: بياخد معدل بت
+                        // صريح. الرقم بيتسجل في BURN_ENC عشان يبقى معروف.
+                        head.addAll(listOf("-b:v", burnBitrate))
+                    }
+                    head.addAll(
+                        listOf(
+                            "-c:a", "copy",
+                            "-movflags", "+faststart",
+                            outFile.absolutePath,
+                        )
+                    )
+                    return head
                 }
-                val deadline = System.currentTimeMillis() + 300_000L
-                var finished = false
-                while (System.currentTimeMillis() < deadline) {
-                    if (hardSubCancelled) break
-                    if (process.waitFor(500, java.util.concurrent.TimeUnit.MILLISECONDS)) {
-                        finished = true
-                        break
+
+                fun runBurn(encoder: String): Triple<Boolean, Int, String> {
+                    if (outFile.exists()) outFile.delete()
+                    val started = System.currentTimeMillis()
+                    val run = startFfmpeg(
+                        burnArgs(encoder),
+                        logFile,
+                        mapOf(
+                            "FONTCONFIG_FILE" to fontsConf.absolutePath,
+                            "LD_LIBRARY_PATH" to libPath,
+                        ),
+                    )
+                    val process = run.process
+                    if (process == null) {
+                        return Triple(false, -1, run.error)
+                    }
+                    val deadline = System.currentTimeMillis() + 300_000L
+                    var finished = false
+                    while (System.currentTimeMillis() < deadline) {
+                        if (hardSubCancelled) break
+                        if (process.waitFor(500, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                            finished = true
+                            break
+                        }
+                    }
+                    if (!finished) {
+                        process.destroyForcibly()
+                        val stage = if (hardSubCancelled) "cancelled" else "timeout"
+                        return Triple(false, -2, stage)
+                    }
+                    val code = process.exitValue()
+                    val ok = code == 0 && outFile.exists() && outFile.length() >= 1024L
+                    val ms = System.currentTimeMillis() - started
+                    return Triple(ok, code, "$ms|" + lastMeaningfulLine(readTextOrEmpty(logFile)))
+                }
+
+                // ١) المشفّر الصلب بتاع الجهاز: أسرع بكتير في إعادة ترميز كاملة.
+                // ٢) لو مش موجود أو فشل: libx264 زي الأول. الفشل هنا مش فشل
+                //    للمستخدم، هو مجرد تبديل مسار.
+                var usedHw = false
+                var fallback = false
+                var msUsed = 0L
+                var encoderUsed = "h264_mediacodec"
+                val hw = runBurn("h264_mediacodec")
+                if (hw.first) {
+                    usedHw = true
+                    msUsed = hw.third.substringBefore('|').toLongOrNull() ?: 0L
+                } else {
+                    fallback = true
+                    val sw = runBurn("libx264")
+                    encoderUsed = "libx264"
+                    msUsed = sw.third.substringBefore('|').toLongOrNull() ?: 0L
+                    if (!sw.first) {
+                        val stage = when (sw.second) {
+                            -1 -> "ffmpeg_exec"
+                            -2 -> sw.third
+                            else -> "ffmpeg_exit_" + sw.second
+                        }
+                        done(false, stage, sw.third.substringAfter('|'))
+                        return@execute
                     }
                 }
-                if (!finished) {
-                    process.destroyForcibly()
-                    val stage = if (hardSubCancelled) "cancelled" else "timeout"
-                    done(false, stage, lastMeaningfulLine(readTextOrEmpty(logFile)))
-                    return@execute
-                }
-                val code = process.exitValue()
+                // الرقم الحقيقي بيتسجل هنا: مشفّر، مللي ثانية، المدة، الأبعاد.
+                PlayTraceNative.mark(
+                    "BURN_ENC",
+                    mapOf(
+                        "enc" to encoderUsed,
+                        "hw" to (if (usedHw) "1" else "0"),
+                        "fallback" to (if (fallback) "1" else "0"),
+                        "ms" to msUsed.toString(),
+                        "bitrate" to (if (usedHw) burnBitrate else "crf23"),
+                        "res" to (Regex("(\\d{2,4})x(\\d{2,4})").find(
+                            readTextOrEmpty(logFile),
+                        )?.value ?: "-"),
+                        "out_bytes" to outFile.length().toString(),
+                    ),
+                )
                 val out = outFile
-                if (code != 0 || !out.exists() || out.length() < 1024L) {
-                    done(false, "ffmpeg_exit_" + code, lastMeaningfulLine(readTextOrEmpty(logFile)))
-                    return@execute
-                }
                 // نشر الصف الجديد والتأكد منه قبل مسح القديم.
                 val published = try {
                     MediaStoreSaver.publish(context, out, false)
@@ -2214,13 +3139,14 @@ class YtdlpPlugin(
         fun fail(stage: String, detail: String) {
             PlayTraceNative.mark(
                 "SUBTITLE_EMBED",
-                mapOf("ok" to "0", "lang" to language, "err" to stage, "detail" to detail.take(300)),
+                mapOf("ok" to "0", "lang" to language, "err" to stage, "detail" to detail.take(900)),
             )
             result.success(
                 mapOf(
                     "ok" to "0",
                     "err" to stage,
-                    "detail" to detail.take(400),
+                    "detail" to detail.take(1500),
+                    "linkLib" to (Regex("library \"([^\"]+)\"").find(detail)?.groupValues?.get(1) ?: "-"),
                     "videoPath" to "",
                     "videoStem" to "",
                     "subtitlePath" to "",
@@ -2446,7 +3372,8 @@ class YtdlpPlugin(
                     output.absolutePath,
                 ),
                 logFile,
-                mapOf("LD_LIBRARY_PATH" to (ffmpeg.parentFile?.absolutePath ?: "")),
+                // نفس المسار بالحرف اللي الإظهار والفحص بيستخدموه.
+                mapOf("LD_LIBRARY_PATH" to ffmpegLibraryPath()),
             )
             val process = run.process
             if (process == null) {
@@ -2563,19 +3490,33 @@ class YtdlpPlugin(
             it.isFile && it.extension.lowercase() in setOf("srt", "vtt", "ass")
         }
 
+    /// الجزء الأساسي من وسم BCP-47: `ar_AR` و`ar-en-GB` و`ar` كلهم `ar`.
+    ///
+    /// قبل كده `take(2)` كان بيشتغل بالصدفة على `ar_AR`، وأي شكل تاني
+    /// (شرطة سفلية في مكان غلط، مسافة، وسم من ٣ حروف) كان بيطلع `und`.
+    private fun primarySubtag(code: String): String {
+        val cleaned = code.trim().lowercase().replace('_', '-')
+        if (cleaned.isEmpty()) return ""
+        val first = cleaned.split('-').firstOrNull { it.isNotEmpty() } ?: ""
+        return first
+    }
+
     /// كود اللغة بصيغة ISO 639-2 اللي ffmpeg بيتوقعها في الميتاداتا.
-    private fun iso6392(code: String): String = when (code.lowercase().take(2)) {
-        "ar" -> "ara"
-        "en" -> "eng"
-        "fr" -> "fre"
-        "de" -> "ger"
-        "es" -> "spa"
-        "tr" -> "tur"
-        "ru" -> "rus"
-        "hi" -> "hin"
-        "ur" -> "urd"
-        "id" -> "ind"
-        else -> "und"
+    private fun iso6392(code: String): String {
+        val primary = primarySubtag(code)
+        return when (primary) {
+            "ar", "ara", "arb" -> "ara"
+            "en", "eng" -> "eng"
+            "fr", "fre", "fra" -> "fre"
+            "de", "ger", "deu" -> "ger"
+            "es", "spa" -> "spa"
+            "tr", "tur" -> "tur"
+            "ru", "rus" -> "rus"
+            "hi", "hin" -> "hin"
+            "ur", "urd" -> "urd"
+            "id", "ind" -> "ind"
+            else -> "und"
+        }
     }
 
     private fun mergeWithFfmpeg(video: File, audio: File, output: File) {
@@ -2639,46 +3580,148 @@ class YtdlpPlugin(
     /// بنجرّب الأول مجلد MediaStore نفسه عن طريق DocumentsProvider (ده اللي
     /// بيفتح تطبيق «الملفات» على المجلد بالظبط)، ولو الجهاز مش عنده، بنفتح
     /// مجموعة الفيديو أو الصوت في المعرض أو تطبيق الموسيقى.
-    private fun openFolder(isAudio: Boolean, result: MethodChannel.Result) {
-        val folder = if (isAudio) "Music/Safi" else "Movies/Safi"
-        val attempts = listOf<() -> Unit>(
-            {
-                val uri = DocumentsContract.buildDocumentUri(
-                    "com.android.externalstorage.documents",
-                    "primary:$folder",
-                )
-                context.startActivity(
-                    Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(uri, DocumentsContract.Document.MIME_TYPE_DIR)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                )
-            },
-            {
-                val collection = if (isAudio) {
-                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-                } else {
-                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+    private fun openFolder(isAudio: Boolean, target: String, result: MethodChannel.Result) {
+        // المجلد المطلوب: مجلد الترجمات، أو مجلد الملف حسب نوعه.
+        val wanted = when (target) {
+            "transcripts" -> TRANSCRIPTS_DIR
+            "documents" -> "Documents/Safi"
+            else -> if (isAudio) "Music/Safi" else "Movies/Safi"
+        }
+        // السلسلة: المطلوب → Documents/Safi → Documents → false بسبب واضح.
+        val chain = LinkedHashSet<String>()
+        chain.add(wanted)
+        chain.add("Documents/Safi")
+        chain.add("Documents")
+        val tried = StringBuilder()
+        for (folder in chain) {
+            if (folder.isBlank()) continue
+            val attempts = listOf<Pair<String, () -> Unit>>(
+                "document" to {
+                    val uri = DocumentsContract.buildDocumentUri(
+                        EXTERNAL_STORAGE_AUTHORITY,
+                        "primary:$folder",
+                    )
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, DocumentsContract.Document.MIME_TYPE_DIR)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                    )
+                },
+                "tree" to {
+                    val uri = DocumentsContract.buildTreeDocumentUri(
+                        EXTERNAL_STORAGE_AUTHORITY,
+                        "primary:$folder",
+                    )
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, DocumentsContract.Document.MIME_TYPE_DIR)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                    )
+                },
+            )
+            for ((name, attempt) in attempts) {
+                try {
+                    attempt()
+                    result.success(
+                        mapOf(
+                            "ok" to true,
+                            "err" to "",
+                            "where" to folder,
+                            "via" to name,
+                            "detail" to tried.toString(),
+                        )
+                    )
+                    return
+                } catch (t: Throwable) {
+                    tried.append(folder).append('/').append(name).append(':')
+                        .append(t.javaClass.simpleName).append(' ')
                 }
-                val mime = if (isAudio) "vnd.android.cursor.dir/audio" else "vnd.android.cursor.dir/video"
-                context.startActivity(
-                    Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(collection, mime)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                )
-            },
-        )
-        for (attempt in attempts) {
-            try {
-                attempt()
-                result.success(true)
-                return
-            } catch (t: Throwable) {
-                // جرّب اللي بعده.
             }
         }
-        result.success(false)
+        // آخر محاولة: مجموعة الفيديو/الصوت في المعرض أو تطبيق الموسيقى.
+        try {
+            val collection = if (isAudio) {
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            } else {
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            }
+            val mime = if (isAudio) "vnd.android.cursor.dir/audio" else "vnd.android.cursor.dir/video"
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(collection, mime)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            )
+            result.success(
+                mapOf(
+                    "ok" to true,
+                    "err" to "",
+                    "where" to "media_collection",
+                    "via" to "mediastore",
+                    "detail" to tried.toString(),
+                )
+            )
+            return
+        } catch (t: Throwable) {
+            tried.append("media:").append(t.javaClass.simpleName)
+        }
+        result.success(
+            mapOf(
+                "ok" to false,
+                "err" to "no_folder_app",
+                "where" to wanted,
+                "via" to "",
+                "detail" to tried.toString().take(400),
+            )
+        )
+    }
+
+    /// تنضيف بقايا الشغل المؤقت: ملفات المانيفست (.mpd) ومجلدات الإظهار
+    /// والتنزيل السريع اللي فضلت من تشغيلات سابقة. مجلدات staging ليها
+    /// منظّفها (cleanupStaleStaging) بنافذة ٢٤ ساعة، فمش بنلمسها هنا.
+    private fun cleanupTemp(result: MethodChannel.Result) {
+        worker.execute {
+            var removed = 0
+            var bytes = 0L
+            val cutoff = System.currentTimeMillis() - 12L * 60L * 60L * 1000L
+            try {
+                context.cacheDir.listFiles()?.forEach { file ->
+                    try {
+                        val looksTemp = file.name.endsWith(".mpd") ||
+                            file.name.startsWith("burn-") ||
+                            file.name.startsWith("fast-") ||
+                            file.name.startsWith("ffmpeg-check-")
+                        if (looksTemp && file.lastModified() < cutoff) {
+                            val size = if (file.isDirectory) dirSize(file) else file.length()
+                            if (file.deleteRecursively()) {
+                                removed++
+                                bytes += size
+                            }
+                        }
+                    } catch (_: Throwable) {
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+            if (removed > 0) {
+                PlayTraceNative.mark(
+                    "TEMP_CLEANUP",
+                    mapOf("removed" to removed.toString(), "bytes" to bytes.toString()),
+                )
+            }
+            mainHandler.post { result.success(removed) }
+        }
+    }
+
+    private fun dirSize(dir: File): Long {
+        var total = 0L
+        try {
+            dir.walkTopDown().forEach { if (it.isFile) total += it.length() }
+        } catch (_: Throwable) {
+        }
+        return total
     }
 
     /// المساحة الفاضية والكلية على مساحة التطبيق الخارجية.
@@ -3053,7 +4096,9 @@ class YtdlpPlugin(
             clientChain + " " + retryElapsed + "ms"
         lastProbeReport = "probe plan: " + probeTimings
         if (second != null && richEnough(second)) {
-            val pair = second to ""
+            // اسم العميل اللي نجح بيتحفظ مع النتيجة: التنزيل بياخده من هنا
+            // عشان مايدفعش تمن سلسلة العملاء الافتراضية من الأول.
+            val pair = second to clientChain
             remember(target, pair)
             return pair
         }
@@ -4009,17 +5054,18 @@ class YtdlpPlugin(
                 note(lastProbeReport.ifEmpty { "(no probe in this session)" })
                 // أهم سطر في التقرير: هل Python وyt-dlp بيشتغلوا على الجهاز؟
                 // من غير السطر ده أي فشل تاني مش معروف سببه.
-                try {
-                    val versionRun = YoutubeDL.getInstance()
-                        .execute(YoutubeDLRequest("https://example.com").addOption("--version"))
-                    note(
+                if (selfTestLine == null) {
+                    selfTestLine = try {
+                        val versionRun = YoutubeDL.getInstance()
+                            .execute(YoutubeDLRequest("https://example.com").addOption("--version"))
                         "selftest --version: exit=" + versionRun.exitCode +
                             " out=" + versionRun.out.trim() +
-                            " err=" + versionRun.err.trim().take(2000),
-                    )
-                } catch (t: Throwable) {
-                    note("selftest --version FAILED: " + t.javaClass.name + ": " + t.message?.take(2000))
+                            " err=" + versionRun.err.trim().take(2000)
+                    } catch (t: Throwable) {
+                        "selftest --version FAILED: " + t.javaClass.name + ": " + t.message?.take(2000)
+                    }
                 }
+                note(selfTestLine ?: "selftest --version: (not run)")
                 note(
                     "request: url=" + Redact.url(target) + " mode=$mode formatId=$formatId height=$height " +
                         "audioFormat=$audioFormat audioQuality=$audioQuality resume=$resume " +
@@ -4046,9 +5092,28 @@ class YtdlpPlugin(
                 // الستريم المختار جواه صوت خلاص؟ ساعتها مفيش دمج خالص.
                 val formatHasAudio = call.argument<Boolean>("hasAudio") == true
 
-                fun makeRequest(forceSingle: Boolean, outDir: File): YoutubeDLRequest {
+                // العميل اللي الفحص نجح بيه لنفس الفيديو. بنستخدمه لما
+                // الاختيار بالطول/الصوت (مفيش formatId)، لأن ساعتها مفيش
+                // صف معرّف ممكن يترفض. لو مفيش عميل محفوظ، السلوك زي ما هو.
+                val knownClient = cached(target)?.second.orEmpty()
+                val reuseClient = knownClient.isNotEmpty() && isYouTubeHost(target)
+                fun makeRequest(
+                    forceSingle: Boolean,
+                    outDir: File,
+                    useClient: Boolean = reuseClient,
+                ): YoutubeDLRequest {
                     // نفس الأساس اللي الفحص والترجمة بيستخدموه.
                     val request = baseRequest(target)
+                    // العميل اللي الفحص نجح بيه لنفس الفيديو: من غيره التنزيل
+                    // بيدفع تمن سلسلة العملاء الافتراضية من الأول. لو الصف
+                    // فيه formatId والعميل رفضه، فيه محاولة تانية بالافتراضي
+                    // تحت — للرابط ده بس.
+                    if (useClient && !forceSingle) {
+                        request.addOption(
+                            "--extractor-args",
+                            "youtube:player_client=$knownClient",
+                        )
+                    }
                     request.addOption("-o", File(outDir, "%(title).150B [%(id)s].%(ext)s").absolutePath)
                     request.addOption("--no-playlist")
                     request.addOption("--newline")
@@ -4130,7 +5195,27 @@ class YtdlpPlugin(
                     return request
                 }
 
-                /// الخطأ ده بسبب الشبكة؟ نفس حالات «مفيش نت» في الواجهة.
+                /// الخطأ ده شكله «العميل ده مش مقبول» مش «الفيديو نفسه مش متاح»؟
+    ///
+    /// الحالات اللي بتظهر لما player_client مختلف يرفض صف أو استخراج:
+    /// format not available، unable to extract، nsig/signature، و403/429
+    /// بعد استخراج ناجح.
+    fun clientRejected(message: String?): Boolean {
+        val text = message?.lowercase() ?: return false
+        if (text.isBlank()) return false
+        return listOf(
+            "requested format is not available",
+            "requested format not available",
+            "unable to extract",
+            "nsig",
+            "signature",
+            "http error 403",
+            "http error 429",
+            "player response",
+        ).any { text.contains(it) }
+    }
+
+    /// الخطأ ده بسبب الشبكة؟ نفس حالات «مفيش نت» في الواجهة.
                 fun isNetworkError(message: String?): Boolean {
                     val text = message?.lowercase() ?: return false
                     return listOf(
@@ -4204,13 +5289,21 @@ class YtdlpPlugin(
                         ) {
                             mergeNotified = true
                             lastStage = "merge"
-                            emit(mapOf("jobId" to jobId, "status" to "merging"))
+                            emit(
+                                mapOf(
+                                    "jobId" to jobId,
+                                    "status" to "processing",
+                                    "stage" to "merge",
+                                    "percent" to 99.0,
+                                )
+                            )
                         }
+                        // ٠..٩٩ خلال النقل: ١٠٠ بقت للحظة النشر بعد التحقق.
                         emit(
                             mapOf(
                                 "jobId" to jobId,
                                 "status" to "downloading",
-                                "percent" to progress.toDouble(),
+                                "percent" to (progress.coerceIn(0f, 100f) * 0.99),
                                 "eta" to etaInSeconds,
                             )
                         )
@@ -4292,6 +5385,32 @@ class YtdlpPlugin(
                     // المستخدم وقف: ده مش فشل، ومفيش داعي لأي محاولة تانية.
                     if (stoppedJobs[jobId] != null) throw t
                     firstError = t
+                }
+
+                // فشل والعميل المعاد استخدامه هو المشتبه فيه؟ محاولة واحدة
+                // بالعميل الافتراضي، بنفس الصف المختار (مش بنفس الطلب
+                // الأعمى). الصف اللي فيه formatId ممكن يترفض من عميل تاني،
+                // وده بالظبط اللي بنغطّيه هنا.
+                if (firstError != null && reuseClient && clientRejected(firstError.message)) {
+                    note("reused client rejected: " + knownClient + " -> retry with default client")
+                    PlayTraceNative.mark(
+                        "DOWNLOAD_CLIENT_FALLBACK",
+                        mapOf(
+                            "client" to knownClient,
+                            "format" to (formatId ?: "auto"),
+                            "reason" to (firstError.message ?: "").take(120),
+                        ),
+                    )
+                    try {
+                        runRequest(
+                            makeRequest(singleOnly, staging, useClient = false),
+                            "attempt 1c (default client)",
+                        )
+                        firstError = null
+                    } catch (t: Throwable) {
+                        if (stoppedJobs[jobId] != null) throw t
+                        firstError = t
+                    }
                 }
 
                 // يوتيوب رفض الطلب؟ ده غالبًا محرك قديم. بنحدّثه مرة واحدة
@@ -4505,7 +5624,15 @@ class YtdlpPlugin(
                                 else "application/x-subrip"
                             note("subtitle: cues=" + cues + " mime=" + mime)
                             try {
-                                val moved = MediaStoreSaver.publishText(context, subFile, mime)
+                                val moved = MediaStoreSaver.publishText(
+                                    context,
+                                    subFile,
+                                    mime,
+                                    // ملف الترجمة جنب الفيديو نفسه (VLC
+                                    // بيلاقيه لوحده)، والنص لوحده في
+                                    // مجلد الترجمات.
+                                    relativeDir = "Movies/Safi",
+                                )
                                 if (moved != null && moved.isNotEmpty()) {
                                     subtitlePath = moved
                                     subtitleOutcome = "published"
@@ -4526,11 +5653,16 @@ class YtdlpPlugin(
                 }
                 note("subtitle outcome: " + subtitleOutcome)
 
+                // آخر selector بيفضل معروف بعد الخلاص: كان بيتفرّغ مع
+                // نجاح العملية، والتقرير بعد كده يقول «—» كأن مفيش اختيار
+                // حصل أصلًا. السطر ده بيثبّت اللي اشتغل فعلًا.
+                if (lastSelector.isBlank()) lastSelector = "done: " + lastStage
                 emit(
                     mapOf(
                         "jobId" to jobId,
                         "status" to "done",
                         "percent" to 100.0,
+                        "selector" to lastSelector,
                         "files" to published,
                         "lowerQuality" to singleOnly,
                         "subtitlePath" to subtitlePath,
@@ -4647,10 +5779,66 @@ class YtdlpPlugin(
         val pythonDir = File(packages, "python")
         append("python extracted: exists=").append(pythonDir.exists())
         append(" usr=").append(File(pythonDir, "usr").exists()).append("\n")
+        // أحجام ملفات المكتبات: الحجم لوحده مش دليل على إغلاق DT_NEEDED،
+        // بس ملف .so أصغر من ٢٥٦ بايت = فك ناقص مؤكد، وده اللي بيتأكد من
+        // التقرير نفسه على الجهاز.
+        append(soSizes("ffmpeg", File(ffmpegDir, "usr/lib")))
+        append(soSizes("python", File(pythonDir, "usr/lib")))
+        append(ffmpegExecStatus())
         val stagingDir = stagingRoot()
         append("staging root: ").append(stagingDir.absolutePath)
         append(" free=").append(try { StatFs(stagingDir.absolutePath).availableBytes } catch (t: Throwable) { -1L })
         append("\n")
+    }
+
+    /// أسطر أحجام .so في مجلد واحد، وأي ملف أقل من ٢٥٦ بايت بيتعلّم SHORT.
+    private fun soSizes(label: String, dir: File): String = buildString {
+        val files = try {
+            dir.listFiles()?.filter { it.isFile && it.name.endsWith(".so") }
+                ?.sortedBy { it.name }
+        } catch (t: Throwable) {
+            null
+        }
+        if (files.isNullOrEmpty()) {
+            append(label).append(" so: missing\n")
+            return@buildString
+        }
+        var short = 0
+        for (file in files) {
+            val size = file.length()
+            if (size < 256L) short += 1
+            append(label).append(" so: ").append(file.name)
+                .append(" bytes=").append(size)
+            if (size < 256L) append(" SHORT")
+            append('\n')
+        }
+        append(label).append(" so summary: count=").append(files.size)
+            .append(" short=").append(short).append('\n')
+    }
+
+    /// حالة تنفيذ ffmpeg فعلًا: الأحجام لوحدها ماتثبتش إن الـclosure مقفول.
+    private fun ffmpegExecStatus(): String {
+        val binary = ffmpegBinary()
+        if (binary == null) return "FFMPEG_EXEC ok=0 err=no_binary\n"
+        return try {
+            val process = ProcessBuilder(binary.absolutePath, "-version")
+                .redirectErrorStream(true)
+                .start()
+            val out = process.inputStream.bufferedReader().use { it.readText() }
+            val finished = process.waitFor(6, java.util.concurrent.TimeUnit.SECONDS)
+            val code = if (finished) process.exitValue() else -1
+            if (!finished) {
+                try {
+                    process.destroyForcibly()
+                } catch (_: Throwable) {
+                }
+            }
+            val first = out.lineSequence().firstOrNull()?.take(60) ?: "-"
+            "FFMPEG_EXEC ok=" + (if (code == 0) "1" else "0") +
+                " code=" + code + " out=" + first.replace('\n', ' ') + "\n"
+        } catch (t: Throwable) {
+            "FFMPEG_EXEC ok=0 err=" + t.javaClass.simpleName + "\n"
+        }
     }
 
     /// الرسالة اللي بتظهر في الواجهة: آخر جزء من الخطأ، لأن التفاصيل الكاملة
@@ -4891,6 +6079,34 @@ class YtdlpPlugin(
             // مش قادرين نتأكد: بنكمّل ونخلي المحرك يقول.
             true
         }
+    }
+
+    /// نوع الشبكة الحالي للواجهة: "wifi" / "mobile" / "none".
+    ///
+    /// إعدادات التنزيل محتاجة تعرف إذا إحنا على بيانات هاتف قبل ما تبدأ
+    /// صف، عشان تمسكه «في انتظار Wi-Fi» بدل ما تفشّله.
+    private fun networkType(result: MethodChannel.Result) {
+        val value = try {
+            val manager = context.getSystemService(
+                android.content.Context.CONNECTIVITY_SERVICE,
+            ) as? android.net.ConnectivityManager
+            val network = manager?.activeNetwork
+            if (network == null) {
+                "none"
+            } else {
+                val caps = manager.getNetworkCapabilities(network)
+                when {
+                    caps == null -> "none"
+                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobile"
+                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) -> "wifi"
+                    else -> "other"
+                }
+            }
+        } catch (_: Throwable) {
+            "none"
+        }
+        result.success(value)
     }
 
     private fun networkProblem(wifiOnly: Boolean): String? {

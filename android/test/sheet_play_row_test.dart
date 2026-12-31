@@ -76,6 +76,7 @@ void main() {
                       subtitle, {
                       embedSubtitle = false,
                       hardSubtitle = false,
+                      transcript = true,
                     }) {},
                     onPlayDirect: (url, label) async => played.add(url),
                   ),
@@ -89,6 +90,9 @@ void main() {
     );
     await tester.tap(find.text('افتح'));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    // الشيت بيفتح على الكروت؛ الصفوف بتظهر بعد اختيار النوع.
+    await tester.tap(find.byKey(const ValueKey<String>('mode-card-video')));
     await tester.pump(const Duration(milliseconds: 300));
     return played;
   }

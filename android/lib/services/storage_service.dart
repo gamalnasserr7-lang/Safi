@@ -2,6 +2,9 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/download_settings.dart';
+import '../models/shield_settings.dart';
+import 'text_only.dart';
 import '../models/models.dart';
 
 /// كل حاجة بتتحفظ على الجهاز: سجل التنزيلات والإعدادات وآخر تحديث للمحرك.
@@ -16,6 +19,10 @@ class StorageService {
   static const String onboardingKey = 'onboarding.done.v1';
   static const String welcomeKey = 'welcome.done.v1';
   static const String diagKey = 'diag.attempts.v1';
+  static const String downloadSettingsKey = 'download.settings.v1';
+  static const String recentSearchesKey = 'search.recent.v1';
+  static const String shieldKey = 'shield.settings.v1';
+  static const String textOnlyKey = 'textonly.settings.v1';
 
   /// أقصى عدد عناصر في السجل. الأقدم بيتمسح أول.
   static const int maxHistory = 200;
@@ -80,6 +87,39 @@ class StorageService {
     return items.take(maxHistory).toList();
   }
 
+  /// آخر عمليات البحث: الأحدث الأول، وبحد أقصى ١٠.
+  Future<List<String>> loadRecentSearches() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getStringList(recentSearchesKey);
+    return raw ?? const <String>[];
+  }
+
+  Future<void> saveRecentSearches(List<String> items) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(recentSearchesKey, items.take(10).toList());
+  }
+
+  /// إعدادات التنزيل الأربعة: بتتحفظ أول ما تتغير.
+  Future<DownloadSettings> loadDownloadSettings() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(downloadSettingsKey);
+    if (raw == null || raw.isEmpty) return const DownloadSettings();
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        return DownloadSettings.fromJson(Map<String, dynamic>.from(decoded));
+      }
+    } catch (_) {
+      // ملف تالف: الافتراضي أحسن من شاشة فاضية.
+    }
+    return const DownloadSettings();
+  }
+
+  Future<void> saveDownloadSettings(DownloadSettings settings) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(downloadSettingsKey, jsonEncode(settings.toJson()));
+  }
+
   Future<void> saveHistory(List<DownloadItem> items) async {
     final prefs = await SharedPreferences.getInstance();
     final capped = items.take(maxHistory).map((item) => item.toJson()).toList();
@@ -131,6 +171,44 @@ class StorageService {
     } catch (_) {
       return const AppSettings();
     }
+  }
+
+  /// إعدادات درع صافي (الفلتر + الـPIN المشفّر). أي قيمة بايظة = الفلتر مفتوح.
+  Future<ShieldSettings> loadShieldSettings() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(shieldKey);
+    if (raw == null || raw.isEmpty) return const ShieldSettings();
+    try {
+      final value = jsonDecode(raw);
+      if (value is! Map) return const ShieldSettings();
+      return ShieldSettings.fromJson(Map<String, dynamic>.from(value));
+    } catch (_) {
+      return const ShieldSettings();
+    }
+  }
+
+  Future<void> saveShieldSettings(ShieldSettings settings) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(shieldKey, jsonEncode(settings.toJson()));
+  }
+
+  /// إعدادات تاب «نص فقط»: الوجهة والتوقيت واللغات. مستقلة عن الفيديو.
+  Future<TextOnlySettings> loadTextOnlySettings() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(textOnlyKey);
+    if (raw == null || raw.isEmpty) return const TextOnlySettings();
+    try {
+      final value = jsonDecode(raw);
+      if (value is! Map) return const TextOnlySettings();
+      return TextOnlySettings.fromJson(Map<String, dynamic>.from(value));
+    } catch (_) {
+      return const TextOnlySettings();
+    }
+  }
+
+  Future<void> saveTextOnlySettings(TextOnlySettings settings) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(textOnlyKey, jsonEncode(settings.toJson()));
   }
 
   Future<void> saveSettings(AppSettings settings) async {

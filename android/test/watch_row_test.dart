@@ -56,7 +56,7 @@ Future<void> _open(WidgetTester tester, MediaInfo media) async {
               media: media,
               folder: 'Movies/Safi',
               folders: SaveFolders.fallback,
-              onStart: (option, extras, subtitle, {embedSubtitle = false, hardSubtitle = false}) {},
+              onStart: (option, extras, subtitle, {embedSubtitle = false, hardSubtitle = false, transcript = true}) {},
             ),
             child: const Text('open'),
           ),
@@ -65,6 +65,9 @@ Future<void> _open(WidgetTester tester, MediaInfo media) async {
     ),
   );
   await tester.tap(find.text('open'));
+  await tester.pumpAndSettle();
+  // الشيت بيفتح على كروت النوع؛ بنختار فيديو عشان نوصل لسطح التنزيل.
+  await tester.tap(find.byKey(const ValueKey<String>('mode-card-video')));
   await tester.pumpAndSettle();
 }
 

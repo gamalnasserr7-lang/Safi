@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 
 import '../build_flags.dart';
 import '../format_utils.dart';
+import '../models/shield_settings.dart';
 import '../services/update_service.dart';
 import '../services/ytdlp_service.dart';
 import '../widgets/contact_sheet.dart';
 import '../widgets/credit_banner.dart';
+import '../widgets/shield_settings_section.dart';
 import '../theme/app_theme.dart';
 import 'privacy_screen.dart';
 
@@ -18,7 +20,10 @@ class SettingsScreen extends StatelessWidget {
 
     required this.clipboardDetection,
     required this.onClipboardDetection,
+    required this.shield,
+    required this.onShield,
     required this.onWifiOnly,
+    this.onDownloadSettings,
     required this.onDefaultQuality,
     required this.onClearHistory,
     required this.engine,
@@ -47,7 +52,14 @@ class SettingsScreen extends StatelessWidget {
 
   final bool clipboardDetection;
   final ValueChanged<bool> onClipboardDetection;
+
+  /// درع صافي: المفتاح والـPIN (shield_settings_section.dart).
+  final ShieldSettings shield;
+  final Future<void> Function(ShieldSettings settings) onShield;
   final ValueChanged<bool> onWifiOnly;
+
+  /// فتح شاشة «إعدادات التنزيل» (المسار، التزامن، السرعة، بيانات الهاتف).
+  final VoidCallback? onDownloadSettings;
   final ValueChanged<String> onDefaultQuality;
   final VoidCallback onClearHistory;
   final EngineStatus? engine;
@@ -219,6 +231,12 @@ class SettingsScreen extends StatelessWidget {
               onTap: () => _pickQuality(context),
             ),
             _SwitchRow(label: 'تنزيل على Wi-Fi فقط', value: wifiOnly, onChanged: onWifiOnly),
+            if (onDownloadSettings != null)
+              _ValueRow(
+                label: 'إعدادات التنزيل',
+                value: 'المسار، التزامن، السرعة، بيانات الهاتف',
+                onTap: onDownloadSettings!,
+              ),
             _SwitchRow(
               label: 'كشف الروابط في الحافظة',
               hint: 'لما ترجع للتطبيق وفيه رابط منسوخ',
@@ -227,6 +245,7 @@ class SettingsScreen extends StatelessWidget {
             ),
           ],
         ),
+        ShieldSettingsSection(settings: shield, onChanged: onShield),
         _Group(
           title: 'السجل',
           children: [
@@ -361,7 +380,17 @@ class _ValueRow extends StatelessWidget {
       child: Row(
         children: [
           Expanded(child: Text(label, style: const TextStyle(fontSize: 12.5))),
-          Text(value, style: const TextStyle(fontSize: 11, color: SafiColors.muted)),
+          // القيمة ممكن تكون جملة طويلة (زي وصف إعدادات التنزيل): بتاخد
+          // المساحة المتاحة وتتقص بنقاط بدل ما الصف يفيض.
+          Flexible(
+            child: Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.end,
+              style: const TextStyle(fontSize: 11, color: SafiColors.muted),
+            ),
+          ),
           const SizedBox(width: 4),
           const Icon(Icons.chevron_left, size: 16, color: SafiColors.muted),
         ],
@@ -722,6 +751,17 @@ class _EngineUpdateRow extends StatelessWidget {
                   child: const Text('تحديث', style: TextStyle(fontSize: 12, color: SafiColors.gold, fontWeight: FontWeight.w700)),
                 ),
             ],
+          ),
+          // سطر حالة عادي لكل مستخدم: جملة عربية من غير أي كود تقني.
+          // (رقم الإصدار نفسه بيفضل لأدوات المطوّر — الكود التقني مكانه
+          // تقرير الأدمن، والقاعدة دي متّفق عليها من الأول.)
+          const SizedBox(height: 2),
+          Text(
+            lastUpdate == null
+                ? 'المحرك زي ما نزل مع التطبيق.'
+                : 'آخر تحديث للمحرك: ${_date(lastUpdate!)}',
+            style: const TextStyle(fontSize: 10.5, color: SafiColors.muted),
+            textDirection: TextDirection.rtl,
           ),
           // إصدار المحرك وتاريخ آخر تحديث: معلومة للمطوّر، مش للمستخدم.
           if (SafiBuild.developerTools) ...[

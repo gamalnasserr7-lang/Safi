@@ -85,7 +85,7 @@ void main() {
                     media: _media(),
                     folder: 'Movies/Safi',
                     folders: SaveFolders.fallback,
-                    onStart: (option, extras, subtitle, {embedSubtitle = false, hardSubtitle = false}) => chosen = subtitle,
+                    onStart: (option, extras, subtitle, {embedSubtitle = false, hardSubtitle = false, transcript = true}) => chosen = subtitle,
                   ),
                   child: const Text('open'),
                 ),
@@ -97,6 +97,8 @@ void main() {
     );
 
     await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey<String>('mode-card-video')));
     await tester.pumpAndSettle();
 
     // المفتاح في صف الشيت، مقفول، ومفيش لغات قبل ما يفتح.
@@ -131,7 +133,7 @@ void main() {
                     media: _media(withSubtitles: false),
                     folder: 'Movies/Safi',
                     folders: SaveFolders.fallback,
-                    onStart: (option, extras, subtitle, {embedSubtitle = false, hardSubtitle = false}) {},
+                    onStart: (option, extras, subtitle, {embedSubtitle = false, hardSubtitle = false, transcript = true}) {},
                   ),
                   child: const Text('open'),
                 ),
@@ -142,6 +144,8 @@ void main() {
       ),
     );
     await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey<String>('mode-card-video')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey<String>('subtitle-switch')));
     await tester.pumpAndSettle();
@@ -189,7 +193,12 @@ void main() {
       ),
     ));
     await tester.pump();
+    // جلب الترجمة بقى في قائمة ⋮.
+    await tester.tap(find.byKey(const ValueKey<String>('row-overflow')));
+    await tester.pumpAndSettle();
     expect(find.text('ترجمة'), findsOneWidget);
+    await tester.tapAt(const Offset(4, 4));
+    await tester.pumpAndSettle();
 
     // الملف لازم يكون موجود فعلًا: الصف مابقاش بيصدّق المسار لوحده.
     final dir = Directory.systemTemp.createTempSync('safi-sub');
@@ -206,7 +215,6 @@ void main() {
       ),
     ));
     await tester.pump();
-    expect(find.text('ترجمة'), findsNothing);
     expect(find.text('الترجمة · عربي'), findsOneWidget);
 
     // ومسار من غير ملف: الزرار يرجع، والشيب مايبانش.
@@ -221,15 +229,18 @@ void main() {
       ),
     ));
     await tester.pump();
+    await tester.tap(find.byKey(const ValueKey<String>('row-overflow')));
+    await tester.pumpAndSettle();
     expect(find.text('ترجمة'), findsOneWidget);
+    await tester.tapAt(const Offset(4, 4));
+    await tester.pumpAndSettle();
     // لون سطر الترجمة نفسه: باهت = الملف مش على القرص.
     final line = tester.widget<Text>(find.text('الترجمة · عربي'));
     expect(line.style?.color, SafiColors.muted);
   });
 
-  testWidgets('صف منزّل: فتح جوّه التطبيق، ومشغّل تاني كاختيار، ومكان الملف بصراحة', (tester) async {
+  testWidgets('صف منزّل: فتح جوّه التطبيق، ومكان الملف بصراحة', (tester) async {
     var openedInside = 0;
-    var openedOutside = 0;
 
     DownloadItem make(String path) => DownloadItem(
           id: 'o',
@@ -250,7 +261,6 @@ void main() {
             DownloadRow(
               item: make('/storage/emulated/0/Movies/Safi/v.mp4'),
               onOpen: () => openedInside++,
-              onOpenExternal: () => openedOutside++,
               onRemove: () {},
             ),
           ]),
@@ -260,14 +270,13 @@ void main() {
     await tester.pump();
 
     expect(find.text('فتح'), findsOneWidget);
-    expect(find.text('مشغّل تاني'), findsOneWidget);
+    // «مشغّل تاني» اتشال من التطبيق: مفيش زرار تاني بيفتح برّه.
+    expect(find.text('مشغّل تاني'), findsNothing);
     expect(find.textContaining('محفوظ في مجلد Safi'), findsOneWidget);
 
     await tester.tap(find.text('فتح'));
-    await tester.tap(find.text('مشغّل تاني'));
     await tester.pump();
     expect(openedInside, 1);
-    expect(openedOutside, 1);
 
     // ملف في مساحة التطبيق: الصف بيقولها بدل ما يدّعي إنه في المجلد.
     await tester.pumpWidget(MaterialApp(

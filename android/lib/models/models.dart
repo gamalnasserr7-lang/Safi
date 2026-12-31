@@ -26,6 +26,7 @@ class FormatOption {
     this.initRange = '',
     this.indexRange = '',
     this.bandwidth,
+    this.userAgent = '',
   });
 
   final String id;
@@ -66,6 +67,10 @@ class FormatOption {
   /// معدل البت بالبايت/ثانية.
   final int? bandwidth;
 
+  /// الـUA اللي الرابط ده اتصدر عشانه. التنزيل المباشر بيرجّع 403 لو
+  /// اتبعت UA تاني، فبيتبعت زي ما هو مع الطلب.
+  final String userAgent;
+
   /// قراءة خيار جودة من حدث المحرك (تحديث القايمة بعد الفحص الأول).
   factory FormatOption.fromMap(Map<String, dynamic> map) => FormatOption(
         id: map['id'] as String? ?? '',
@@ -86,6 +91,7 @@ class FormatOption {
         initRange: (map['initRange'] ?? '').toString(),
         indexRange: (map['indexRange'] ?? '').toString(),
         bandwidth: (map['bandwidth'] as num?)?.toInt(),
+        userAgent: (map['userAgent'] as String?) ?? '',
       );
 }
 
@@ -223,7 +229,12 @@ class DownloadItem {
     this.audioQuality,
     this.savedPath,
     this.isAudio = false,
+    this.isTextOnly = false,
     this.expectedBytes,
+    this.durationSeconds,
+    this.trimStart,
+    this.trimEnd,
+    this.trimByEngine = false,
     this.stagingKey,
     this.extras = const <DownloadOption>[],
     this.subtitle,
@@ -234,10 +245,12 @@ class DownloadItem {
     this.embedSubtitle = false,
     this.subtitleEmbedded = false,
     this.hardSubtitle = false,
+    this.saveTranscript = true,
     this.playUrl,
     this.audioUrl,
     this.friendlyMessage = false,
     this.tappedAt,
+    this.clientSet = '',
   });
 
   String id;
@@ -250,9 +263,13 @@ class DownloadItem {
   String? message;
   final bool isDemo;
 
-  /// المستخدم طلب حرق الترجمة في الصورة (اختياري، افتراضيًا مقفول):
+  /// المستخدم طلب إظهار الترجمة في الصورة (اختياري، افتراضيًا مقفول):
   /// بتبقى جزء من البكسلات، فبتظهر في المعرض وواتساب.
   final bool hardSubtitle;
+
+  /// المستخدم طلب ملف النص والترجمة (.txt) مع التنزيل. مقفول = مفيش ملف
+  /// نص، والترجمة بتفضل ملف .srt جنب الفيديو.
+  final bool saveTranscript;
 
   /// بيانات كافية لإعادة المحاولة بعد ما التطبيق يتقفل ويتفتح.
   final String? url;
@@ -273,12 +290,48 @@ class DownloadItem {
   bool starting = false;
 
   /// لحظة الدوس على «تنزيل»: منها بنقيس لحد أول حدث تقدّم حقيقي.
-  final DateTime? tappedAt;
+  ///
+  /// مش `final` عن قصد: صف جماعي (أو من قايمة) بيستنى دوره في الطابور،
+  /// فالساعة بتبدأ لما يبدأ فعلًا — مش وقت الدوس على «تنزيل الكل».
+  DateTime? tappedAt;
 
   /// أول حدث جه من المحرك (مللي من الدوسة). `null` يعني لسه.
   int? ackMs;
 
-  /// الترجمة اتعملت خلاص للعنصر ده (جلب + حفظ + حرق أو ملف جنبه):
+  /// اتسجل DOWNLOAD_START للعنصر ده مرة واحدة.
+  bool firstEventLogged = false;
+
+  /// مجموعة عملاء يوتيوب اللي جابت روابط العنصر (android_vr,tv / web).
+  /// المسار السريع بيستخدمها في التقرير، والـUA اللي اتصدر عشانه الرابط.
+  final String clientSet;
+
+  /// المسار الفعلي اللي نزّل الملف: fast_http (مباشر) أو yt_dlp (المحرك).
+  /// بيتكتب من أول حدث من الكوتلن، والتقرير بيقول الحقيقة منه.
+  String transport = '';
+
+  /// لحظة ما العنصر بقى شغّال فعلًا (بدأ المحرك عليه).
+  DateTime? runningSince;
+
+  /// اتسجل سطر DOWNLOAD_STALL للعنصر ده مرة واحدة.
+  bool stallLogged = false;
+
+  /// آخر مرحلة قالها المحرك (`merged: publish` …)، وفاضية لو لسه مفيش.
+  String stage = '';
+
+  /// آخر رقم بايتات وصّل المحرك، لو بعته.
+  int? downloadedBytes;
+
+  /// آخر سطر من المحرك بعد تنضيف الروابط: بيتكتب في سطر الواقف على 0%.
+  String lastLine = '';
+
+  /// القص شغّال دلوقتي: الصف بيقول «بيقص الفيديو…» بدل «تم» وهو لسه بيقص.
+  bool trimming = false;
+
+  /// المرحلة المحلية بعد النقل (دمج/قص/إظهار/تجهيز نهائي): الشريط ثابت على
+  /// ٩٩ والصف بيقول المرحلة بدل ما يبان واقف.
+  String postStage = '';
+
+  /// الترجمة اتعملت خلاص للعنصر ده (جلب + حفظ + إظهار أو ملف جنبه):
   /// العنصر الواحد بيعملها مرة واحدة، مش مرتين.
   bool subtitleDone = false;
 
@@ -300,6 +353,23 @@ class DownloadItem {
   /// مكان الملف بعد ما اتحفظ، لو التنزيل خلص.
   String? savedPath;
   bool isAudio;
+
+  /// صف «نص فقط»: ملف نص، مفيش ميديا. البادج والعدّادات والأكشنز بتقراها.
+  bool isTextOnly;
+
+  /// مدة الفيديو بالثواني: بتتكتب في ترويسة ملف النص، ومتاحة للصف.
+  final int? durationSeconds;
+
+  /// حدود المقطع المطلوب بالثواني. بتتحفظ مع العنصر عشان تعيش بعد إعادة
+  /// التشغيل، وتتطبق على كل مسارات التنزيل (مش على مسار yt-dlp بس).
+  final int? trimStart;
+  final int? trimEnd;
+
+  /// المحرك نفسه نزّل المقطع بقص (`--download-sections`): مفيش قص تاني
+  /// بعد التنزيل، وإلا المقطع يتقص مرتين.
+  final bool trimByEngine;
+
+  bool get hasTrim => trimStart != null && trimEnd != null && trimEnd! > trimStart!;
 
   /// الحجم المتوقع وقت الاختيار. بيتحفظ عشان فحص المساحة يشتغل للعنصر
   /// اللي بيبدأ من الطابور أو بعد ما التطبيق يتقفل ويتفتح.
@@ -383,8 +453,13 @@ class DownloadItem {
         'kind': kind?.name,
         'audioFormat': audioFormat,
         'audioQuality': audioQuality,
+        'durationSeconds': durationSeconds,
+        'trimStart': trimStart,
+        'trimEnd': trimEnd,
+        'trimByEngine': trimByEngine,
         'savedPath': savedPath,
         'isAudio': isAudio,
+        'isTextOnly': isTextOnly,
         'expectedBytes': expectedBytes,
         'stagingKey': stagingKey,
         'extras': extras.map((option) => option.toJson()).toList(),
@@ -477,8 +552,15 @@ class DownloadItem {
       ),
       audioFormat: json['audioFormat'] is String ? json['audioFormat'] as String : null,
       audioQuality: json['audioQuality'] is String ? json['audioQuality'] as String : null,
+      durationSeconds: json['durationSeconds'] is num
+          ? (json['durationSeconds'] as num).toInt()
+          : null,
+      trimStart: json['trimStart'] is num ? (json['trimStart'] as num).toInt() : null,
+      trimEnd: json['trimEnd'] is num ? (json['trimEnd'] as num).toInt() : null,
+      trimByEngine: json['trimByEngine'] == true,
       savedPath: json['savedPath'] is String ? json['savedPath'] as String : null,
       isAudio: json['isAudio'] == true,
+      isTextOnly: json['isTextOnly'] == true,
       expectedBytes: json['expectedBytes'] is num ? (json['expectedBytes'] as num).toInt() : null,
       subtitle: _subtitleFromJson(json),
       videoId: json['videoId'] is String ? json['videoId'] as String : null,

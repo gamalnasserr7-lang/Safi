@@ -1,3 +1,5 @@
+import 'ytdlp_service.dart';
+
 /// إصدار التطبيق اللي بيتحط في تقرير الخطأ. بيتغيّر مع `pubspec.yaml`.
 const String safiAppVersion = '1.0.0';
 
@@ -100,4 +102,33 @@ class ErrorMapper {
 
   static String cardSentence(String? raw) =>
       friendlyTitle(raw) ?? genericFailure;
+}
+
+/// جملة عربية واحدة لسبب فشل فتح ملف أو مجلد.
+///
+/// قبل كده كل فشل كان بيقول «مش لاقي تطبيق» حتى لو الملف نفسه اتمسح أو
+/// المسار مش مقروء — والزرار كان بيبان ميت من غير سبب.
+String openFailureMessage(OpenResult result, {bool folder = false}) {
+  switch (result.error) {
+    case 'missing_file':
+      return 'الملف مش موجود على الجهاز، يمكن اتمسح.';
+    case 'not_a_file':
+      return 'المسار ده مش ملف.';
+    case 'empty_path':
+      return 'مسار الملف مش معروف.';
+    case 'no_app':
+      return folder
+          ? 'مفيش تطبيق على الجهاز بيفتح المجلد.'
+          : 'مفيش تطبيق على الجهاز بيفتح النوع ده.';
+    case 'no_uri':
+      return folder ? 'مش لاقي المجلد على الجهاز.' : 'مش لاقي الملف على الجهاز، يمكن اتمسح.';
+    case 'no_folder_app':
+      return 'مفيش تطبيق ملفات على الجهاز يفتح المجلد.';
+    case 'no_plugin':
+      return 'فتح الملفات مش متاح في النسخة دي.';
+    default:
+      return folder
+          ? 'مش لاقي تطبيق على الجهاز يفتح المجلد.'
+          : 'مش لاقي تطبيق يفتح الملف ده.';
+  }
 }

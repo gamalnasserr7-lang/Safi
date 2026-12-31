@@ -122,7 +122,11 @@ class MediaCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  [media.source, '$videoCount جودات'].where((part) => part.isNotEmpty).join(' · '),
+                  // اسم المصدر بلغة المستخدم: الرمز الداخلي
+                  // (facebook_fast / tiktok_fast) مايبانش في الواجهة أبدًا.
+                  [sourceLabel(media.source), '$videoCount جودات']
+                      .where((part) => part.isNotEmpty)
+                      .join(' · '),
                   style: const TextStyle(fontSize: 11, color: SafiColors.muted),
                 ),
                 const SizedBox(height: 11),

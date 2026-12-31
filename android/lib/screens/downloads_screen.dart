@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../format_utils.dart';
 import '../models/models.dart';
+import '../services/download_counts.dart';
 import '../services/media_deleter.dart';
 import '../services/ytdlp_service.dart';
 import '../theme/app_theme.dart';
@@ -16,9 +17,10 @@ class DownloadsScreen extends StatefulWidget {
     required this.onRemove,
     required this.onRetry,
     required this.onOpen,
-    required this.onOpenExternal,
     required this.onOpenSubtitle,
+    this.onOverrideNetwork,
     required this.onOpenTranscript,
+    required this.onShield,
     required this.onShare,
     required this.onOpenFolder,
     required this.onPause,
@@ -28,6 +30,7 @@ class DownloadsScreen extends StatefulWidget {
     required this.onSubtitle,
     required this.canMoveUp,
     required this.canMoveDown,
+    required this.onOpenTranscriptsFolder,
   });
 
   final SaveFolders folders;
@@ -37,16 +40,22 @@ class DownloadsScreen extends StatefulWidget {
   final ValueChanged<DownloadItem> onRetry;
   final ValueChanged<DownloadItem> onOpen;
 
-  /// فتح الملف في مشغّل تاني على الجهاز (اختيار صريح).
-  final ValueChanged<DownloadItem> onOpenExternal;
-
   /// فتح ملف الترجمة اللي نزل مع الفيديو.
   final ValueChanged<DownloadItem> onOpenSubtitle;
 
+  /// تجاوز منع بيانات الهاتف لصف واحد (زرار «نزّل دلوقتي»).
+  final ValueChanged<DownloadItem>? onOverrideNetwork;
+
   /// فتح النص الكامل (الترجمة + الأصل) في شاشة قراءة.
   final ValueChanged<DownloadItem> onOpenTranscript;
+
+  /// الدرع: تسليم الملف للتطبيق المساعد. مابيتعرضش على كارت نص.
+  final ValueChanged<DownloadItem> onShield;
   final ValueChanged<DownloadItem> onShare;
   final ValueChanged<DownloadItem> onOpenFolder;
+
+  /// فتح مجلد الترجمات (Documents/Safi/الترجمات) على طول.
+  final VoidCallback onOpenTranscriptsFolder;
   final ValueChanged<DownloadItem> onPause;
   final ValueChanged<DownloadItem> onResume;
   final ValueChanged<DownloadItem> onMoveUp;
@@ -131,10 +140,13 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   }
 
   /// فلتر واحد لكل تاب، عشان العدّاد والقائمة يستخدموا نفس الشرط بالظبط.
+  /// نفس تصنيف العدّاد بالحرف (bucketOf)، فالصف بيظهر في تاب واحد بس
+  /// والعدّاد بيساوي اللي تحته.
   bool _matchesFilter(DownloadItem item) => switch (_filter) {
-        1 => item.isLive,
-        2 => item.phase == DownloadPhase.done,
-        3 => item.phase == DownloadPhase.failed,
+        1 => bucketOf(item) == DownloadBucket.live,
+        2 => bucketOf(item) == DownloadBucket.done,
+        3 => bucketOf(item) == DownloadBucket.failed,
+        4 => bucketOf(item) == DownloadBucket.stopped,
         _ => true,
       };
 
@@ -148,12 +160,11 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final counts = <int>[
-      widget.items.length,
-      widget.items.where((item) => item.isLive).length,
-      widget.items.where((item) => item.phase == DownloadPhase.done).length,
-      widget.items.where((item) => item.phase == DownloadPhase.failed).length,
-    ];
+    // العدّاد لازم يطابق اللي تحته: «الكل 14» وفوقه 0+12+1=13 كان بيخلّي
+    // المستخدم يشك في القايمة. الحالات اللي مالهاش شريحة (متوقف مؤقتًا،
+    // ملغي) بقت شريحة خامسة بتظهر بس لما يكون فيها حاجة.
+    // العدّادات في مكان واحد قابل للاختبار: services/download_counts.dart.
+    final counts = downloadCounts(widget.items);
     final items = widget.items
         .where((item) => _matchesFilter(item) && _matchesQuery(item))
         .toList();
@@ -182,12 +193,15 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                 const SizedBox(width: 8),
                 Padding(
                   padding: const EdgeInsets.only(bottom: 3),
-                  child: Text('${widget.items.length}', style: SafiText.label.copyWith(color: SafiColors.gold)),
+                  child: Text(
+                    arabicDigits('${widget.items.length}'),
+                    style: SafiText.label.copyWith(color: SafiColors.gold),
+                  ),
                 ),
                 if (live > 0 || waiting > 0)
                   Expanded(
                     child: Text(
-                      '$live شغّال · $waiting مستني',
+                      '${arabicDigits('$live')} شغّال · ${arabicDigits('$waiting')} مستني',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.left,
@@ -196,6 +210,29 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                   )
                 else
                   const Spacer(),
+                // فتح مجلد الترجمات من غير ما تدوّر على ملف: مكانه ثابت
+                // ومكتوب في السطر ده.
+                TextButton.icon(
+                  key: const ValueKey<String>('open-transcripts-folder'),
+                  onPressed: widget.onOpenTranscriptsFolder,
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    minimumSize: const Size(0, 28),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    textStyle: const TextStyle(
+                      fontFamily: 'Noto Sans Arabic',
+                      fontFamilyFallback: kFontFallback,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  icon: const Icon(
+                    Icons.folder_special_rounded,
+                    size: 15,
+                    color: SafiColors.gold,
+                  ),
+                  label: const Text('الترجمات'),
+                ),
               ],
             ),
           ),
@@ -251,7 +288,9 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 18),
               children: [
-                for (var i = 0; i < 4; i++)
+                for (var i = 0; i < 5; i++)
+                  // الشريحة الخامسة (متوقف/ملغي) بتظهر بس لما يكون فيها حاجة.
+                  if (i < 4 || counts.stopped > 0)
                   Padding(
                     padding: const EdgeInsets.only(left: 8),
                     child: InkWell(
@@ -274,7 +313,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                         child: Row(
                           children: [
                             Text(
-                              ['الكل', 'شغّال', 'تم', 'فشل'][i],
+                              ['الكل', 'شغّال', 'تم', 'فشل', 'متوقف'][i],
                               style: TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w700,
@@ -283,7 +322,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                             ),
                             const SizedBox(width: 5),
                             Text(
-                              '${counts[i]}',
+                              arabicDigits('${counts.chips[i]}'),
                               style: TextStyle(
                                 fontSize: 10,
                                 fontWeight: FontWeight.w800,
@@ -330,15 +369,24 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                     padding: const EdgeInsets.only(bottom: 18),
                     children: [
                       for (final item in items)
-                        DownloadRow(
+                        // كل صف في طبقة رسم لوحده ومفتاح ثابت: نبضة تقدّم
+                        // واحدة كانت بتعيد رسم كل الصفوف على الشاشة، والصور
+                        // والأشرطة كلها معاها. المفتاح بيثبّت الصف فإعادة
+                        // البناء ماتلمسش حالة أبنائه.
+                        RepaintBoundary(
+                          key: ValueKey<String>('download-${item.id}'),
+                          child: DownloadRow(
                           item: item,
                           onCancel: () => widget.onCancel(item),
                           onRemove: () => widget.onRemove(item),
                           onRetry: () => widget.onRetry(item),
                           onOpen: () => widget.onOpen(item),
-                          onOpenExternal: () => widget.onOpenExternal(item),
                           onOpenSubtitle: () => widget.onOpenSubtitle(item),
+                          onOverrideNetwork: widget.onOverrideNetwork == null
+                              ? null
+                              : () => widget.onOverrideNetwork!(item),
                           onOpenTranscript: () => widget.onOpenTranscript(item),
+                          onShield: () => widget.onShield(item),
                           onShare: () => widget.onShare(item),
                           onOpenFolder: () => widget.onOpenFolder(item),
                           onPause: () => widget.onPause(item),
@@ -352,6 +400,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                                   item.subtitleTracks.isNotEmpty
                               ? () => widget.onSubtitle(item)
                               : null,
+                        ),
                         ),
                       // الشرح ده بيتشال وقت البحث عشان النتيجة تبان على طول.
                       if (_query.trim().isEmpty)

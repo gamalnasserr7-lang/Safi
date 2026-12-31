@@ -176,7 +176,7 @@ Future<void> showPlaylistSheet({
                                         const SizedBox(height: 2),
                                         Text(
                                           item.durationSeconds == null
-                                              ? '—'
+                                              ? '-'
                                               : formatDuration(item.durationSeconds!),
                                           style: const TextStyle(fontSize: 10, color: SafiColors.muted),
                                         ),

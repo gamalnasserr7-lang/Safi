@@ -6,6 +6,7 @@ import 'package:safi_app/services/transcript_api.dart';
 
 /// خدمة الترجمة: كل حالة ليها رد واضح، ومفيش استثناء بيطلع منها.
 void main() {
+  group('حارس 429', _rateGuardCases);
   TranscriptApi api(Future<TranscriptHttpResponse> Function(Uri) fetch) =>
       TranscriptApi(fetcher: fetch, timeout: const Duration(milliseconds: 50));
 
@@ -116,4 +117,36 @@ void main() {
     expect(result.languages.single.auto, isTrue);
   });
 
+}
+
+// حارس 429: التركة اللي ردّت «حد من الطلبات» مابنضربهاش تاني، وفيه هدنة
+// قبل أي طلب جديد.
+void _rateGuardCases() {
+  test('التركة اللي ردّت 429 بتموت، والهدنة بتمنع الباقي', () {
+    var now = DateTime(2026, 12, 30, 12, 0, 0);
+    final guard = TranscriptRateGuard(
+      cooldown: const Duration(seconds: 45),
+      clock: () => now,
+    );
+    expect(guard.allow('v1:ar'), isTrue);
+    guard.noteRateLimited('v1:ar');
+    expect(guard.isDead('v1:ar'), isTrue);
+    expect(guard.allow('v1:ar'), isFalse);
+    // هدنة: تركة تانية برضه بتستنى شوية.
+    expect(guard.allow('v2:ar'), isFalse);
+    now = now.add(const Duration(seconds: 46));
+    expect(guard.cooling, isFalse);
+    expect(guard.allow('v2:ar'), isTrue);
+    // التركة الميتة تفضل ميتة.
+    expect(guard.allow('v1:ar'), isFalse);
+  });
+
+  test('رد ناجح بيشيل الهدنة', () {
+    var now = DateTime(2026, 12, 30, 12, 0, 0);
+    final guard = TranscriptRateGuard(clock: () => now);
+    guard.noteRateLimited('a');
+    expect(guard.cooling, isTrue);
+    guard.noteSuccess();
+    expect(guard.cooling, isFalse);
+  });
 }

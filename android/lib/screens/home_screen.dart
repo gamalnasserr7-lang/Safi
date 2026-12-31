@@ -44,6 +44,7 @@ class HomeScreen extends StatelessWidget {
     required this.searching,
     required this.searchResults,
     this.searchQuery = '',
+    this.recentSearches = const <String>[],
     this.mediaUrl,
     required this.onPickResult,
     this.selectedIds = const <String>{},
@@ -52,6 +53,7 @@ class HomeScreen extends StatelessWidget {
     this.onEnterSelection,
     this.onExitSelection,
     this.onDownloadSelected,
+    this.onSelectAllResults,
     required this.onDownloadResult,
     required this.onLoadMore,
     this.loadingMore = false,
@@ -82,6 +84,7 @@ class HomeScreen extends StatelessWidget {
     SubtitleTrack? subtitle, {
     bool embedSubtitle,
     bool hardSubtitle,
+    bool transcript,
   })
   onStartDownload;
   final String folder;
@@ -117,6 +120,9 @@ class HomeScreen extends StatelessWidget {
 
   /// آخر كلمة بحث. بتفرّق بين «لسه مابحثناش» و«بحثنا ومفيش نتايج».
   final String searchQuery;
+
+  /// آخر عمليات البحث المحلية (بتظهر في اقتراحات الحقل الفاضي).
+  final List<String> recentSearches;
   final ValueChanged<SearchResult> onPickResult;
 
   /// الاختيار المتعدد في نتائج البحث: مجموعة معرّفات، وحالة الوضع.
@@ -126,6 +132,7 @@ class HomeScreen extends StatelessWidget {
   final ValueChanged<SearchResult>? onEnterSelection;
   final VoidCallback? onExitSelection;
   final VoidCallback? onDownloadSelected;
+  final VoidCallback? onSelectAllResults;
   final ValueChanged<SearchResult> onDownloadResult;
   final VoidCallback onLoadMore;
   final bool loadingMore;
@@ -206,6 +213,7 @@ class HomeScreen extends StatelessWidget {
               busy: probing,
               focusNode: searchFocus,
               textNotifier: searchText,
+              recentSearches: recentSearches,
             ),
             if (isDemo || kIsWeb) const _DemoBanner(),
             if (error != null)
@@ -271,6 +279,8 @@ class HomeScreen extends StatelessWidget {
                 count: selectedIds.length,
                 onDownload: onDownloadSelected,
                 onCancel: onExitSelection,
+                total: searchResults.length,
+                onSelectAll: onSelectAllResults,
               ),
             if (!searching && searchResults.isNotEmpty)
               SearchResultsList(

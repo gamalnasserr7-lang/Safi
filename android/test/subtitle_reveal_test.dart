@@ -44,7 +44,7 @@ void main() {
                     media: media,
                     folder: 'Safi',
                     folders: SaveFolders.fallback,
-                    onStart: (option, extras, subtitle, {embedSubtitle = false, hardSubtitle = false}) {},
+                    onStart: (option, extras, subtitle, {embedSubtitle = false, hardSubtitle = false, transcript = true}) {},
                   ),
                   child: const Text('افتح'),
                 ),
@@ -55,6 +55,10 @@ void main() {
       ),
     );
     await tester.tap(find.text('افتح'));
+    await tester.pumpAndSettle();
+    // الشيت بيوري الكروت التلاتة الأول: وضع الفيديو لازم يتختار قبل
+    // ما مفتاح الترجمة يبان.
+    await tester.tap(find.byKey(const ValueKey<String>('mode-card-video')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey<String>('subtitle-switch')));
     await tester.pump();

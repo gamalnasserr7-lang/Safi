@@ -251,7 +251,7 @@ class _AdminScreenState extends State<AdminScreen> {
                 _card(
                   title: 'آخر محاولة',
                   children: [
-                    _row('المرحلة', _diagnostics?.lastStage.isEmpty ?? true ? '—' : _diagnostics!.lastStage),
+                    _row('المرحلة', _diagnostics?.lastStage.isEmpty ?? true ? '-' : _diagnostics!.lastStage),
                     // توقيت آخر فحص: بيفضل ظاهر حتى لو الفحص لسه معلّق، فبيقول
                     // لنا هو بدأ امتى ووقف فين.
                     _row(
@@ -270,7 +270,7 @@ class _AdminScreenState extends State<AdminScreen> {
                     ),
                     _row(
                       'الـselector',
-                      _diagnostics?.lastSelector.isEmpty ?? true ? '—' : _diagnostics!.lastSelector,
+                      _diagnostics?.lastSelector.isEmpty ?? true ? '-' : _diagnostics!.lastSelector,
                     ),
                   ],
                 ),

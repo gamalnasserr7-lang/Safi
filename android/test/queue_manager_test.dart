@@ -116,4 +116,58 @@ void main() {
     queue.pump(items);
     expect(queue.move(items, items[0], 1), isFalse);
   });
+
+  group('عدّادين: المباشر والمحرك', () {
+    DownloadItem row(String id, {String? playUrl}) => DownloadItem(
+          id: id,
+          title: id,
+          label: '1080p · MP4',
+          phase: DownloadPhase.queued,
+          playUrl: playUrl,
+        );
+
+    bool isDirect(DownloadItem item) => (item.playUrl ?? '').isNotEmpty;
+
+    test('خمسة مباشرين بيبدأوا مع بعض لما السقف ٥', () {
+      final started = <String>[];
+      final queue = QueueManager(onStart: (item) => started.add(item.id), directLimit: 5);
+      final items = <DownloadItem>[
+        for (var i = 0; i < 7; i++) row('d$i', playUrl: 'https://googlevideo/x$i'),
+      ];
+      queue.pump(items, isDirect: isDirect);
+      expect(started.length, 5);
+      expect(items.where((item) => item.phase == DownloadPhase.queued).length, 2);
+    });
+
+    test('المحرك بيفضل سقفه ٢ مهما كان سقف المباشر', () {
+      final started = <String>[];
+      final queue = QueueManager(onStart: (item) => started.add(item.id), limit: 2, directLimit: 5);
+      final items = <DownloadItem>[for (var i = 0; i < 4; i++) row('e$i')];
+      queue.pump(items, isDirect: isDirect);
+      expect(started.length, 2);
+    });
+
+    test('صف المحرك المستني مابيمنعش المباشرين', () {
+      final started = <String>[];
+      final queue = QueueManager(onStart: (item) => started.add(item.id), limit: 2, directLimit: 3);
+      final items = <DownloadItem>[
+        row('e0'),
+        row('e1'),
+        row('e2'),
+        row('d0', playUrl: 'https://googlevideo/a'),
+        row('d1', playUrl: 'https://googlevideo/b'),
+      ];
+      queue.pump(items, isDirect: isDirect);
+      // المحرك امتلأ (٢) لكن المباشرين بدأوا برضه.
+      expect(started, containsAll(<String>['d0', 'd1']));
+      expect(started.length, 4);
+    });
+
+    test('السقف المباشر بيتحصر بين ١ و٥', () {
+      final queue = QueueManager(onStart: (_) {}, directLimit: 99);
+      expect(queue.directLimit, 5);
+      queue.directLimit = 0;
+      expect(queue.directLimit, 1);
+    });
+  });
 }

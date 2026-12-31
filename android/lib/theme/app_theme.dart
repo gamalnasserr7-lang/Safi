@@ -39,24 +39,24 @@ class SafiText {
     height: 1.2,
   );
   static const section = TextStyle(
-    fontSize: 15,
+    fontSize: 17,
     fontWeight: FontWeight.w800,
     color: SafiColors.text,
   );
   static const cardTitle = TextStyle(
-    fontSize: 13.5,
+    fontSize: 15.5,
     fontWeight: FontWeight.w700,
     color: SafiColors.text,
     height: 1.35,
   );
   static const meta = TextStyle(
-    fontSize: 10.5,
+    fontSize: 12.5,
     fontWeight: FontWeight.w500,
     color: SafiColors.muted,
     height: 1.5,
   );
   static const label = TextStyle(
-    fontSize: 11,
+    fontSize: 12.5,
     fontWeight: FontWeight.w700,
     color: SafiColors.muted,
   );
@@ -126,6 +126,39 @@ class SafiCard extends StatelessWidget {
   }
 }
 
+/// سلسلة الخطوط اللي التطبيق بيعتمد عليها.
+///
+/// العربي الأول، وبعده عيلة فيها اللاتيني والرموز (· — % / الأقواس) اللي
+/// خط Noto Sans Arabic المرفق مفيهاش. من غير السلسلة دي، البديل بيجي من
+/// النظام: نفس العنوان ممكن يطلع بشكل على جهاز وشكل تاني على جهاز، وعلى
+/// إعداد خطوط غريب يطلع مربع. كده السلسلة بتاعتنا مش بتاعة الجهاز.
+const List<String> kFontFallback = <String>['Roboto', 'Noto Sans', 'Droid Sans'];
+
+/// بيحط عيلة الخط العربي والاحتياطي على كل نمط في الثيم، مش على بعضهم.
+TextTheme _safiTextTheme(TextTheme base) {
+  TextStyle? put(TextStyle? style) => style?.copyWith(
+    fontFamily: 'Noto Sans Arabic',
+    fontFamilyFallback: kFontFallback,
+  );
+  return base.copyWith(
+    displayLarge: put(base.displayLarge),
+    displayMedium: put(base.displayMedium),
+    displaySmall: put(base.displaySmall),
+    headlineLarge: put(base.headlineLarge),
+    headlineMedium: put(base.headlineMedium),
+    headlineSmall: put(base.headlineSmall),
+    titleLarge: put(base.titleLarge),
+    titleMedium: put(base.titleMedium),
+    titleSmall: put(base.titleSmall),
+    bodyLarge: put(base.bodyLarge),
+    bodyMedium: put(base.bodyMedium),
+    bodySmall: put(base.bodySmall),
+    labelLarge: put(base.labelLarge),
+    labelMedium: put(base.labelMedium),
+    labelSmall: put(base.labelSmall),
+  );
+}
+
 ThemeData buildTheme() {
   final base = ThemeData.dark(useMaterial3: true);
   return base.copyWith(
@@ -135,11 +168,14 @@ ThemeData buildTheme() {
       secondary: SafiColors.gold,
       surface: SafiColors.surface,
     ),
-    textTheme: base.textTheme.apply(
-      bodyColor: SafiColors.text,
-      displayColor: SafiColors.text,
-      fontFamily: 'Noto Sans Arabic',
+    textTheme: _safiTextTheme(
+      base.textTheme.apply(
+        bodyColor: SafiColors.text,
+        displayColor: SafiColors.text,
+      ),
     ),
+    // أزرار Material بتاخد نمطها من primaryTextTheme، فبياخد السلسلة كمان.
+    primaryTextTheme: _safiTextTheme(base.primaryTextTheme),
     appBarTheme: const AppBarTheme(
       backgroundColor: Colors.transparent,
       elevation: 0,

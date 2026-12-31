@@ -91,7 +91,7 @@ Future<void> _open(WidgetTester tester, MediaInfo media, {bool watch = true}) as
               media: media,
               folder: 'Movies/Safi',
               folders: SaveFolders.fallback,
-              onStart: (option, extras, subtitle, {embedSubtitle = false, hardSubtitle = false}) {},
+              onStart: (option, extras, subtitle, {embedSubtitle = false, hardSubtitle = false, transcript = true}) {},
               onPrepareWatch: watch ? (option, onProgress) async => '/tmp/x.mp4' : null,
             ),
             child: const Text('open'),
@@ -101,6 +101,8 @@ Future<void> _open(WidgetTester tester, MediaInfo media, {bool watch = true}) as
     ),
   );
   await tester.tap(find.text('open'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey<String>('mode-card-video')));
   await tester.pumpAndSettle();
   // مفتاح الترجمة مقفول افتراضيًا، فمفيش أي حاجة عن الترجمة في الشيت.
   expect(find.text('عاوز الفيديو مترجم؟'), findsOneWidget);

@@ -9,4 +9,11 @@
     <external-files-path name="safi_movies" path="Movies/Safi/" />
     <external-files-path name="safi_music" path="Music/Safi/" />
     <files-path name="safi_internal" path="Safi/" />
+    <!-- الملفات اللي اتحفظت في التخزين المشترك (Movies/Safi، Music/Safi).
+         الـMediaStore هو المسار الأساسي، وده احتياطي لما الصف مش موجود في
+         الفهرس: من غيره getUriForFile بيرمي والزرار يبان ميت. -->
+    <external-path name="safi_public_movies" path="Movies/Safi/" />
+    <external-path name="safi_public_music" path="Music/Safi/" />
+    <external-path name="safi_public_downloads" path="Download/Safi/" />
+    <external-path name="safi_public_transcripts" path="Documents/Safi/" />
 </paths>

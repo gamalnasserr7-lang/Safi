@@ -82,6 +82,7 @@ void main() {
                       subtitle, {
                       embedSubtitle = false,
                       hardSubtitle = false,
+                      transcript = true,
                     }) {},
                   ),
                   child: const Text('افتح'),
@@ -93,6 +94,13 @@ void main() {
       ),
     );
     await tester.tap(find.text('افتح'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    // المدخل بقى تلات كروت: بنختار الفيديو (أو الصوت لو الشيت اتفتح عليه).
+    final card = preferAudio
+        ? const ValueKey<String>('mode-card-audio')
+        : const ValueKey<String>('mode-card-video');
+    await tester.tap(find.byKey(card));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
   }

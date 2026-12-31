@@ -27,7 +27,7 @@ Future<void> _pumpHome(
           error: null,
           onUrlChanged: (_) {},
           onFetch: (_) {},
-          onStartDownload: (_, _, _, {embedSubtitle = false, hardSubtitle = false}) {},
+          onStartDownload: (_, _, _, {embedSubtitle = false, hardSubtitle = false, transcript = true}) {},
           folder: 'Safi',
           folders: SaveFolders.fallback,
           onFolderTap: () {},

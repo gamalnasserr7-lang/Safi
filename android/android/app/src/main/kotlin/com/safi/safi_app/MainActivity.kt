@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -16,6 +17,18 @@ class MainActivity : FlutterActivity() {
     private var adminChannel: MethodChannel? = null
     private var pendingAdminResult: MethodChannel.Result? = null
     private val adminRequestCode = 4411
+
+    /// منتقي مجلد التنزيل: ACTION_OPEN_DOCUMENT_TREE مع صلاحية محفوظة.
+    private var pendingFolderResult: MethodChannel.Result? = null
+    private val folderRequestCode = 4412
+
+    /// منتقي مجلد النص: منفصل عن مجلد الفيديو، وبنفس الصلاحية المحفوظة.
+    private var pendingTextFolderResult: MethodChannel.Result? = null
+    private val textFolderRequestCode = 4413
+
+    /// صورة في صورة: الدخول والتحديث والخروج.
+    private var pipChannel: MethodChannel? = null
+    private var pip: PipController? = null
 
     /// مسار جاي مع فتح التطبيق (إشعار التحديث مثلًا) قبل ما Flutter يبقى جاهز.
     private var routeChannel: MethodChannel? = null
@@ -118,6 +131,93 @@ class MainActivity : FlutterActivity() {
         }
         pendingRoute = route(intent)
 
+        // مسار التنزيل: منتقي المجلد الرسمي، والصلاحية بتتحفظ فيبقى المجلد
+        // مقروء/مكتوب بعد إعادة تشغيل التطبيق.
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "safi/folder",
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "pick" -> pickFolder(result)
+                "current" -> result.success(SafiFolder.tree(this)?.let { SafiFolder.displayPath(it) })
+                "reset" -> {
+                    SafiFolder.setTree(this, null)
+                    result.success(true)
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        // مجلد النص («نص فقط»): منفصل عن مجلد الفيديو، بنفس الصلاحية المحفوظة.
+        registerTextFolderChannel(flutterEngine)
+
+        // صوت في الخلفية: قناة أوامر الخدمة الأمامية، وأزرار الإشعار
+        // بترجع عليها لـFlutter.
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "safi/playback",
+        ).apply {
+            PlaybackService.channel = this
+            setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "start", "update" -> {
+                        val intent = Intent(this@MainActivity, PlaybackService::class.java).apply {
+                            action = if (call.method == "start") {
+                                PlaybackService.ACTION_START
+                            } else {
+                                PlaybackService.ACTION_UPDATE
+                            }
+                            putExtra("title", call.argument<String>("title") ?: "")
+                            putExtra("playing", call.argument<Boolean>("playing") ?: true)
+                        }
+                        try {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                startForegroundService(intent)
+                            } else {
+                                startService(intent)
+                            }
+                            result.success(true)
+                        } catch (t: Throwable) {
+                            result.success(false)
+                        }
+                    }
+                    "stop" -> {
+                        try {
+                            stopService(Intent(this@MainActivity, PlaybackService::class.java))
+                        } catch (_: Throwable) {
+                        }
+                        result.success(true)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
+
+        // صورة في صورة: الزرار في المشغّل بينادي على القناة دي.
+        pipChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "safi/pip",
+        ).apply {
+            val controller = PipController(this@MainActivity, this)
+            pip = controller
+            setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "supported" -> result.success(controller.supported())
+                    "enter" -> {
+                        val width = call.argument<Int>("width") ?: 16
+                        val height = call.argument<Int>("height") ?: 9
+                        val playing = call.argument<Boolean>("playing") ?: false
+                        result.success(controller.enter(width, height, playing))
+                    }
+                    "update" -> {
+                        controller.update(call.argument<Boolean>("playing") ?: false)
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
+
         // فحص التحديث الدوري في الخلفية: بيتجدول هنا عشان يبقى شغّال من أول
         // فتح، وبيتبعت كل مرة (نفس الرقم = تحديث للمهمة مش تكرار).
         UpdateCheckJob.schedule(this)
@@ -129,6 +229,20 @@ class MainActivity : FlutterActivity() {
     override fun onResume() {
         super.onResume()
         InstallGate.resumeIfReady(this)
+    }
+
+    /// المستخدم دخل أو طلع من نافذة PiP: Flutter بيقرر يوقف ولا يكمّل.
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: android.content.res.Configuration,
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        pipChannel?.invokeMethod("pipMode", isInPictureInPictureMode)
+    }
+
+    override fun onDestroy() {
+        pip?.dispose()
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -202,7 +316,105 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /// بيفتح منتقي المجلد، وبيرجّع المسار بصيغة المستخدم ("Download/Safi").
+    private fun pickFolder(result: MethodChannel.Result) {
+        if (pendingFolderResult != null) {
+            result.success(null)
+            return
+        }
+        pendingFolderResult = result
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION,
+                )
+            }
+            startActivityForResult(intent, folderRequestCode)
+        } catch (t: Throwable) {
+            pendingFolderResult = null
+            result.success(null)
+        }
+    }
+
+    /// قناة مجلد النص: pick / reset / current / write.
+    private fun registerTextFolderChannel(engine: FlutterEngine) {
+        MethodChannel(engine.dartExecutor.binaryMessenger, "safi/textfolder")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "pick" -> pickTextFolder(result)
+                    "reset" -> {
+                        SafiTextFolder.setTree(this, null)
+                        result.success(true)
+                    }
+                    "current" -> {
+                        val tree = SafiTextFolder.tree(this)
+                        result.success(tree?.let { SafiTextFolder.displayPath(it) })
+                    }
+                    "write" -> {
+                        val name = call.argument<String>("name") ?: "safi-transcript.txt"
+                        val text = call.argument<String>("text") ?: ""
+                        Thread {
+                            val map = SafiTextFolder.writeText(this, name, text)
+                            runOnUiThread { result.success(map) }
+                        }.start()
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun pickTextFolder(result: MethodChannel.Result) {
+        if (pendingTextFolderResult != null) {
+            result.success(null)
+            return
+        }
+        pendingTextFolderResult = result
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION,
+                )
+            }
+            startActivityForResult(intent, textFolderRequestCode)
+        } catch (t: Throwable) {
+            pendingTextFolderResult = null
+            result.success(null)
+        }
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == folderRequestCode) {
+            val result = pendingFolderResult
+            pendingFolderResult = null
+            val uri = data?.data
+            if (resultCode != Activity.RESULT_OK || uri == null) {
+                result?.success(null)
+                return
+            }
+            // الصلاحية بتتحفظ، والشجرة بتتخزن: النشر بعد كده بيكتب جوّه
+            // المجلد ده فعلًا (SafiFolder.publish).
+            SafiFolder.takePermission(this, uri)
+            SafiFolder.setTree(this, uri)
+            result?.success(SafiFolder.displayPath(uri))
+            return
+        }
+        if (requestCode == textFolderRequestCode) {
+            val result = pendingTextFolderResult
+            pendingTextFolderResult = null
+            val uri = data?.data
+            if (resultCode != Activity.RESULT_OK || uri == null) {
+                result?.success(null)
+                return
+            }
+            SafiTextFolder.takePermission(this, uri)
+            SafiTextFolder.setTree(this, uri)
+            result?.success(SafiTextFolder.displayPath(uri))
+            return
+        }
         if (requestCode == adminRequestCode) {
             val result = pendingAdminResult
             pendingAdminResult = null

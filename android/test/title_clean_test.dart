@@ -4,6 +4,7 @@ import 'package:safi_app/services/title_clean.dart';
 
 /// العنوان اللي بيتعرض لازم يكون اسم فيديو، مش نص صفحة ممسوح.
 void main() {
+  group('عناوين فيسبوك', _facebookCases);
   test('الحالة اللي في السكرين شوت: عدّادات ورابط بدل الاسم', () {
     final title = cleanMediaTitle(
       '56K views · 1.6K reactions | https://www.youtube.com/watch?v=abc',
@@ -73,5 +74,30 @@ void main() {
       cleanMediaTitle('56K views', uploader: 'https://facebook.com/page', source: 'facebook'),
       'فيسبوك',
     );
+  });
+}
+
+// شاشة التنزيلات في ١٤٩ عرضت عنوان كارت فيه عدّادات فيسبوك في أوله:
+// «1.5K reactions · 56K views | …». الكارت كان بيعرض العنوان الخام،
+// والتنضيف كان موجود ومش مستخدم في مسار التنزيل.
+void _facebookCases() {
+  test('عدّادات فيسبوك بتتشال من عنوان الكارت', () {
+    expect(
+      displayTitle('1.5K reactions · 56K views | اسم الفيديو الحقيقي'),
+      'اسم الفيديو الحقيقي',
+    );
+    expect(displayTitle('230 views · 12 likes | فيديو تاني'), 'فيديو تاني');
+    expect(displayTitle('3.2M views | ثالث'), 'ثالث');
+  });
+
+  test('عدّادات بأرقام عربية بتتشال كمان', () {
+    expect(
+      displayTitle('١.٥ ألف تفاعل · ٥٦ ألف مشاهدة | رابع'),
+      'رابع',
+    );
+  });
+
+  test('عنوان من غير عدّادات بيفضل زي ما هو', () {
+    expect(displayTitle('درس المونتاج من الصفر'), 'درس المونتاج من الصفر');
   });
 }

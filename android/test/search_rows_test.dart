@@ -104,9 +104,10 @@ void main() {
   });
 
   test('عدد المشاهدات بالشكل العربي', () {
-    expect(formatViews(481000), '481 ألف مشاهدة');
+    // الأرقام عربية هندية: «٤٨١ ألف» مش «481 ألف».
+    expect(formatViews(481000), '٤٨١ ألف مشاهدة');
     expect(formatViews(1500000), contains('مليون مشاهدة'));
-    expect(formatViews(8300), '8٫3 ألف مشاهدة');
+    expect(formatViews(8300), '٨٫٣ ألف مشاهدة');
     expect(formatViews(null), isNull);
     expect(formatViews(0), isNull);
   });

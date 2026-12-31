@@ -196,6 +196,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pump(const Duration(milliseconds: 400));
 
+    // الشيت بقى بيفتح على كروت النوع، والزرار بيظهر بعد ما يتختار نوع.
+    await tester.tap(find.byKey(const ValueKey<String>('mode-card-video')));
+    await tester.pump(const Duration(milliseconds: 400));
+
     // الشيت شيت تنزيل: زرار تنزيل حقيقي، ومفيش صف مشاهدة جوّاه.
     expect(find.textContaining('تنزيل ·'), findsOneWidget);
     expect(find.textContaining('شاهد دلوقتي'), findsNothing);
@@ -228,6 +232,9 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
     await tester.pump(const Duration(milliseconds: 600));
+    // نوع الفيديو، وبعدها الزرار بيظهر.
+    await tester.tap(find.byKey(const ValueKey<String>('mode-card-video')));
+    await tester.pump(const Duration(milliseconds: 400));
     // وبعد ما وصلت الجودات: الزرار بقى شغّال وباسم جودة حقيقية.
     expect(find.textContaining('تنزيل ·'), findsOneWidget);
     expect(find.textContaining('شاهد دلوقتي'), findsNothing);

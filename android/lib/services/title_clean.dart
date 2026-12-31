@@ -25,6 +25,13 @@ String cleanMediaTitle(
   return duration.isEmpty ? base : '$base · $duration';
 }
 
+/// عنوان جاهز للعرض أو لاسم الملف: فك HTML + نفس التنضيف.
+///
+/// الكارت كان بيعرض `decodeHtmlEntities(media.title)` على طول، فعنوان
+/// فيسبوك زي «1.5K reactions · 56K views | اسم الفيديو» كان بيوصل للمستخدم
+/// زي ما هو، والتنضيف كان موجود ومش مستخدم.
+String displayTitle(String? raw) => cleanMediaTitle(decodeHtmlEntities(raw ?? ''));
+
 /// فاصل بين أجزاء العنوان الممسوح: نقطة وسطية، شرطة، أو بايب.
 /// مجموعته محفوظة عشان الأجزاء اللي بتفضل تخرج بنفس الفاصل اللي كانت بيه،
 /// فعنوان زي «Rick Astley - Never Gonna…» مايتغيّرش.

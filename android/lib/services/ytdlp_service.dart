@@ -1,5 +1,7 @@
 import 'package:flutter/services.dart';
 
+import 'share_result.dart';
+
 import '../models/models.dart';
 import 'subtitles.dart';
 import 'title_clean.dart';
@@ -148,6 +150,40 @@ String mergedDownloadMessage(String? code) {
 /// كل الدوال تمر عبر قناة واحدة باسم safi/ytdlp، والتقدّم عبر قناة أحداث.
 /// لو الإضافة غير موصولة بعد، يرجع الخدمة بيانات عرض معلّمة بـisDemo
 /// بدل ما تنهار الواجهة.
+/// نتيجة فتح ملف أو مجلد في تطبيق تاني، بسببها الحقيقي.
+class OpenResult {
+  const OpenResult({
+    required this.ok,
+    this.error = '',
+    this.detail = '',
+    this.where = '',
+    this.via = '',
+  });
+
+  final bool ok;
+
+  /// كود قصير من الكوتلن: no_app، no_uri، missing_file، no_folder_app…
+  final String error;
+
+  /// تفاصيل تقنية (الـmime، الحجم، المسار اللي اتجرّب).
+  final String detail;
+
+  /// المجلد اللي اتفتح فعلًا في سلسلة الاحتياط.
+  final String where;
+  final String via;
+
+  factory OpenResult.fromMap(Map<String, dynamic>? map) {
+    if (map == null) return const OpenResult(ok: false, error: 'empty');
+    return OpenResult(
+      ok: map['ok'] == true,
+      error: (map['err'] as String?) ?? '',
+      detail: (map['detail'] as String?) ?? '',
+      where: (map['where'] as String?) ?? '',
+      via: (map['via'] as String?) ?? '',
+    );
+  }
+}
+
 class YtdlpService {
   YtdlpService({DateTime Function()? clock}) : _clock = clock ?? DateTime.now;
 
@@ -324,6 +360,12 @@ class YtdlpService {
     String? pageUrl,
     int? height,
     String? subtitleLang,
+    String userAgent = '',
+    String clientSet = '',
+    String clientTier = '',
+    bool fastPath = true,
+    bool wifiOnly = false,
+    int speedLimitKbps = 0,
   }) async {
     if (_demo) return 'demo-${DateTime.now().millisecondsSinceEpoch}';
     try {
@@ -338,6 +380,13 @@ class YtdlpService {
         'pageUrl': pageUrl,
         'height': height,
         'subtitleLang': subtitleLang,
+        // المسار السريع: الـUA اللي الرابط اتصدر عشانه وأصل الاستخراج.
+        'userAgent': userAgent,
+        'clientSet': clientSet,
+        'clientTier': clientTier,
+        'fastPath': fastPath,
+        'wifiOnly': wifiOnly,
+        'speedLimitKbps': speedLimitKbps,
       });
       if (path == null || path.trim().isEmpty) {
         throw const YtdlpUnavailable(
@@ -485,15 +534,23 @@ class YtdlpService {
 
   /// فتح الملف اللي خلص في تطبيق المشاهدة أو الموسيقى. بيرجّع false لو
   /// الملف مش موجود في MediaStore.
-  Future<bool> openFile(String path, {required bool isAudio}) async {
+  /// نتيجة محاولة فتح ملف أو مجلد في تطبيق تاني.
+  ///
+  /// قبل كده كانت bool، فكل فشل بيقول نفس الجملة («مش لاقي تطبيق») حتى لو
+  /// السبب إن الملف نفسه اتمسح أو المسار مش مقروء. الكوتلن بيرجّع err و
+  /// detail، والواجهة بتقول سبب حقيقي.
+  Future<OpenResult> openFile(String path, {required bool isAudio}) async {
+    if (_demo) return const OpenResult(ok: true);
     try {
-      return await _channel.invokeMethod<bool>('openFile', {
-            'path': path,
-            'isAudio': isAudio,
-          }) ??
-          false;
-    } catch (_) {
-      return false;
+      final raw = await _channel.invokeMapMethod<String, dynamic>('openFile', {
+        'path': path,
+        'isAudio': isAudio,
+      });
+      return OpenResult.fromMap(raw);
+    } on MissingPluginException {
+      return const OpenResult(ok: false, error: 'no_plugin');
+    } catch (error) {
+      return OpenResult(ok: false, error: 'exception', detail: '$error');
     }
   }
 
@@ -508,15 +565,65 @@ class YtdlpService {
     }
   }
 
-  Future<bool> shareFile(String path, {required bool isAudio}) async {
+  /// منتقي مجلد التنزيل: بيرجّع المسار اللي المستخدم اختاره، أو null.
+  Future<String?> pickDownloadFolder() async {
     try {
-      return await _channel.invokeMethod<bool>('shareFile', {
-            'path': path,
-            'isAudio': isAudio,
-          }) ??
-          false;
+      const channel = MethodChannel('safi/folder');
+      final raw = await channel.invokeMethod<String>('pick');
+      final value = (raw ?? '').trim();
+      return value.isEmpty ? null : value;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// الرجوع للمسار الافتراضي: بيمسح شجرة SAF المحفوظة، فالنشر بيرجع
+  /// لـMediaStore (Movies/Safi و Music/Safi).
+  Future<bool> resetDownloadFolder() async {
+    try {
+      const channel = MethodChannel('safi/folder');
+      return await channel.invokeMethod<bool>('reset') ?? false;
     } catch (_) {
       return false;
+    }
+  }
+
+  /// المسار المختار دلوقتي (من الصلاحية المحفوظة)، أو null للافتراضي.
+  Future<String?> currentDownloadFolder() async {
+    try {
+      const channel = MethodChannel('safi/folder');
+      final raw = await channel.invokeMethod<String>('current');
+      final value = (raw ?? '').trim();
+      return value.isEmpty ? null : value;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// نوع الشبكة: wifi / mobile / none. لو القناة مش موجودة بنرجّع wifi
+  /// (ما نمنعش تنزيل بسبب سؤال فشل).
+  Future<String> networkType() async {
+    try {
+      final raw = await _channel.invokeMethod<String>('networkType');
+      final value = (raw ?? '').trim();
+      return value.isEmpty ? 'wifi' : value;
+    } catch (_) {
+      return 'wifi';
+    }
+  }
+
+  /// مشاركة الملف: بيرجّع نتيجة فيها السبب مش بوليان.
+  Future<ShareOutcome> shareFile(String path, {required bool isAudio}) async {
+    try {
+      final raw = await _channel.invokeMethod<Object>('shareFile', {
+        'path': path,
+        'isAudio': isAudio,
+      });
+      return ShareOutcome.fromRaw(raw);
+    } on PlatformException catch (error) {
+      return ShareOutcome(ok: false, err: 'error', detail: error.code);
+    } catch (error) {
+      return ShareOutcome(ok: false, err: 'error', detail: '$error');
     }
   }
 
@@ -597,6 +704,119 @@ class YtdlpService {
     }
   }
 
+  /// نص كامل في مجلد النص المختار (SAF) أو الافتراضي.
+  ///
+  /// بيرجّع {ok: مسار أو '', err: '', dir: مجلد}. `err` بقيمة `revoked`
+  /// معناها إن صلاحية المجلد اتشالت: المستخدم بيتقاله بالعربي، ومفيش كتابة
+  /// في مكان تاني من وراه.
+  Future<Map<String, String>?> publishTextTo({
+    required String name,
+    required String text,
+  }) async {
+    if (_demo) return null;
+    try {
+      final raw = await _channel.invokeMethod<Map<Object?, Object?>>(
+        'publishTextTo',
+        <String, dynamic>{'name': name, 'text': text},
+      );
+      if (raw == null) return null;
+      return raw.map((key, value) => MapEntry('$key', '$value'));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// المساحة الفاضية بالبايت (المجلد اللي بنكتب فيه). null = مش معروف.
+  Future<int?> freeSpaceBytes() async {
+    if (_demo) return null;
+    try {
+      final raw = await _channel.invokeMethod<Map<Object?, Object?>>('storage');
+      if (raw == null) return null;
+      final free = raw['free'];
+      if (free is int) return free;
+      if (free is num) return free.toInt();
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// منتقي مجلد النص: بيرجّع المسار اللي المستخدم اختاره، أو null.
+  Future<String?> pickTextFolder() async {
+    try {
+      const channel = MethodChannel('safi/textfolder');
+      final raw = await channel.invokeMethod<String>('pick');
+      final value = (raw ?? '').trim();
+      return value.isEmpty ? null : value;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// الرجوع لمجلد النص الافتراضي (Documents/Safi/الترجمات).
+  Future<bool> resetTextFolder() async {
+    try {
+      const channel = MethodChannel('safi/textfolder');
+      return await channel.invokeMethod<bool>('reset') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// المجلد المختار للنص دلوقتي، أو null للافتراضي.
+  Future<String?> currentTextFolder() async {
+    try {
+      const channel = MethodChannel('safi/textfolder');
+      final raw = await channel.invokeMethod<String>('current');
+      final value = (raw ?? '').trim();
+      return value.isEmpty ? null : value;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// قص مقطع من فيديو منزّل. بيرجّع {ok, err, detail, mode, videoPath}.
+  ///
+  /// النسخ بلا إعادة ترميز الأول (mode=copy)، وإعادة ترميز دقيقة لو النسخ
+  /// طلع مقطوع (mode=encode).
+  Future<Map<String, String>?> trimVideo({
+    required String videoPath,
+    required int startSeconds,
+    required int endSeconds,
+  }) async {
+    if (_demo) return null;
+    try {
+      final raw = await _channel.invokeMethod<dynamic>('trimVideo', {
+        'videoPath': videoPath,
+        'startSeconds': startSeconds,
+        'endSeconds': endSeconds,
+      });
+      if (raw is Map) {
+        return <String, String>{
+          'ok': '${raw['ok'] ?? '0'}',
+          'err': '${raw['err'] ?? '-'}',
+          'detail': '${raw['detail'] ?? '-'}',
+          'mode': '${raw['mode'] ?? '-'}',
+          'videoPath': '${raw['videoPath'] ?? ''}',
+        };
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// تنضيف بقايا الشغل المؤقت عند بدء التطبيق (مانيفستات، مجلدات إظهار).
+  /// بيرجّع عدد العناصر اللي اتشالت، والفشل مش مهم.
+  Future<int> cleanupTemp() async {
+    if (_demo) return 0;
+    try {
+      return await _channel.invokeMethod<int>('cleanupTemp') ?? 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
   /// قراءة ملف نصي: مسار عادي أو content URI من MediaStore.
   Future<String?> readTextFile(String path) async {
     if (_demo) return null;
@@ -612,16 +832,18 @@ class YtdlpService {
   }
 
   /// فتح ملف نصي في تطبيق المستخدم (ACTION_VIEW على text/plain).
-  Future<bool> openTextFile(String path) async {
-    if (_demo) return false;
+  Future<OpenResult> openTextFile(String path) async {
+    if (_demo) return const OpenResult(ok: true);
     try {
-      return await _channel.invokeMethod<bool>(
-            'openTextFile',
-            <String, dynamic>{'path': path},
-          ) ??
-          false;
-    } catch (_) {
-      return false;
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'openTextFile',
+        <String, dynamic>{'path': path},
+      );
+      return OpenResult.fromMap(raw);
+    } on MissingPluginException {
+      return const OpenResult(ok: false, error: 'no_plugin');
+    } catch (error) {
+      return OpenResult(ok: false, error: 'exception', detail: '$error');
     }
   }
 
@@ -690,17 +912,25 @@ class YtdlpService {
 
   /// فتح مجلد الملفات في تطبيق الملفات: Movies/Safi للفيديو أو Music/Safi
   /// للصوت. بيرجّع false لو مفيش تطبيق على الجهاز بيفتح المجلد.
-  Future<bool> openFolder({required bool isAudio}) async {
-    if (_demo) return true;
+  /// فتح مجلد في تطبيق الملفات. [target] بيحدد المجلد:
+  /// 'transcripts' لمجلد الترجمات، 'documents' لـDocuments/Safi، وفاضي
+  /// معناه مجلد الوسائط حسب نوع الملف. الكوتلن بيمشي في سلسلة احتياطية
+  /// وبيرجّع المجلد اللي اتفتح فعلًا.
+  Future<OpenResult> openFolder({
+    required bool isAudio,
+    String target = '',
+  }) async {
+    if (_demo) return const OpenResult(ok: true);
     try {
-      return await _channel.invokeMethod<bool>('openFolder', {
-            'isAudio': isAudio,
-          }) ??
-          false;
-    } on PlatformException {
-      return false;
+      final raw = await _channel.invokeMapMethod<String, dynamic>('openFolder', {
+        'isAudio': isAudio,
+        'target': target,
+      });
+      return OpenResult.fromMap(raw);
     } on MissingPluginException {
-      return false;
+      return const OpenResult(ok: false, error: 'no_plugin');
+    } catch (error) {
+      return OpenResult(ok: false, error: 'exception', detail: '$error');
     }
   }
 
@@ -762,11 +992,12 @@ class YtdlpService {
     }
   }
 
-  /// حرق الترجمة في الصورة: إعادة ترميز كاملة، فبترجع مرحلة الفشل لو فشلت.
+  /// إظهار الترجمة في الصورة: إعادة ترميز كاملة، فبترجع مرحلة الفشل لو فشلت.
   Future<Map<String, String>?> burnSubtitles({
     required String videoPath,
     required String assText,
     required String language,
+    int? height,
   }) async {
     if (_demo) return null;
     try {
@@ -776,6 +1007,9 @@ class YtdlpService {
           'videoPath': videoPath,
           'assText': assText,
           'language': language,
+          // الدقة المختارة: بيحدد معدل بت المشفّر الصلب (mediacodec
+          // مابياخدش crf)، وبتتسجل في BURN_ENC.
+          'height': height ?? 0,
         },
       );
       if (raw is Map) {
@@ -792,13 +1026,13 @@ class YtdlpService {
     }
   }
 
-  /// إلغاء حرق شغّال.
+  /// إلغاء إظهار شغّال.
   Future<void> cancelBurn() async {
     if (_demo) return;
     try {
       await _channel.invokeMethod<void>('cancelBurn');
     } catch (_) {
-      // مفيش حرق شغّال: مفيش حاجة نعملها.
+      // مفيش إظهار شغّال: مفيش حاجة نعملها.
     }
   }
 
@@ -843,6 +1077,9 @@ class YtdlpService {
           'ok': '${raw['ok'] ?? '0'}',
           'err': '${raw['err'] ?? '-'}',
           'detail': '${raw['detail'] ?? '-'}',
+          // اسم المكتبة الناقصة لو الفشل من اللينكر: من غيره التشخيص بيقف
+          // عند «فشل» من غير سبب.
+          'linkLib': '${raw['linkLib'] ?? '-'}',
           'videoPath': '${raw['videoPath'] ?? ''}',
           'videoStem': '${raw['videoStem'] ?? ''}',
           'subtitlePath': '${raw['subtitlePath'] ?? ''}',
@@ -945,7 +1182,7 @@ class YtdlpService {
     final source =
         Uri.tryParse(url)?.host.replaceFirst('www.', '') ?? 'archive.org';
     return MediaInfo(
-      title: 'Big Buck Bunny — فيلم قصير',
+      title: 'Big Buck Bunny - فيلم قصير',
       uploader: source,
       source: source,
       durationSeconds: 596,

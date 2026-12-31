@@ -4,29 +4,56 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
-/// مجلد المكتبات المحضّرة، بنفس المسار اللي بيتحط في jniLibs تحت.
-val stagedNativeLibsDir: File = file("../.ffmpeg-jnilibs")
+/// مجلد المكتبات المحضّرة (اللي جوّاه مجلد arm64-v8a)، بنفس المسار اللي
+/// بيتحط في jniLibs تحت. الاسم من غير نقطة: المجلدات المخفية بتتخطاها
+/// بعض أدوات الـglob، وساعتها الـAPK بيطلع من غير مكتبات بلا أي خطأ.
+val stagedNativeLibsDir: File = file("../staged-ffmpeg-jnilibs")
+val stagedAbiDir: File = File(stagedNativeLibsDir, "arm64-v8a")
 
 /// حارس وقت البناء: لو التحضير ماتشغّلش (أو المسار غلط)، البناء يقف في
 /// ثانية برسالة فيها المسار المطلق، بدل ما يكمل تلات دقايق ويطلع APK من
 /// غير مكتبات ffmpeg ويفشل في فحص بعد البناء.
 val checkStagedNativeLibs by tasks.registering {
-    val dir = stagedNativeLibsDir
+    val abiDir = stagedAbiDir
     doLast {
-        val libs = dir.listFiles()
-            ?.flatMap { abi -> abi.listFiles()?.toList() ?: emptyList() }
-            ?.filter { it.isFile }
-            ?: emptyList()
-        if (!dir.isDirectory || libs.isEmpty()) {
+        // الشرط على مجلد الـABI بالظبط: ملفات مسطحة في المجلد الأب مش
+        // هتتحزم، والفحص القديم كان بيعدّها ويقول تمام.
+        val libs = abiDir.listFiles()?.filter { it.isFile && it.name.endsWith(".so") } ?: emptyList()
+        if (!abiDir.isDirectory || libs.isEmpty()) {
             throw GradleException(
-                "مجلد مكتبات ffmpeg المحضّرة مش موجود أو فاضي: " +
-                    dir.absolutePath +
-                    " — شغّل scripts/stage_ffmpeg_jnilibs.py قبل البناء.",
+                "مجلد مكتبات ffmpeg المحضّرة فاضي أو مش موجود: " +
+                    abiDir.absolutePath +
+                    " — لازم يكون فيه ملفات .so، وشغّل " +
+                    "scripts/stage_ffmpeg_jnilibs.py قبل البناء.",
             )
         }
         logger.lifecycle(
-            "staged native libs: " + dir.absolutePath + " (" + libs.size + " files)",
+            "staged native libs: " + abiDir.absolutePath + " (" + libs.size + " .so files)",
         )
+        libs.sortedBy { it.name }.take(5).forEach {
+            logger.lifecycle("  " + abiDir.toPath().relativize(it.toPath()))
+        }
+    }
+}
+
+/// تشخيص لخطوة الدمج: لو الـAPK طلع من غير مكتبات، اللوج بيقول الـsrcDir
+/// اللي AGP قراه وكام .so شافه تحته — بدل ما نفكّر إن المكتبات مش موجودة.
+tasks.matching { it.name == "mergeReleaseNativeLibs" }.configureEach {
+    val dir = stagedNativeLibsDir
+    doFirst {
+        logger.lifecycle("mergeNativeLibs srcDir: " + dir.absolutePath)
+        if (dir.isDirectory) {
+            val found = dir.walkTopDown()
+                .maxDepth(3)
+                .filter { it.isFile && it.name.endsWith(".so") }
+                .toList()
+            logger.lifecycle("  .so files within 3 levels: " + found.size)
+            found.sortedBy { it.name }.take(5).forEach {
+                logger.lifecycle("  " + dir.toPath().relativize(it.toPath()))
+            }
+        } else {
+            logger.lifecycle("  MISSING: " + dir.absolutePath)
+        }
     }
 }
 

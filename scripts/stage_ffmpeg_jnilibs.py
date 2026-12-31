@@ -57,8 +57,11 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 APP_DIR = REPO_ROOT / "android" / "android" / "app"
 # بره app/build: `flutter clean` و`gradle clean` بيمسحوا app/build كله،
 # والمكتبات دي بتتحضّر قبل البناء — فكان ترتيب الخطوات هو اللي بيحميها.
-# دلوقتي هي في مجلد مستقل زي .webp-16k، فمفيش clean بيمسحها.
-OUT_DIR = APP_DIR.parent / ".ffmpeg-jnilibs" / ABI
+# الاسم من غير نقطة في الأول عن قصد: المجلدات اللي بتبدأ بنقطة بتتخطاها
+# بعض أدوات الـglob والنسخ، وده كان ممكن يخلي AGP مايشوفش المكتبات.
+# والمكتبات جوّه مجلد الـABI بالظبط، لأن mergeNativeLibs بيقرا
+# <srcDir>/<abi>/<name>.so.
+OUT_DIR = APP_DIR.parent / "staged-ffmpeg-jnilibs" / ABI
 CACHE_DIR = APP_DIR / "build" / "ffmpeg-aar"
 
 # نسخ WebP المبنية بـ16 ك.ب (CI بيبنيها، والمجلد بييجي من SAFI_WEBP_LIBS).

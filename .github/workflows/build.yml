@@ -12,9 +12,15 @@ on:
 permissions:
   contents: write
 
+# مجموعة مستقلة لكل ملف workflow: الاسم صريح بدل بادئة مكتوبة بالإيد،
+# فمستحيل يتصادم مع ci أو publish ولو اتنسخ الملف.
+#
+# cancel-in-progress: false عن قصد — البناء بيتلغي دلوقتي لو وصل push تاني
+# على نفس الـref، والنتيجة إن الشغل كله بيضيع ومحدش شاف اللوج. لو جه push
+# تاني، الـrun ده بيكمّل والجديد يستنى دوره.
 concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   android:
@@ -182,7 +188,7 @@ jobs:
       - name: Show the staged native libraries path
         run: |
           set -euo pipefail
-          RESOLVED="$(cd android/app && cd ../.ffmpeg-jnilibs && pwd)"
+          RESOLVED="$(cd android/app && cd ../staged-ffmpeg-jnilibs && pwd)"
           echo "staging directory Gradle will read: $RESOLVED"
           echo "files: $(find "$RESOLVED" -type f | wc -l)"
           ls -1 "$RESOLVED"/arm64-v8a | head -5
@@ -197,6 +203,19 @@ jobs:
       # تستات Kotlin على المنطق الصافي: بتفشل الـrun قبل التوقيع والرفع، فمفيش
       # نسخة بتتنشر وتستاتها حمرا. مكانها بعد البناء لأن flutter هو اللي بيحقن
       # gradlew في المجلد ده أول مرة.
+      # تشخيص بعد البناء: شجرة التحضير، وبعدها اللي AGP دمج فعلًا. لو
+      # المكتبات مش في الحزمة، السطر ده بيقول المشكلة في الدمج ولا في الحزم.
+      - name: Show the staged and merged native libraries
+        if: steps.full.outcome == 'success'
+        run: |
+          set -uo pipefail
+          echo "staged tree:"
+          find android/staged-ffmpeg-jnilibs -maxdepth 2 -type f | head -10
+          echo "staged .so count: $(find android/staged-ffmpeg-jnilibs -name '*.so' -type f | wc -l)"
+          echo "merged_native_libs:"
+          find android/app/build/intermediates/merged_native_libs -maxdepth 5 -name '*.so' | head -10 || true
+          echo "merged .so count: $(find android/app/build/intermediates/merged_native_libs -name '*.so' -type f 2>/dev/null | wc -l)"
+
       - name: Kotlin unit tests (pure JVM)
         run: ./gradlew :app:testDebugUnitTest --no-daemon --console=plain
         working-directory: android/android
@@ -333,7 +352,7 @@ jobs:
         run: |
           set -uo pipefail
           APK=build/app/outputs/flutter-apk/app-release.apk
-          STAGE=android/.ffmpeg-jnilibs
+          STAGE=android/staged-ffmpeg-jnilibs
           for attempt in 1 2; do
             python3 ../scripts/check_apk_native.py "$APK" \
               --ndk "${ANDROID_NDK_HOME:-}" --stage-dir "$STAGE"

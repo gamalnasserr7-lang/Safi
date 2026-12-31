@@ -22,8 +22,11 @@ permissions:
   id-token: write
   actions: read
 
+# مجموعة لكل ref: قبل كده كانت "publish" لكل الريبو، فكل نشر على أي فرع
+# كان بيستنى اللي قبله. النشر مش بيتلغي أبدًا (cancel-in-progress: false)،
+# وبيتشغّل من workflow_run بتاع build مش من نفس مجموعته.
 concurrency:
-  group: publish
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:

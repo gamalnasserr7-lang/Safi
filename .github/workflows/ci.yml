@@ -13,8 +13,10 @@ on:
 permissions:
   contents: read
 
+# نفس قاعدة التسمية: الاسم من الـworkflow نفسه، مش بادئة مكتوبة بالإيد.
+# الإلغاء هنا مقصود: فحوصات رخيصة على فرع، والـpush الجديد بيلغي القديم.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

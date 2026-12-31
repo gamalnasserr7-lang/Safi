@@ -176,6 +176,17 @@ jobs:
       - name: Check 16 KB page alignment of the staged libraries
         run: python3 ../scripts/stage_ffmpeg_jnilibs.py --check --strict-align
 
+      # المسار اللي Gradle هيقراه، بنفس الصيغة اللي في build.gradle.kts
+      # ("../.ffmpeg-jnilibs" من مجلد الموديول). بيتطبع مطلق مع عدد الملفات،
+      # فلو التحضير والبناء اختلفوا في مكان واحد بيبان من السطر ده.
+      - name: Show the staged native libraries path
+        run: |
+          set -euo pipefail
+          RESOLVED="$(cd android/app && cd ../.ffmpeg-jnilibs && pwd)"
+          echo "staging directory Gradle will read: $RESOLVED"
+          echo "files: $(find "$RESOLVED" -type f | wc -l)"
+          ls -1 "$RESOLVED"/arm64-v8a | head -5
+
       - name: Build release APK
         id: full
         # The build number is the run number, so every APK that leaves CI has a

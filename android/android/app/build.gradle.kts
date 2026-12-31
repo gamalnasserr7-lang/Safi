@@ -4,6 +4,32 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+/// مجلد المكتبات المحضّرة، بنفس المسار اللي بيتحط في jniLibs تحت.
+val stagedNativeLibsDir: File = file("../.ffmpeg-jnilibs")
+
+/// حارس وقت البناء: لو التحضير ماتشغّلش (أو المسار غلط)، البناء يقف في
+/// ثانية برسالة فيها المسار المطلق، بدل ما يكمل تلات دقايق ويطلع APK من
+/// غير مكتبات ffmpeg ويفشل في فحص بعد البناء.
+val checkStagedNativeLibs by tasks.registering {
+    val dir = stagedNativeLibsDir
+    doLast {
+        val libs = dir.listFiles()
+            ?.flatMap { abi -> abi.listFiles()?.toList() ?: emptyList() }
+            ?.filter { it.isFile }
+            ?: emptyList()
+        if (!dir.isDirectory || libs.isEmpty()) {
+            throw GradleException(
+                "مجلد مكتبات ffmpeg المحضّرة مش موجود أو فاضي: " +
+                    dir.absolutePath +
+                    " — شغّل scripts/stage_ffmpeg_jnilibs.py قبل البناء.",
+            )
+        }
+        logger.lifecycle(
+            "staged native libs: " + dir.absolutePath + " (" + libs.size + " files)",
+        )
+    }
+}
+
 android {
     namespace = "com.safi.safi_app"
     compileSdk = flutter.compileSdkVersion
@@ -68,7 +94,11 @@ android {
     // المجلد بره build عن قصد: flutter clean وgradle clean بيمسحوا build،
     // والمكتبات دي بتتحضّر قبل البناء. "../../" نسبي لمجلد الموديول، يعني
     // android/android/.ffmpeg-jnilibs.
-    sourceSets.getByName("main").jniLibs.srcDir("../../.ffmpeg-jnilibs")
+    // المجلد بره build عن قصد: flutter clean وgradle clean بيمسحوا build،
+    // والمكتبات دي بتتحضّر قبل البناء. "../" نسبي لمجلد الموديول
+    // (android/android/app)، يعني android/android/.ffmpeg-jnilibs — نفس
+    // المجلد اللي scripts/stage_ffmpeg_jnilibs.py بيكتب فيه بالظبط.
+    sourceSets.getByName("main").jniLibs.srcDir(stagedNativeLibsDir.absolutePath)
     // AGP بيحزم من jniLibs الملفات اللي بتخلص بـ`.so` بس، ومكتبات ffmpeg
     // أسماؤها بالـSONAME (`libavcodec.so.61`) — والاسم ده بالظبط اللي اللينكر
     // بيدوّر عليه. الفلتر هنا بيسمح بكل الملفات، ومهما حصل الـAPK بيتفحص بعد
@@ -130,4 +160,10 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+// preBuild موجود في AGP وبيتنادى قبل أي تجميع؛ ربط الحارس بيه معناه إن أي
+// بناء أندرويد بيتأكد الأول إن المكتبات المحضّرة في مكانها.
+tasks.matching { it.name == "preBuild" }.configureEach {
+    dependsOn(checkStagedNativeLibs)
 }

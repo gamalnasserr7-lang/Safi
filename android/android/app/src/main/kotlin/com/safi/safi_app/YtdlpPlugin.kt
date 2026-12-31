@@ -379,8 +379,6 @@ class YtdlpPlugin(
             // الفيديو: ده مستند بيتقرا، مش وسائط.
             "publishText" -> publishText(call, result)
             "publishTextTo" -> publishTextTo(call, result)
-            "isShieldInstalled" -> result.success(ShieldBridge.isInstalled(context))
-            "openInShield" -> openInShield(call, result)
             // فتح ملف نصي بمساره أو بالـcontent URI اللي رجع من publishText.
             "openTextFile" -> openTextFile(call, result)
             // قراءة ملف نصي (مسار عادي أو content URI) للقارئ جوّه التطبيق.
@@ -1117,36 +1115,6 @@ class YtdlpPlugin(
                 lastProbeReport += "\npublishTextTo failed: " + describeThrowable(t)
                 mapOf("ok" to "", "err" to SafiTextFolder.FAILED, "dir" to "")
             }
-            mainHandler.post { result.success(map) }
-        }
-    }
-
-    /// فتح الملف في التطبيق المساعد (درع صافي). بيرجّع {ok,err,detail}
-    /// ويسجّل SHIELD_BRIDGE_OPEN بلا مسارات ولا عناوين.
-    private fun openInShield(call: MethodCall, result: MethodChannel.Result) {
-        val video = call.argument<String>("video") ?: ""
-        val srt = call.argument<String>("srt")
-        val mode = call.argument<String>("mode") ?: ""
-        val title = call.argument<String>("title") ?: ""
-        val positionMs = call.argument<Number>("positionMs")?.toLong() ?: 0L
-        worker.execute {
-            val started = System.currentTimeMillis()
-            val map = try {
-                ShieldBridge.open(context, video, srt, mode, title, positionMs)
-            } catch (t: Throwable) {
-                mapOf("ok" to "", "err" to "failed", "detail" to t.javaClass.simpleName)
-            }
-            val ok = map["ok"] == "1"
-            PlayTraceNative.mark(
-                "SHIELD_BRIDGE_OPEN",
-                mapOf(
-                    "ok" to if (ok) "1" else "0",
-                    "err" to (map["err"] ?: ""),
-                    "mode" to mode,
-                    "srt" to if (srt.isNullOrBlank()) "0" else "1",
-                    "ms" to (System.currentTimeMillis() - started).toString(),
-                ),
-            )
             mainHandler.post { result.success(map) }
         }
     }

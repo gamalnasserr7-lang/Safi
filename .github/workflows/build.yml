@@ -178,72 +178,10 @@ jobs:
 
       - name: Build release APK
         id: full
-        continue-on-error: true
         # The build number is the run number, so every APK that leaves CI has a
         # higher versionCode than the one before it. The in-app update check
         # compares against this number.
         run: flutter build apk --release --target-platform android-arm64 --build-number=${{ github.run_number }}
-
-      # If the download engine does not compile, he still gets an installable
-      # APK: the two engine dependencies are commented out, the plugin is
-      # replaced by a stub that reports "no engine", and the app is rebuilt.
-      - name: Fall back to a UI-only APK
-        if: steps.full.outcome == 'failure'
-        run: |
-          set -euo pipefail
-          echo "::warning title=UI-only APK::the build with the download engine failed; rebuilding without it so an installable APK still exists"
-          mkdir -p .ci
-          mv android/app/src/main/kotlin/com/safi/safi_app/YtdlpPlugin.kt .ci/YtdlpPlugin.kt.disabled
-          cat > android/app/src/main/kotlin/com/safi/safi_app/YtdlpPlugin.kt <<'KOTLIN'
-          package com.safi.safi_app
-
-          import android.content.Context
-          import io.flutter.plugin.common.BinaryMessenger
-          import io.flutter.plugin.common.EventChannel
-          import io.flutter.plugin.common.MethodCall
-          import io.flutter.plugin.common.MethodChannel
-
-          // Stub for the UI-only build: same channel names, no engine behind them.
-          class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) :
-              MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
-
-              private val methodChannel = MethodChannel(messenger, "safi/ytdlp")
-              private val eventChannel = EventChannel(messenger, "safi/ytdlp/progress")
-
-              fun register() {
-                  methodChannel.setMethodCallHandler(this)
-                  eventChannel.setStreamHandler(this)
-              }
-
-              override fun onListen(arguments: Any?, sink: EventChannel.EventSink?) {}
-
-              override fun onCancel(arguments: Any?) {}
-
-              override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
-                  when (call.method) {
-                      "defaultFolder" -> result.success(context.filesDir.absolutePath)
-                      "cancel" -> result.success(null)
-                      else -> result.error(
-                          "ENGINE_MISSING",
-                          "النسخة دي من غير محرك التنزيل (yt-dlp وffmpeg مش متضمّنين).",
-                          null,
-                      )
-                  }
-              }
-          }
-          KOTLIN
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path('android/app/build.gradle.kts')
-          s = p.read_text()
-          for dep in ('library', 'ffmpeg'):
-              line = '    implementation("io.github.junkfood02.youtubedl-android:%s:0.18.1")' % dep
-              s = s.replace(line, '    // ' + line.strip())
-          p.write_text(s)
-          print('engine dependencies disabled')
-          PY
-          flutter clean
-          flutter build apk --release --target-platform android-arm64 --build-number=${{ github.run_number }}
 
       # تستات Kotlin على المنطق الصافي: بتفشل الـrun قبل التوقيع والرفع، فمفيش
       # نسخة بتتنشر وتستاتها حمرا. مكانها بعد البناء لأن flutter هو اللي بيحقن
@@ -384,7 +322,7 @@ jobs:
         run: |
           set -uo pipefail
           APK=build/app/outputs/flutter-apk/app-release.apk
-          STAGE=android/app/build/ffmpeg-jnilibs
+          STAGE=android/.ffmpeg-jnilibs
           for attempt in 1 2; do
             python3 ../scripts/check_apk_native.py "$APK" \
               --ndk "${ANDROID_NDK_HOME:-}" --stage-dir "$STAGE"

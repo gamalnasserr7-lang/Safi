@@ -1,0 +1,32 @@
+# سطور LF لكل حاجة نصية، حتى لو حد فتح الريبو على ويندوز بـautocrlf:
+# سكربت شل بيوصل اللينكس بـCRLF بيموت بـbad interpreter.
+* text=auto eol=lf
+
+*.sh text eol=lf
+*.py text eol=lf
+*.cmake text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.kt text eol=lf
+*.kts text eol=lf
+*.dart text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.gradle text eol=lf
+*.properties text eol=lf
+
+# ملفات باينري: مفيش أي تحويل عليها
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ttf binary
+*.otf binary
+*.ico binary
+*.zip binary
+*.so binary
+*.aar binary
+*.jar binary
+*.apk binary
+*.jks binary
+*.keystore binary

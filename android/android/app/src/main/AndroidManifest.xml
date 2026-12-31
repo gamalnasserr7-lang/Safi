@@ -148,13 +148,5 @@
             <action android:name="android.intent.action.VIEW"/>
             <data android:mimeType="application/vnd.android.document/directory"/>
         </intent>
-        <!-- التطبيق المساعد (درع صافي): صافي بيبعتله الفيديو بـcontent URI
-             مع ClipData. الباكدج معلن هنا عشان أندرويد ١١+ يشوفه، والنشاط
-             المصدَّر بيتأكد في الكود قبل ما نبعت أي حاجة. -->
-        <package android:name="com.safi.shield" />
-        <intent>
-            <action android:name="com.safi.shield.ACTION_PROCESS_VIDEO"/>
-            <data android:mimeType="video/*"/>
-        </intent>
     </queries>
 </manifest>

@@ -92,8 +92,6 @@ void stubChannels() {
       switch (call.method) {
         case 'storage':
           return <String, Object?>{'ok': true, 'free': 4200000000, 'total': 64000000000};
-        case 'isShieldInstalled':
-          return false;
         case 'appVersionName':
           return '1.0.0';
         case 'saveFolders':

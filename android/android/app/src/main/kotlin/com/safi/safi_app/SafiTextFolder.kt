@@ -7,7 +7,6 @@ import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.MediaStore
-import java.io.File
 import java.io.OutputStream
 
 /// مجلد النص («نص فقط») — مستقل تمامًا عن مجلد الفيديو.

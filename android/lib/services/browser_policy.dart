@@ -2,6 +2,8 @@
 /// يتختبر لوحده ويتشرح في مكان واحد.
 library;
 
+import 'shield_filter.dart';
+
 /// عنوان يوتيوب اللي المتصفح بيفتحه أول مرة.
 const String youtubeBrowserHome = 'https://m.youtube.com/';
 
@@ -40,6 +42,9 @@ class BrowserPolicy {
     if (uri.scheme != 'http' && uri.scheme != 'https') return BrowserNavDecision.ignore;
     if (isDownloadAttempt(uri)) return BrowserNavDecision.ignore;
     if (isBlockedYoutubeSurface(uri)) return BrowserNavDecision.ignore;
+    // النطاقات المحجوبة كانت بتتفتح في المتصفح الداخلي: الفحص كان على
+    // التنزيل بس. دلوقتي التنقّل نفسه بيترفض.
+    if (isBlockedHost(uri.host)) return BrowserNavDecision.ignore;
     return BrowserNavDecision.follow;
   }
 

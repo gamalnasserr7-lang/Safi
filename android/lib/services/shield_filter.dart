@@ -8,6 +8,8 @@
 /// - سياق حميد (طبّي/أكاديمي/فتوى/أخبار/تعافي) بيمنع الحجب.
 library;
 
+import 'dart:convert';
+
 /// سبب الحجب — النوع بس، من غير الكلمة.
 enum ShieldReason { none, term, domain }
 
@@ -76,6 +78,9 @@ String shieldNormalise(String input) {
   text = text.replaceAll('\u0649', '\u064A');
   // ة ← ه (للمطابقة بس)
   text = text.replaceAll('\u0629', '\u0647');
+  // ؤ ← و، ئ ← ي
+  text = text.replaceAll('\u0624', '\u0648');
+  text = text.replaceAll('\u0626', '\u064A');
   // الفواصل والرموز بتبقى مسافة، فـ«س.ك.س» بتبقى «س ك س»... وبعدين
   // بنشيل المسافات بين حروف عربية مفردة عشان تبقى كلمة واحدة.
   text = text.replaceAll(_nonWord, ' ');
@@ -94,6 +99,45 @@ String shieldNormalise(String input) {
     );
   }
   return words.join(' ');
+}
+
+/// نسخة «ليت» للاتيني: p0rn و s3x و n1ke. بتتحسب كنسخة تانية للمطابقة بس،
+/// عشان الأرقام في الكلام العادي (mp3، 4k) ماتبوظش التطبيع الأساسي.
+final Map<String, String> _leet = <String, String>{
+  '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't', '8': 'b',
+  '9': 'g', '@': 'a', r'$': 's', '!': 'i', '|': 'l',
+};
+
+String _leetVariant(String normalised) {
+  if (normalised.isEmpty) return '';
+  final buffer = StringBuffer();
+  for (final rune in normalised.runes) {
+    final char = String.fromCharCode(rune);
+    buffer.write(_leet[char] ?? char);
+  }
+  return buffer.toString();
+}
+
+/// فك ترميز النسبة المئوية بهدوء.
+///
+/// مابنستعملش Uri.decodeComponent: بيرمي على أي بايت مش UTF-8 سليم، وساعتها
+/// النص كله بيرجع مشفّر ومفيش مطابقة. هنا بنجمع بايتات %XX المتتالية وبنفكها
+/// UTF-8، وأي حاجة مش سليمة بتتساب زي ما هي.
+String _percentDecoded(String text) {
+  if (!text.contains('%')) return text;
+  final pattern = RegExp(r'(?:%[0-9A-Fa-f]{2})+');
+  return text.replaceAllMapped(pattern, (match) {
+    final chunk = match.group(0)!;
+    final bytes = <int>[];
+    for (var i = 0; i < chunk.length; i += 3) {
+      bytes.add(int.parse(chunk.substring(i + 1, i + 3), radix: 16));
+    }
+    try {
+      return utf8.decode(bytes);
+    } catch (_) {
+      return chunk;
+    }
+  });
 }
 
 /// كلمات النص بعد التطبيع.
@@ -135,7 +179,13 @@ bool _hasBenignContext(String normalised) {
 
 /// النطاق من نص المستخدم: بيرجّع الهوست بس لو المدخل رابط، وإلا فاضي.
 String shieldHostOf(String input) {
-  final text = input.trim().toLowerCase();
+  // النقطة اليونيكود والنقطة في آخر النطاق: pornhub.com. و pornhub。com
+  // بيفضلوا نفس النطاق عند المتصفح، فلازم يتقروا هنا كمان.
+  final text = _percentDecoded(input)
+      .trim()
+      .toLowerCase()
+      .replaceAll(RegExp('[\u3002\uFF0E\uFF61]'), '.')
+      .replaceAll(RegExp(r'\.+$'), '');
   if (text.isEmpty) return '';
   var candidate = text;
   if (!candidate.contains('://')) {
@@ -147,7 +197,9 @@ String shieldHostOf(String input) {
   }
   final uri = Uri.tryParse(candidate);
   if (uri == null) return '';
-  final host = uri.host.toLowerCase();
+  var host = uri.host.toLowerCase();
+  // pornhub.com. نفس pornhub.com عند المتصفح.
+  host = host.replaceAll(RegExp(r'\.+$'), '');
   if (host.isEmpty) return '';
   return host.startsWith('www.') ? host.substring(4) : host;
 }
@@ -155,16 +207,22 @@ String shieldHostOf(String input) {
 /// الهوست ده محجوب؟ (مطابقة على الهوست أو السب-دومين بالظبط)
 bool isBlockedHost(String host) {
   if (host.isEmpty) return false;
-  final clean = host.startsWith('www.') ? host.substring(4) : host;
-  for (final blocked in blockedHosts) {
-    if (clean == blocked || clean.endsWith('.$blocked')) return true;
+  var clean = host.toLowerCase().replaceAll(RegExp(r'\.+$'), '');
+  if (clean.startsWith('www.')) clean = clean.substring(4);
+  // نسخة الليت كمان: p0rnhub.com و xv1deos.com.
+  final variants = <String>{clean, _leetVariant(clean)};
+  for (final candidate in variants) {
+    for (final blocked in blockedHosts) {
+      if (candidate == blocked || candidate.endsWith('.$blocked')) return true;
+    }
   }
   return false;
 }
 
 /// الفحص الكامل: نطاق الأول (أسرع وأدق)، وبعده الكلمات.
 ShieldVerdict shieldCheck(String input) {
-  final text = input.trim();
+  // النص بيفك ترميزه قبل أي حاجة: p%6Frnhub.com و س%20ك%20س.
+  final text = _percentDecoded(input.trim());
   if (text.isEmpty) return ShieldVerdict.clear;
 
   final host = shieldHostOf(text);
@@ -177,6 +235,9 @@ ShieldVerdict shieldCheck(String input) {
   if (_hasBenignContext(normalised)) return ShieldVerdict.clear;
 
   final glued = _glued(normalised);
+  // نسخة الليت: p0rn و s3x. بتتقارن مع الاتنين، ومابتغيّرش النص الأساسي.
+  final leet = _leetVariant(normalised);
+  final leetGlued = leet == normalised ? glued : _glued(leet);
   for (final term in blockedTerms) {
     final normalisedTerm = shieldNormalise(term);
     // مصطلح قصير أوي بعد التطبيع (حرف/حرفين) مالوش قيمة مطابقة: بيحجب
@@ -185,7 +246,10 @@ ShieldVerdict shieldCheck(String input) {
     final pattern = RegExp(
       '(^| )${RegExp.escape(normalisedTerm)}( |\$)',
     );
-    if (pattern.hasMatch(normalised) || pattern.hasMatch(glued)) {
+    if (pattern.hasMatch(normalised) ||
+        pattern.hasMatch(glued) ||
+        pattern.hasMatch(leet) ||
+        pattern.hasMatch(leetGlued)) {
       return const ShieldVerdict(true, ShieldReason.term);
     }
   }

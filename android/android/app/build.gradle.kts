@@ -62,7 +62,10 @@ android {
     // scripts/stage_ffmpeg_jnilibs.py قبل البناء، فتتحزم في lib/arm64-v8a
     // وتتفك جنب libffmpeg.so في nativeLibraryDir. من غيرها الـexec بيفشل بـ
     // CANNOT LINK EXECUTABLE لأن اللينكر مش بيقبل مسارات من بيانات التطبيق.
-    sourceSets.getByName("main").jniLibs.srcDir(layout.buildDirectory.dir("ffmpeg-jnilibs"))
+    // مسار ثابت (نص) مش Provider: الـSourceSet API بيرفض Provider، لأن
+    // Android Studio مش قادر يعرف إن كان بيشاور على مجلد مولّد ولا ثابت.
+    // المجلد بيتكتب بالسكربت قبل البناء، و"build" نسبي لمجلد الموديول.
+    sourceSets.getByName("main").jniLibs.srcDir("build/ffmpeg-jnilibs")
     // AGP بيحزم من jniLibs الملفات اللي بتخلص بـ`.so` بس، ومكتبات ffmpeg
     // أسماؤها بالـSONAME (`libavcodec.so.61`) — والاسم ده بالظبط اللي اللينكر
     // بيدوّر عليه. الفلتر هنا بيسمح بكل الملفات، ومهما حصل الـAPK بيتفحص بعد

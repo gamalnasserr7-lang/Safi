@@ -423,7 +423,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       final text = data?.text?.trim();
       if (text == null || text.isEmpty) return;
       if (text == _lastClipboardUrl) return;
-      final problem = UrlValidator.problem(text);
+      // الدرع على نص الحافظة كمان، مش الهوست بس: رابط فيه كلمة محجوبة في
+      // المسار أو الاستعلام مايتحطش في الصف.
+      final clipboardBlocked = shieldCheck(text).blocked;
+      final problem = clipboardBlocked ? 'الرابط ده مش هيتنزّل.' : UrlValidator.problem(text);
       if (problem != null) {
         // رابط مرفوض في الحافظة: بنقوله مرة واحدة بهدوء بدل ما نعديه في صمت.
         // بنسجّله عشان مايتكررش مع كل رجوع للتطبيق.
@@ -4097,6 +4100,14 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     // تانية على نفس الرابط بعد ما المستخدم دوس.
     _prefetchTimer?.cancel();
     _prefetchTimer = null;
+    // آخر بوابة قبل الشبكة: نفس الفلتر، حتى لو الرابط جه من مسار تاني.
+    if (_shieldVerdict(url).blocked) {
+      setState(() {
+        _probing = false;
+        _error = 'الرابط ده مش هيتنزّل.';
+      });
+      return null;
+    }
     final problem = UrlValidator.problem(url);
     if (problem != null) {
       setState(() {

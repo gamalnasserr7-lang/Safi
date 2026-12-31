@@ -136,4 +136,39 @@ void main() {
       expect(scrubSuggestions(const <String>[]), isEmpty);
     });
   });
+
+  // ثقوب كانت مفتوحة: الليت، ونقطة يونيكود، ونقطة في آخر النطاق، والنسبة.
+  group('الثقوب المسدودة', () {
+    test('ليت في الكلمة الإنجليزية', () {
+      expect(shieldCheck('p0rn').blocked, isTrue);
+      expect(shieldCheck('s3x').blocked, isTrue);
+      expect(shieldCheck('n1ke').blocked, isFalse);
+    });
+
+    test('ليت في النطاق', () {
+      expect(shieldCheck('p0rnhub.com').blocked, isTrue);
+      expect(shieldCheck('https://xv1deos.com/watch').blocked, isTrue);
+    });
+
+    test('نقطة يونيكود ونقطة زايدة في آخر النطاق', () {
+      expect(shieldCheck('pornhub\u3002com').blocked, isTrue);
+      expect(shieldCheck('https://pornhub.com./x').blocked, isTrue);
+    });
+
+    test('ترميز النسبة المئوية', () {
+      expect(shieldCheck('p%6Frnhub.com').blocked, isTrue);
+      expect(shieldCheck('س%20ك%20س').blocked, isTrue);
+    });
+
+    test('همزة وياء عربية', () {
+      expect(shieldCheck('سؤال سكس').blocked, isTrue);
+      expect(shieldCheck('مثير للشهوة').blocked, isTrue);
+    });
+
+    test('كلام عادي مش بيتحجب', () {
+      for (final text in <String>['class', 'mp3', 'تحليل', 'سكر', 'cactus']) {
+        expect(shieldCheck(text).blocked, isFalse, reason: text);
+      }
+    });
+  });
 }

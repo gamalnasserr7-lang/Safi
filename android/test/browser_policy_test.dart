@@ -8,6 +8,10 @@ void main() {
       expect(BrowserPolicy.decide('https://www.youtube.com/watch?v=abc'), BrowserNavDecision.follow);
       expect(BrowserPolicy.decide('https://m.youtube.com/results?search_query=x'), BrowserNavDecision.follow);
       expect(BrowserPolicy.decide('https://youtu.be/abc'), BrowserNavDecision.follow);
+      // نطاق محجوب مايتفتحش في المتصفح الداخلي، ولا بسب-دومين.
+      expect(BrowserPolicy.decide('https://pornhub.com'), BrowserNavDecision.ignore);
+      expect(BrowserPolicy.decide('https://www.pornhub.com/video/1'), BrowserNavDecision.ignore);
+      expect(BrowserPolicy.decide('https://notporn.com'), BrowserNavDecision.follow);
       expect(BrowserPolicy.decide('http://example.com/x'), BrowserNavDecision.follow);
     });
 

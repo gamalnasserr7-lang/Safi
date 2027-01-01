@@ -92,6 +92,55 @@ void main() {
       expect(transferEta(done: 10, total: 1000, speed: 0), isNull);
     });
 
+    test('الإجمالي: هيدر الرد الأول، وبعده حجم بيانات الصيغة', () {
+      // يوتيوب بيردّ من غير Content-Length: من غير الاحتياطي ده النسبة
+      // كانت بتقف على صفر لحد النشر.
+      expect(transferTotal(headerTotal: 900, expectedTotal: 1000), 900);
+      expect(transferTotal(headerTotal: null, expectedTotal: 1000), 1000);
+      expect(transferTotal(headerTotal: 0, expectedTotal: 1000), 1000);
+      expect(transferTotal(headerTotal: null, expectedTotal: null), 0);
+    });
+
+    test('مسار واحد: النسبة بتطلع من أول بايت لحد ٩٩', () {
+      var last = -1.0;
+      for (var done = 0; done <= 1000; done += 50) {
+        final percent = bytesPercent(done: done, total: 1000);
+        expect(percent, greaterThanOrEqualTo(last));
+        last = percent;
+      }
+      expect(last, transferCeiling);
+    });
+
+    test('مسارين (فيديو وصوت): رقم واحد صاعد من غير قفزة', () {
+      const videoTotal = 900;
+      const audioTotal = 100;
+      var last = -1.0;
+      // الفيديو بيكمّل، وبعده الصوت بيبدأ من صفر — الرقم المركّب لازم يفضل
+      // صاعد في الحالتين.
+      for (var video = 0; video <= videoTotal; video += 90) {
+        final percent = combinedTransferPercent(
+          done: <int>[video, 0],
+          total: <int>[videoTotal, audioTotal],
+        );
+        expect(percent, greaterThanOrEqualTo(last));
+        last = percent;
+      }
+      for (var audio = 0; audio <= audioTotal; audio += 10) {
+        final percent = combinedTransferPercent(
+          done: <int>[videoTotal, audio],
+          total: <int>[videoTotal, audioTotal],
+        );
+        expect(percent, greaterThanOrEqualTo(last));
+        last = percent;
+      }
+      expect(last, transferCeiling);
+      // إجمالي مجهول لأي مسار: صفر، مش نسبة وهمية.
+      expect(
+        combinedTransferPercent(done: <int>[10, 0], total: <int>[100, 0]),
+        0,
+      );
+    });
+
     test('النسبة اللي بتطلع من البايتات ماتعديش ٩٩ وماتنزلش', () {
       var last = -1.0;
       for (var done = 0; done <= 1000; done += 37) {

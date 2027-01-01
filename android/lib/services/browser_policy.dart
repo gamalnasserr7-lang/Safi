@@ -44,7 +44,13 @@ class BrowserPolicy {
     if (isBlockedYoutubeSurface(uri)) return BrowserNavDecision.ignore;
     // النطاقات المحجوبة كانت بتتفتح في المتصفح الداخلي: الفحص كان على
     // التنزيل بس. دلوقتي التنقّل نفسه بيترفض.
+    //
+    // والفحص الكامل بيترد على كل عنوان: onNavigationRequest بيتبعت لكل
+    // طلب (بما فيه التحويل)، فالصفحة اللي بتحوّل لنطاق محجوب بتترفض في
+    // نص الطريق، مش بس العنوان الأول. الفحص الكامل كمان بيمسك نطاق
+    // مكتوب punycode وكلمة محجوبة في المسار.
     if (isBlockedHost(uri.host)) return BrowserNavDecision.ignore;
+    if (shieldCheck(url).blocked) return BrowserNavDecision.ignore;
     return BrowserNavDecision.follow;
   }
 

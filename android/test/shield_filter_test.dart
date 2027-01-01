@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:safi_app/services/browser_policy.dart';
 import 'package:safi_app/services/shield_filter.dart';
 
 void main() {
@@ -163,6 +164,58 @@ void main() {
     test('همزة وياء عربية', () {
       expect(shieldCheck('سؤال سكس').blocked, isTrue);
       expect(shieldCheck('مثير للشهوة').blocked, isTrue);
+    });
+
+    test('معرّف فيديو مش بيتحجب', () {
+      // ١١ حرف base64url: مطابقة الكلمات عليه كانت بتحجب روابط سليمة.
+      expect(shieldCheck('https://www.youtube.com/watch?v=dQw4w9WgXcQ').blocked, isFalse);
+      expect(shieldCheck('https://youtu.be/aB3dEfGh1Jk').blocked, isFalse);
+      // ومعرّف طويل في الاستعلام برضه.
+      expect(
+        shieldCheck('https://example.com/x?token=AbCdEf123456').blocked,
+        isFalse,
+      );
+      // لكن كلمة محجوبة قصيرة في المسار بتتحجب عادي.
+      expect(shieldCheck('https://example.com/porn/video').blocked, isTrue);
+    });
+
+    test('ترميز مزدوج', () {
+      // %25D8%B3 بيفك مرة لـ%D8%B3 ومرة تانية لـ«س». تمريرتين بالكتير،
+      // فمفيش لفّ ولا فك ترميز زيادة على نص المستخدم.
+      expect(
+        shieldCheck('https://example.com/?q=%25D8%25B3%25D9%2583%25D8%25B3').blocked,
+        isTrue,
+      );
+      // %2568entai بيفك لـ%68entai وبعدها لـhentai.
+      expect(shieldCheck('https://example.com/?q=%2568entai').blocked, isTrue);
+    });
+
+    test('نطاق punycode', () {
+      // xn--ygba1c = «سكس»: لولا الفك، الليبل شكله معرّف غامض وبيعدّي.
+      expect(shieldCheck('https://xn--ygba1c.com/').blocked, isTrue);
+      expect(shieldCheck('https://xn--ygba1c.com./watch').blocked, isTrue);
+      // ونطاق عربي سليم بيفضل ماشي.
+      expect(shieldCheck('https://xn--mgbh0fb.com/').blocked, isFalse);
+    });
+
+    test('روابط سليمة بمعرّفات عشوائية', () {
+      for (final url in <String>[
+        'https://example.com/?utm_source=news&utm_campaign=launch',
+        'https://example.com/article?token=eyJhbGciOiJIUzI1NiJ9',
+        'https://cdn.example.com/file/9f8A7b6C5d4E3f2A1b0C/manifest.json',
+      ]) {
+        expect(shieldCheck(url).blocked, isFalse, reason: url);
+      }
+    });
+
+    test('كل تنقّل بيفحص من جديد، والتحويل لنطاق محجوب بيترفض', () {
+      // onNavigationRequest بيتبعت لكل طلب، فالتحويل بيدخل هنا زي أي عنوان.
+      expect(BrowserPolicy.decide('https://pornhub.com/x'), BrowserNavDecision.ignore);
+      expect(
+        BrowserPolicy.decide('https://xn--ygba1c.com/'),
+        BrowserNavDecision.ignore,
+      );
+      expect(BrowserPolicy.decide('https://example.com/x'), BrowserNavDecision.follow);
     });
 
     test('كلام عادي مش بيتحجب', () {

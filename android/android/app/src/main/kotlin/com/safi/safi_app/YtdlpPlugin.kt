@@ -2396,6 +2396,11 @@ class YtdlpPlugin(
         val processId = "dl_" + jobId
         activeDownloadIds[jobId] = processId
         lastStage = "merged: engine"
+        // مسارين لما يكون فيه صوت منفصل، ومسار واحد غير كده: النسبة
+        // بتتقسم على حدود محفوظة، والمسار الأول مايوصلش ٩٩ قبل التاني.
+        val progressTrack = EngineProgressTrack(
+            expectedStreams = if (audioUrl.isNullOrBlank()) 1 else 2,
+        )
         val run = try {
             YoutubeDL.getInstance().execute(request, processId) { progress, _, line ->
                 if (stoppedJobs[jobId] != null) {
@@ -2407,13 +2412,31 @@ class YtdlpPlugin(
                 // ٠..٩٩ خلال النقل. السقف القديم كان ٩٠ وبعده مفيش حاجة
                 // تملأ الـ١٠ الباقية، فالشريط كان بيقف عند ٩٠ لحد ما الملف
                 // يخلص. الـ١٠٠ بقت للحظة النشر بس.
-                emit(
-                    mapOf(
-                        "jobId" to jobId,
-                        "status" to "downloading",
-                        "percent" to (progress.coerceIn(0f, 1f) * 99.0),
-                    )
+                // النسبة من سطر المحرك نفسه (حجم/سرعة/وقت)، والمسارين
+                // بيتجمعوا في رقم واحد بدل ما النسبة ترجع صفر عند الصوت
+                // والصف يقف عند السقف المونوتوني ويقفز بعدها.
+                val sample = EngineProgress.parse(line, progress)
+                val combined = progressTrack.update(
+                    sample ?: EngineProgress.Sample(
+                        fraction = progress.toDouble().coerceIn(0.0, 1.0),
+                        totalBytes = 0L,
+                        doneBytes = 0L,
+                        speed = 0.0,
+                        etaSeconds = -1,
+                    ),
                 )
+                val event = mutableMapOf<String, Any?>(
+                    "jobId" to jobId,
+                    "status" to "downloading",
+                    "percent" to combined,
+                )
+                if (sample != null && sample.totalBytes > 0) {
+                    event["total"] = sample.totalBytes
+                    event["downloaded"] = sample.doneBytes
+                }
+                if (sample != null && sample.speed > 0.0) event["speed"] = sample.speed
+                if (sample != null && sample.etaSeconds >= 0) event["eta"] = sample.etaSeconds
+                emit(event)
                 if (line.isNotBlank()) {
                     synchronized(engineTail) {
                         engineTail.addLast(line.trim().take(300))
@@ -5440,6 +5463,11 @@ class YtdlpPlugin(
                     note("args (ours): " + Redact.text(request.buildCommand().joinToString(" ")))
                     // Function3: (progress: Float, etaInSeconds: Long, line: String).
                     var lastNotified = -1
+                    // نفس الجمع: الفيديو والصوت مسارين لما يكون فيه دمج،
+                    // ومسار واحد غير كده.
+                    val progressTrack = EngineProgressTrack(
+                        expectedStreams = if (merge) 2 else 1,
+                    )
                     var mergeNotified = false
                     var impersonationNoted = false
                     val response = try {
@@ -5475,14 +5503,34 @@ class YtdlpPlugin(
                             )
                         }
                         // ٠..٩٩ خلال النقل: ١٠٠ بقت للحظة النشر بعد التحقق.
-                        emit(
-                            mapOf(
-                                "jobId" to jobId,
-                                "status" to "downloading",
-                                "percent" to (progress.coerceIn(0f, 100f) * 0.99),
-                                "eta" to etaInSeconds,
-                            )
+                        // النسبة من السطر (حجم/سرعة/وقت) ومجمّعة على
+                        // المسارين، مش نسبة الملف الحالي لوحده.
+                        val sample = EngineProgress.parse(line, progress / 100f)
+                        val combined = progressTrack.update(
+                            sample ?: EngineProgress.Sample(
+                                fraction = (progress / 100f).toDouble().coerceIn(0.0, 1.0),
+                                totalBytes = 0L,
+                                doneBytes = 0L,
+                                speed = 0.0,
+                                etaSeconds = -1,
+                            ),
                         )
+                        val event = mutableMapOf<String, Any?>(
+                            "jobId" to jobId,
+                            "status" to "downloading",
+                            "percent" to combined,
+                            "eta" to if (sample != null && sample.etaSeconds >= 0) {
+                                sample.etaSeconds
+                            } else {
+                                etaInSeconds.toInt()
+                            },
+                        )
+                        if (sample != null && sample.totalBytes > 0) {
+                            event["total"] = sample.totalBytes
+                            event["downloaded"] = sample.doneBytes
+                        }
+                        if (sample != null && sample.speed > 0.0) event["speed"] = sample.speed
+                        emit(event)
                         val percent = progress.toInt().coerceIn(0, 100)
                         if (percent != lastNotified && percent % 2 == 0) {
                             lastNotified = percent

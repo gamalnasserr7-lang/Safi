@@ -200,6 +200,11 @@ def agp_name(soname: str) -> str:
 
 def _strtab(blob: bytes):
     """(offset, size, [(tag, val, entry_offset)]) لجدول نصوص ELF64."""
+    # الحاجز ده مش شكلي: حمولات الـAAR بتوصل بامتداد .so ومش ELF، ومن غير
+    # الحاجز هنا القراءة بتقع بـstruct.error والنص كله بيضيع بدل ما يترجع
+    # «مفيش» والفحص يكمّل ويجمع باقي الأخطاء.
+    if len(blob) < 64 or blob[:4] != b"\x7fELF" or blob[4] != 2:
+        return None
     e_phoff = struct.unpack("<Q", blob[32:40])[0]
     e_phentsize = struct.unpack("<H", blob[54:56])[0]
     e_phnum = struct.unpack("<H", blob[56:58])[0]
@@ -765,6 +770,43 @@ def stage(check_only: bool) -> int:
         out = exe.replace(".so", "_pp.so")
         (OUT_DIR / out).write_bytes(patched)
         total += len(patched)
+
+    # manifest.txt: القايمة اللي اتحطّت فعلًا، وهي المصدر الوحيد للحقيقة
+    # لفحص الدمج وفحص الحزمة. قايمة مكتوبة بالإيد بتتقادم بصمت (libexpat.so.1
+    # مقابل libexpat1.so)، والقايمة دي بتتكتب من نفس اللي اتحط.
+    #
+    # وكل اسم فيها بيتحقق قبل ما يتكتب: ملف حقيقي (مش سيملينك)، أكبر من 256
+    # بايت، وأوله ماجيك ELF. اسم بيعدّي على غير ما يتحقق منه بيخلّي فحص
+    # الحزمة يقارن بأرقام غلط. الأخطاء كلها بتتجمع وتتطبع مرة واحدة، عشان
+    # اللي بيقرا اللوج يشوف كل الناقص مش أول واحد بس.
+    manifest = OUT_DIR.parent / "manifest.txt"
+    staged_names = sorted(p.name for p in OUT_DIR.iterdir() if p.name.endswith(".so"))
+    magic = b"\x7fELF"
+    manifest_problems: list[str] = []
+    if not staged_names:
+        manifest_problems.append("مفيش أي مكتبة .so في مجلد التحضير")
+    for name in staged_names:
+        path = OUT_DIR / name
+        if path.is_symlink():
+            manifest_problems.append(name + ": سيملينك، مش ملف حقيقي")
+            continue
+        if not path.is_file():
+            manifest_problems.append(name + ": مش ملف عادي")
+            continue
+        size = path.stat().st_size
+        if size < 256:
+            manifest_problems.append(name + ": " + str(size) + " بايت (أقل من 256)")
+            continue
+        with path.open("rb") as handle:
+            head = handle.read(4)
+        if head != magic:
+            manifest_problems.append(name + ": مش ELF (الماجيك " + repr(head) + ")")
+    if manifest_problems:
+        for problem in manifest_problems:
+            print("خطأ: " + problem)
+        return 1
+    manifest.write_text("\n".join(staged_names) + "\n", encoding="utf-8")
+    print(f"  manifest: {manifest} ({len(staged_names)} اسم، كلها ELF)")
 
     # تحقق: كل DT_NEEDED لكل مكتبة مكتوبة لازم يتحل من المخرَج أو يكون نظام.
     staged = {p.name for p in OUT_DIR.iterdir()}

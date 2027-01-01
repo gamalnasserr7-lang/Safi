@@ -40,6 +40,50 @@ val checkStagedNativeLibs by tasks.registering {
 /// اللي AGP قراه وكام .so شافه تحته — بدل ما نفكّر إن المكتبات مش موجودة.
 tasks.matching { it.name == "mergeReleaseNativeLibs" }.configureEach {
     val dir = stagedNativeLibsDir
+    val abiDir = stagedAbiDir
+    val buildDir = layout.buildDirectory
+    doLast {
+        // التأكيد على مخرَج الدمج نفسه: الملفات اللي AGP شافها وحطها، مش
+        // وجودها على القرص. القايمة بتيجي من manifest.txt اللي التحضير
+        // كتبه، فأي اسم اتحضّر وماتحزمش بيفشل هنا في ثواني.
+        val manifest = File(dir, "manifest.txt")
+        if (!manifest.isFile) {
+            throw GradleException(
+                "manifest.txt مش موجود في " + dir.absolutePath +
+                    " — خطوة تحضير المكتبات ماشتغلتش قبل البناء.",
+            )
+        }
+        val expected: Set<String> = manifest.readLines()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+        if (expected.isEmpty()) {
+            throw GradleException("manifest.txt فاضي: " + manifest.absolutePath)
+        }
+        // المخرَج اللي الـtask نفسه بيعتبره مخرَجه، مش مسار مكتوب بالإيد:
+        // لو AGP غيّر الشكل، المقارنة بتفضل على نفس الحاجة اللي بتتحزم.
+        val mergedDirs = outputs.files.files.filter { it.isDirectory }
+        val merged = mergedDirs
+            .flatMap { root ->
+                root.walkTopDown()
+                    .filter { it.isFile && it.name.endsWith(".so") && it.parentFile?.name == "arm64-v8a" }
+                    .map { it.name }
+                    .toList()
+            }
+            .toSet()
+        val missing = (expected - merged).sorted()
+        if (missing.isNotEmpty()) {
+            throw GradleException(
+                "الدمج ماحطّش " + missing.size + " من " + expected.size + " مكتبة (" +
+                    abiDir.absolutePath + " → " + mergedDirs.joinToString(", ") + "). " +
+                    "الناقص (أول 10): " + missing.take(10).joinToString(", "),
+            )
+        }
+        logger.lifecycle(
+            "merged native libs: " + merged.size + " arm64 in " + mergedDirs.size +
+                " merge output dir(s), " + expected.size + " expected from " + manifest.name,
+        )
+    }
     doFirst {
         logger.lifecycle("mergeNativeLibs srcDir: " + dir.absolutePath)
         if (dir.isDirectory) {

@@ -1197,7 +1197,13 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         _fallBackToEngine(item);
         return;
       }
-      final total = response.contentLength;
+      // الإجمالي: هيدر الرد الأول، وبعده الحجم المعروف من بيانات الصيغة.
+      // يوتيوب بيردّ من غير Content-Length لما الرابط فيه clen أو range،
+      // وكان معنى ده إن النسبة ماتتحركش خالص لحد النشر (صفر وبعدها قفزة).
+      final total = transferTotal(
+        headerTotal: response.contentLength,
+        expectedTotal: fast.expectedBytes,
+      );
       // مساحة قبل ما نبدأ: الملف معروف الحجم من الرد، فبنقوله بدل ما
       // التنزيل يقطع في النص بعد ما يكون كتب جزء.
       if (total > 0) {
@@ -1220,6 +1226,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       );
       final sink = temp.openWrite();
       var received = 0;
+      var lastEmit = DateTime.now();
       var lastNetworkCheck = DateTime.now();
       final meter = SpeedMeter();
       // مهلة سكون: لو النقل وقف ١٥ ثانية من غير بايت، بنفشل وبنرجع للمحرك
@@ -1259,19 +1266,34 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         }
         sink.add(chunk);
         received += chunk.length;
-        if (mounted && total > 0) {
+        // السرعة والوقت الباقي من نفس البايتات اللي بتيجي، مش من حدث
+        // المحرك: ده اللي بيخلي الرقم يطلع بسلاسة زي المسار السريع.
+        final now = DateTime.now();
+        meter.add(at: now.difference(started), bytes: received);
+        // كل ~150 مللي بالكتير: مش rebuild لكل بايت، ومش سكوت لحد آخر
+        // ميجابايت. الرقم بيتحرك بنفس إيقاع المسار اللي بيشتغل تمام.
+        if (!mounted || now.difference(lastEmit).inMilliseconds < 150) {
+          continue;
+        }
+        lastEmit = now;
+        final speed = meter.bytesPerSecond;
+        if (total > 0) {
           final percent = (received * 100 / total).clamp(0, 99).toDouble();
-          // السرعة والوقت الباقي من نفس البايتات: الصف بيفضل حي بدل نسبة
-          // ساكتة من غير أي رقم تاني.
-          final now = DateTime.now();
-          meter.add(at: now.difference(started), bytes: received);
-          final speed = meter.bytesPerSecond;
           final eta = transferEta(done: received, total: total, speed: speed);
           setState(() {
             item.percent = percent;
             item.message = null;
             item.speedBytesPerSecond = speed > 0 ? speed : null;
             item.etaSeconds = eta;
+          });
+        } else {
+          // إجمالي مجهول (مش في الهيدر ولا في بيانات الصيغة): الرقم اللي
+          // بيعرف يتحسب هو اللي نزل وسرعته، والصفر الساكت بيبان كأن
+          // التنزيل واقف.
+          setState(() {
+            item.message = 'نزّل ${formatBytes(received)}';
+            item.speedBytesPerSecond = speed > 0 ? speed : null;
+            item.etaSeconds = null;
           });
         }
       }
@@ -4616,6 +4638,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
           kind: 'youtube_direct',
           title: item.title,
           url: directUrl,
+          expectedBytes: option.sizeBytes,
           headers: option.userAgent.isEmpty
               ? const <String, String>{}
               : <String, String>{'User-Agent': option.userAgent},

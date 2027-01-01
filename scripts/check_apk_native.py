@@ -8,10 +8,22 @@
 
 بيتحقق من:
   1. كل مكتبة arm64 جوّه الحزمة: p_align >= 0x4000، توافق المقاطع، RELRO.
-  2. كل DT_NEEDED بيتحل من جوّه الحزمة أو من مكتبات النظام.
-  3. libc++_shared.so: لو مكتبة محتاجاها ومش موجودة، بينسخها من الـNDK
-     (بكود خروج 3 عشان الـrun يعيد البناء مرة واحدة)، ولو موجودة بيتأكد إن
-     الرموز اللي المكتبات بتطلبها منه موجودة فعلًا فيه.
+  2. القافلة: BFS من جذور libav جوه الحزمة على DT_NEEDED الحرفي، وكل اسم
+     لازم يتحل من جوّه الحزمة أو من قايمة مكتبات المنصة المسموحة. الفحص ده
+     مستقل عن manifest.txt بقصد: قايمة بتتحقق من نفسها مش دليل.
+  3. manifest.txt: كل اسم فيه لازم يكون في الحزمة (عدّ + الناقص).
+  4. مدخلات مش ELF: بتتخطى بس لما تكون جاية من الـAAR (libffmpeg.zip.so
+     وlibpython.zip.so). أي اسم في manifest.txt ومش ELF = فشل.
+  5. بايتات المكتبات: مقارنة مع stripped_native_libs (اللي AGP بيحزمه
+     فعلًا)، أو merged_native_libs لو الـstripping ماحصلش. اسم موجود مش
+     دليل إن اللي جوّه هو اللي اتبني.
+  6. libc++_shared.so: لو مطلوب ومش موجود بيتنسخ من الـNDK (كود خروج 3
+     عشان الـrun يعيد البناء مرة واحدة)، ولو موجود بيتأكد إن الرموز اللي
+     المكتبات بتطلبها منه موجودة فعلًا فيه.
+  7. android:extractNativeLibs="true" في مانيفست الحزمة (لو --aapt2 اتبعت).
+
+كل الأخطاء بتتجمع وتتطبع مرة واحدة قبل الخروج بكود غير صفر: أول خطأ بيخفي
+اللي بعده، واللي بيصلّح محتاج القايمة كلها.
 
 أكواد الخروج: 0 تمام، 1 فشل، 3 اتحطّت libc++_shared والمطلوب إعادة بناء.
 """
@@ -19,7 +31,10 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import re
 import shutil
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
@@ -39,6 +54,40 @@ from stage_ffmpeg_jnilibs import (  # noqa: E402
 
 ABI = "arm64-v8a"
 LIBCXX = "libc++_shared.so"
+ELF_MAGIC = b"\x7fELF"
+
+# جذور القافلة: أي مكتبة بتبدأ بأي بادئة من دول لازم تكون موجودة في الحزمة
+# وELF سليم. libffmpeg.so جذر لوحده (التنفيذي اللي بيشغّل المكتبات).
+ROOT_FAMILIES = (
+    "libavcodec",
+    "libavformat",
+    "libavfilter",
+    "libavutil",
+    "libswscale",
+    "libswresample",
+    "libavdevice",
+)
+ROOT_EXACT = ("libffmpeg.so",)
+
+# مكتبات المنصة اللي مسموح لمكتبة تطلبها من غير ما تكون في الحزمة.
+# ملاحظة zlib: المشروع بيحضّر نسخته من الـAAR بعد تغيير الاسم (libz1.so)،
+# و9 مكتبات محضّرة بتطلبها حرفيًا. وlibz.so نفسها موجودة على أندرويد كمكتبة
+# منصة، ومكتبة تالتة (Flutter/plugin) ممكن تربط عليها بشكل سليم — فوجودها
+# في القايمة مش تسامح مع مكتبة ناقصة: الناقص بيتفحص باسمه (libz1.so).
+PLATFORM_ALLOWLIST = SYSTEM_LIBS | {
+    "libOpenSLES.so",
+    "libaaudio.so",
+    "libcamera2ndk.so",
+    "libjnigraphics.so",
+    "libnativewindow.so",
+    "libsqlite.so",
+    "libvulkan.so",
+    # zlib: مكتبة منصة موجودة على أندرويد، ومكتبة تالتة (Flutter/plugin) ممكن
+    # تربط عليها بشكل سليم. اللي إحنا بنحضّره هو libz1.so (نسخة الـAAR بعد
+    # تغيير الاسم)، وده بيتفحص بالاسم زي أي مكتبة تانية.
+    "libz.so",
+}
+
 # رموز مكتبة C++ القياسية: أي واحدة منهم لو مكتبة بتطلبها ومش موجودة في
 # libc++_shared اللي بيتشحن، معناها نسخة مختلفة أو مكتبة ناقصة.
 # __cxa_atexit و__cxa_finalize في libc مش في libc++_shared، فلو حسبناهم
@@ -59,6 +108,106 @@ def ndk_libcxx(ndk: str | None) -> Path | None:
     return None
 
 
+def sha256(blob: bytes) -> str:
+    return hashlib.sha256(blob).hexdigest()
+
+
+def fingerprint(blob: bytes) -> str:
+    """بصمة بتفضل ثابتة بعد الـstripping.
+
+    الـstripping بيشيل جدول الرموز وبيغيّر هيدر الـELF، فمقارنة البايتات
+    مع نسخة ما قبل الـstrip بتفشل دايمًا وهي سليمة. اللي بيتحفظ هو اللي
+    بيهم: قايمة DT_NEEDED وDT_SONAME. البصمة دي بتمسك نسخة قديمة أو غلط
+    (مكتبة بتطلب حاجة تانية) من غير ما تتأثر بالـstrip.
+    """
+    needed = ",".join(elf_needed(blob))
+    soname = elf_soname(blob) or ""
+    return sha256((needed + "|" + soname).encode("utf-8"))
+
+
+def find_in_dir(root: Path, name: str) -> Path | None:
+    if not root or not root.is_dir():
+        return None
+    direct = root / ABI / name
+    if direct.is_file():
+        return direct
+    for hit in sorted(root.rglob(name)):
+        if hit.is_file():
+            return hit
+    return None
+
+
+def compare_with_dir(
+    blobs: dict[str, bytes],
+    names: set[str],
+    directory: str,
+    label: str,
+    problems: list[str],
+) -> tuple[int, int]:
+    """بيقارن مكتباتنا باللي في مجلد وسيط. بيرجّع (اتقارن، اتخطى)."""
+    if not directory:
+        return 0, 0
+    root = Path(directory)
+    if not root.is_dir():
+        problems.append(label + ": المجلد مش موجود (" + directory + ")")
+        return 0, 0
+    compared = 0
+    skipped = 0
+    for name in sorted(names):
+        blob = blobs.get(name)
+        if blob is None:
+            continue
+        source = find_in_dir(root, name)
+        if source is None:
+            problems.append(label + ": " + name + " مش موجود في " + label)
+            skipped += 1
+            continue
+        other = source.read_bytes()
+        if len(other) == len(blob):
+            if sha256(other) != sha256(blob):
+                problems.append(label + ": " + name + " نفس الحجم ومحتوى مختلف")
+            compared += 1
+        else:
+            # الـstripping بيغيّر الحجم. بنقارن اللي بيهم: البصمة.
+            if fingerprint(other) != fingerprint(blob):
+                problems.append(label + ": " + name + " بصمة الـELF مختلفة")
+            compared += 1
+    print(f"  {label}: اتقارن {compared}، اتخطى {skipped}")
+    return compared, skipped
+
+
+def manifest_attribute_problems(apk: Path, aapt2: str) -> list[str]:
+    """android:extractNativeLibs في مانيفست الحزمة نفسها.
+
+    المانيفست في الـAPK باينري (AXML)، وقراءته بالإيد مش دقيقة. aapt2 هو
+    اللي بيقراه في الـCI، والحكم على مخرجاته هنا عشان يتختبر محليًا.
+    """
+    if not aapt2:
+        return []
+    try:
+        done = subprocess.run(
+            [aapt2, "dump", "xmltree", "--file", "AndroidManifest.xml", str(apk)],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        return ["aapt2 ماشتغلش: " + str(error)]
+    if done.returncode != 0:
+        return ["aapt2 رجّع " + str(done.returncode) + ": " + done.stderr.strip()[:300]]
+    found = re.search(
+        r"extractNativeLibs\([^)]*\)=(0x[0-9a-fA-F]+|true|false)",
+        done.stdout,
+    )
+    if found is None:
+        return ["extractNativeLibs مش موجود في مانيفست الحزمة"]
+    value = found.group(1).lower()
+    if value in ("true", "0xffffffff"):
+        return []
+    return ["extractNativeLibs=" + value + " في مانيفست الحزمة (المطلوب true)"]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("apk")
@@ -72,6 +221,21 @@ def main() -> int:
         "--no-stage",
         action="store_true",
         help="ماينسخش libc++_shared، بس يفشل",
+    )
+    parser.add_argument(
+        "--stripped-dir",
+        default="",
+        help="مجلد stripped_native_libs: اللي AGP بيحزمه فعلًا (مقارنة بايت)",
+    )
+    parser.add_argument(
+        "--merged-dir",
+        default="",
+        help="مجلد merged_native_libs: قبل الـstrip (مقارنة بصمة)",
+    )
+    parser.add_argument(
+        "--aapt2",
+        default="",
+        help="مسار aapt2 لفحص extractNativeLibs في مانيفست الحزمة",
     )
     args = parser.parse_args()
 
@@ -101,6 +265,19 @@ def main() -> int:
     # للمعلومة بس: مش إحنا اللي بنبنيها، وفشل البناء بسببها مش بيصلّح حاجة.
     ours: set[str] = {LIBCXX}
     stage_dir = Path(args.stage_dir) if args.stage_dir else None
+    # manifest.txt هو المصدر الوحيد للحقيقة: اللي التحضير كتبه فعلًا.
+    manifest_names: set[str] = set()
+    if stage_dir is not None:
+        manifest_path = stage_dir / "manifest.txt"
+        if manifest_path.is_file():
+            manifest_names = {
+                line.strip()
+                for line in manifest_path.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            }
+            print(f"manifest.txt: {len(manifest_names)} أسماء")
+        else:
+            problems.append("manifest.txt مش موجود في " + str(stage_dir))
     if stage_dir is not None and (stage_dir / ABI).is_dir():
         ours |= {p.name for p in (stage_dir / ABI).iterdir() if p.is_file()}
 
@@ -120,9 +297,15 @@ def main() -> int:
         prefix = "" if strict else "  للمعلومة: "
         # مدخل مش ELF: الـAAR بيشحن حمولته المضغوطة بامتداد .so
         # (libffmpeg.zip.so و libpython.zip.so). ده مش خطأ، بس لازم يبان.
-        if not (len(blob) >= 4 and blob[:4] == b"\x7fELF"):
+        if not (len(blob) >= 4 and blob[:4] == ELF_MAGIC):
             kind = "ZIP" if blob[:2] == b"PK" else "مش ELF"
-            print(f"{prefix}{name}: {kind} جوّه .so — بيتخطى (مش مكتبة ELF)")
+            # اسم متحضّر (في manifest.txt) لازم يكون ELF: الحمولات المضغوطة
+            # اللي جاية من الـAAR بتتخطى، لكن مكتبة إحنا حطّينها ومش ELF
+            # معناها ملف تالف بيدخل الحزمة.
+            if name in manifest_names:
+                problems.append(f"{name}: في manifest.txt ومش ELF ({kind})")
+            else:
+                print(f"{prefix}{name}: {kind} جوّه .so — بيتخطى (مش مكتبة ELF)")
             continue
         align = elf_min_load_align(blob)
         if align and align < 0x4000:
@@ -136,7 +319,7 @@ def main() -> int:
             message = f"{name}: DT_SONAME={soname} (اسم الملف مختلف)"
             problems.append(message) if strict else print(prefix + message)
         for needed in elf_needed(blob):
-            if needed in present or needed in SYSTEM_LIBS:
+            if needed in present or needed in PLATFORM_ALLOWLIST:
                 continue
             message = f"{name}: محتاج {needed} ومش في الحزمة"
             problems.append(message) if strict else print(prefix + message)
@@ -146,9 +329,72 @@ def main() -> int:
     # RPATH/RUNPATH بنفس القاعدة اللي في التحضير: RPATH ممنوع، وRUNPATH
     # بيتقرا بعد LD_LIBRARY_PATH فمابيغيّرش الترتيب اللي اخترناه. القاعدة
     # على مكتباتنا بس، زي باقي الفحوص.
-    ours_blobs = {name: blob for name, blob in blobs.items() if name in ours}
+    ours_blobs = {
+        name: blob
+        for name, blob in blobs.items()
+        if name in ours and blob[:4] == ELF_MAGIC
+    }
     for problem in search_path_problems(ours_blobs):
         problems.append(problem)
+
+    # ---- القافلة: بنبدأ من جذور libav جوه الحزمة وبنمشي DT_NEEDED حرفيًا.
+    # الحلقة دي هي اللي بتمسك اسم مرقّم زي libexpat.so.1 مش موجود في الحزمة
+    # (الموجود libexpat1.so)، من غير أي قايمة مكتوبة بالإيد.
+    roots: list[str] = []
+    for exact in ROOT_EXACT:
+        if exact in present:
+            roots.append(exact)
+    for family in ROOT_FAMILIES:
+        matches = sorted(name for name in present if name.startswith(family))
+        if not matches:
+            problems.append("مفيش جذر " + family + "*.so في الحزمة")
+        roots.extend(matches)
+    for root in sorted(set(roots)):
+        if blobs[root][:4] != ELF_MAGIC:
+            problems.append("جذر القافلة " + root + " مش ELF")
+    if not roots:
+        problems.append("مفيش جذور libav في الحزمة أصلًا")
+    seen: set[str] = set()
+    queue = [root for root in roots if blobs.get(root, b"")[:4] == ELF_MAGIC]
+    while queue:
+        current = queue.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        blob = blobs.get(current)
+        if blob is None or blob[:4] != ELF_MAGIC:
+            continue
+        for needed in elf_needed(blob):
+            if needed in seen:
+                continue
+            if needed in present:
+                queue.append(needed)
+                continue
+            if needed in PLATFORM_ALLOWLIST:
+                continue
+            hint = ""
+            if needed.startswith("libz1"):
+                hint = " (المتوقع libz1.so من التحضير)"
+            problems.append(f"{current}: DT_NEEDED {needed} مش موجود في الحزمة{hint}")
+    print(f"  القافلة: {len(seen)} مكتبة اتفتحت من {len(set(roots))} جذر")
+
+    # ---- البايتات: اسم موجود مش دليل إن اللي جوّه هو اللي اتبني. الـstrip
+    # بيغيّر الحجم، فالمقارنة مع stripped_native_libs هي الدقيقة (بايت)،
+    # ومع merged_native_libs بنقارن البصمة اللي بتفضل بعد الـstrip.
+    integrity_names = {name for name in (set(manifest_names) | {LIBCXX}) if name in blobs}
+    if args.stripped_dir:
+        compare_with_dir(blobs, integrity_names, args.stripped_dir, "stripped_native_libs", problems)
+    if args.merged_dir:
+        compare_with_dir(blobs, integrity_names, args.merged_dir, "merged_native_libs", problems)
+    if not args.stripped_dir and not args.merged_dir:
+        print("  للمعلومة: مفيش مجلد مقارنة بايتات (--stripped-dir/--merged-dir)")
+
+    # ---- مانيفست الحزمة: extractNativeLibs=true شرط تشغيل ffmpeg من
+    # nativeLibraryDir بعد التثبيت.
+    manifest_problems = manifest_attribute_problems(apk, args.aapt2)
+    if not args.aapt2:
+        print("  للمعلومة: فحص extractNativeLibs اتخطى (مفيش --aapt2)")
+    problems.extend(manifest_problems)
 
     # ---- libc++_shared
     staged = False
@@ -189,6 +435,7 @@ def main() -> int:
         print(f"  {LIBCXX} في الحزمة ومش مطلوب من أي مكتبة")
 
     if problems:
+        print(f"عدد المشاكل: {len(problems)}")
         for problem in problems:
             print("خطأ: " + problem)
         return 1

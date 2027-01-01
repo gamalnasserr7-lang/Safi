@@ -353,9 +353,17 @@ jobs:
           set -uo pipefail
           APK=build/app/outputs/flutter-apk/app-release.apk
           STAGE=android/staged-ffmpeg-jnilibs
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          AAPT2="$(ls "$SDK"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -1 || true)"
+          # مجلدات المقارنة بتتلقى بالبحث مش بمسار مكتوب بالإيد: مسار AGP
+          # بيتغيّر مع إصداره، ومسار غلط معناه فحص بايتات بيتخطى بصمت.
+          STRIPPED="$(find android/app/build/intermediates -maxdepth 5 -type d -name 'stripped_native_libs' 2>/dev/null | head -1 || true)"
+          MERGED="$(find android/app/build/intermediates -maxdepth 5 -type d -name 'merged_native_libs' 2>/dev/null | head -1 || true)"
+          echo "stripped dir: ${STRIPPED:-none} / merged dir: ${MERGED:-none} / aapt2: ${AAPT2:-none}"
           for attempt in 1 2; do
             python3 ../scripts/check_apk_native.py "$APK" \
-              --ndk "${ANDROID_NDK_HOME:-}" --stage-dir "$STAGE"
+              --ndk "${ANDROID_NDK_HOME:-}" --stage-dir "$STAGE" \
+              --stripped-dir "$STRIPPED" --merged-dir "$MERGED" --aapt2 "$AAPT2"
             rc=$?
             if [ "$rc" = 0 ]; then
               echo "native libraries in the APK: OK"
@@ -373,16 +381,30 @@ jobs:
 
       # الحزمة نفسها هي الدليل: المكتبات لازم تكون جوّه lib/arm64-v8a بالاسم
       # اللي اللينكر بيدوّر عليه (SONAME)، مش بالاسم غير المرقّم.
+      # القايمة بتيجي من مجلد التحضير نفسه، مش مكتوبة بالإيد: الاسم المكتوب
+      # بالإيد (libexpat.so.1) مابقاش هو الاسم اللي بيتحزم (libexpat1.so)،
+      # والفرق ده وقّف الـrun من غير ما يكون فيه مكتبة ناقصة أصلًا.
       - name: Verify the ffmpeg libraries are inside the APK
         run: |
+          set -uo pipefail
           APK=build/app/outputs/flutter-apk/app-release.apk
-          for lib in libavdevice61.so libavfilter10.so libavformat61.so libavcodec61.so \
-                     libpostproc58.so libswresample5.so libswscale8.so libavutil59.so \
-                     libcrypto3.so libc++_shared.so libexpat.so.1 libffmpeg_pp.so libffprobe_pp.so; do
-            unzip -l "$APK" | grep -q "lib/arm64-v8a/$lib" || {
-              echo "::error::lib/arm64-v8a/$lib is missing from the APK"; exit 1; }
-          done
-          echo "ffmpeg closure in the APK: $(unzip -l "$APK" | grep -c 'lib/arm64-v8a/') entries under lib/arm64-v8a"
+          STAGE=android/staged-ffmpeg-jnilibs/arm64-v8a
+          if [ ! -d "$STAGE" ]; then
+            echo "::error::staging directory not found: $STAGE"
+            exit 1
+          fi
+          ls -1 "$STAGE" | grep '\.so$' | sort > "$RUNNER_TEMP/expected.txt" || true
+          unzip -l "$APK" | awk '/lib\/arm64-v8a\//{print $4}' \
+            | sed 's|lib/arm64-v8a/||' | sort > "$RUNNER_TEMP/in-apk.txt"
+          EXPECTED="$(grep -c . "$RUNNER_TEMP/expected.txt" || true)"
+          FOUND="$(grep -c . "$RUNNER_TEMP/in-apk.txt" || true)"
+          MISSING="$(comm -23 "$RUNNER_TEMP/expected.txt" "$RUNNER_TEMP/in-apk.txt" || true)"
+          echo "expected $EXPECTED staged libraries, found $FOUND under lib/arm64-v8a in the APK"
+          if [ -n "$MISSING" ]; then
+            echo "::error::$EXPECTED expected, $FOUND in the APK. Missing: $(printf '%s' "$MISSING" | tr '\n' ' ')"
+            exit 1
+          fi
+          echo "all $EXPECTED staged libraries are inside the APK"
 
       # فحص الحزمة نفسها: 16 ك.ب. المكتبات غير المضغوطة جوّه الـAPK لازم تكون
       # متحاذية على 4 بايت للـzip و16 ك.ب للـELF. لو مفيش build-tools 35+،
@@ -408,13 +430,13 @@ jobs:
           ZIP_CODE=$?
           set -e
           printf '%s\n' "$ZIP_OUT" | tail -40
-          if [ $ZIP_CODE -ne 0 ]; then
-            BAD="$(printf '%s\n' "$ZIP_OUT" | grep -E '\.so' | grep -v '(OK' || true)"
-            if [ -n "$BAD" ]; then
-              echo "::error::the APK failed zipalign -P 16"
-              exit 1
-            fi
-            echo "::warning title=zipalign::the APK is not zip-aligned for uncompressed .so entries; with legacy packaging the libraries are compressed and the ELF alignment check is the one that applies"
+          printf '%s\n' "$ZIP_OUT" > "$RUNNER_TEMP/zipalign.txt"
+          # الحكم على مخرجات zipalign في سكربت بايثون، عشان الحالتين
+          # (تحذير للمضغوط، فشل لغير المضغوط) ليهم اختبار محلي.
+          python3 ../scripts/check_zipalign.py "$ZIP_CODE" "$RUNNER_TEMP/zipalign.txt"
+          if [ $? -ne 0 ]; then
+            echo "::error::the APK failed zipalign -P 16"
+            exit 1
           fi
           echo "### APK native libraries: ELF 16 KB aligned, zipalign checked" >> "$GITHUB_STEP_SUMMARY"
 

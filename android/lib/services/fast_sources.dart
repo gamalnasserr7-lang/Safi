@@ -18,6 +18,7 @@ class FastSource {
     this.thumbnail,
     this.durationSeconds = 0,
     this.headers = const <String, String>{},
+    this.expectedBytes,
   });
 
   /// facebook_fast أو tiktok_fast.
@@ -28,6 +29,10 @@ class FastSource {
   final String? sdUrl;
   final String? thumbnail;
   final int durationSeconds;
+
+  /// الحجم المعروف من بيانات الصيغة (يوتيوب): بيستخدم كإجمالي لما الرد
+  /// مايجيبش Content-Length، وإلا النسبة كانت بتقف على صفر.
+  final int? expectedBytes;
 
   /// هيدرات لازم تروح مع كل طلب على الرابط ده، وإلا الـCDN بيرد 403.
   final Map<String, String> headers;

@@ -146,6 +146,17 @@ def main() -> int:
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     (OUT_DIR / LIBCXX).write_bytes(chosen)
+    # manifest.txt بيتحدّث كمان: هو المصدر الوحيد اللي فحص الدمج وفحص الحزمة
+    # بيقروا منه، فلو libc++ اتضاف بعده ومش مكتوب فيه، الفحص بيبقى ناقص.
+    manifest = OUT_DIR.parent / "manifest.txt"
+    names = []
+    if manifest.is_file():
+        names = [line.strip() for line in manifest.read_text(encoding="utf-8").splitlines()]
+        names = [name for name in names if name]
+    if LIBCXX not in names:
+        names.append(LIBCXX)
+        manifest.write_text("\n".join(sorted(names)) + "\n", encoding="utf-8")
+        print(f"  manifest: {manifest} ({len(names)} اسم)")
     print(f"  اتحطّت {origin}")
     print(f"  المخرج: {OUT_DIR / LIBCXX}")
     return 0

@@ -39,6 +39,38 @@ double bytesPercent({
   return ratio * transferCeiling;
 }
 
+/// إجمالي النقل: هيدر الرد الأول، وبعده الحجم المعروف من بيانات الصيغة.
+///
+/// يوتيوب بيردّ من غير Content-Length لما الرابط فيه clen أو range، وكان
+/// معنى ده إن النسبة ماتتحركش خالص: الصف بيفضل على صفر لحد النشر وبعدها
+/// بيقفز. الحجم من بيانات الصيغة (sizeBytes) بيملا الفراغ ده.
+int transferTotal({int? headerTotal, int? expectedTotal}) {
+  if (headerTotal != null && headerTotal > 0) return headerTotal;
+  if (expectedTotal != null && expectedTotal > 0) return expectedTotal;
+  return 0;
+}
+
+/// نسبة الشريط من بايتات حقيقية لمسار واحد أو مسارين.
+///
+/// [done] و[total] بنفس الطول: مسار واحد (فيديو وصوت في ملف)، أو مسارين
+/// (فيديو وصوت منفصلين). النسبة مجموع اللي نزل على مجموع الإجماليين، مش
+/// متوسط النسبتين: ده اللي بيخلي الرقم يطلع من أول بايت بدل ما يقف عند
+/// نهاية المسار الأول ويقفز لما التاني يخلص.
+double combinedTransferPercent({
+  required List<int> done,
+  required List<int> total,
+}) {
+  var sumDone = 0;
+  var sumTotal = 0;
+  for (var i = 0; i < total.length; i++) {
+    if (total[i] <= 0) return 0;
+    sumTotal += total[i];
+    if (i < done.length) sumDone += done[i];
+  }
+  if (sumTotal <= 0) return 0;
+  return bytesPercent(done: sumDone, total: sumTotal);
+}
+
 /// سرعة النقل من البايتات والوقت الفعلي (بايت/ثانية).
 ///
 /// المسار المباشر (HTTP) مابيجيبش سرعة من المحرك، فبنحسبها من نفس البايتات

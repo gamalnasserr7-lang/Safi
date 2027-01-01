@@ -124,7 +124,21 @@ String _leetVariant(String normalised) {
 /// النص كله بيرجع مشفّر ومفيش مطابقة. هنا بنجمع بايتات %XX المتتالية وبنفكها
 /// UTF-8، وأي حاجة مش سليمة بتتساب زي ما هي.
 String _percentDecoded(String text) {
-  if (!text.contains('%')) return text;
+  // تمريرتين بالكتير: تمريرة بتفك %D8%B3، والتانية بتفك اللي كان %25D8
+  // (ترميز مزدوج). أكتر من كده بيبقى فك ترميز على نص المستخدم من غير دليل،
+  // وبيلفّ على نفسه لو الناتج فيه % برضه.
+  var current = text;
+  for (var pass = 0; pass < 2; pass++) {
+    if (!current.contains('%')) break;
+    final next = _percentPass(current);
+    if (next == current) break;
+    current = next;
+  }
+  return current;
+}
+
+/// تمريرة فك ترميز واحدة.
+String _percentPass(String text) {
   final pattern = RegExp(r'(?:%[0-9A-Fa-f]{2})+');
   return text.replaceAllMapped(pattern, (match) {
     final chunk = match.group(0)!;
@@ -138,6 +152,25 @@ String _percentDecoded(String text) {
       return chunk;
     }
   });
+}
+
+/// كلمة شكلها معرّف مش كلمة: ١١ حرف أو أكتر من [A-Za-z0-9_-]، وفيها رقم أو
+/// حروف كبيرة وصغيرة مع بعض. معرّفات يوتيوب (١١ حرف base64url) بتقع هنا،
+/// ومطابقة الكلمات عليها كانت بتحجب روابط سليمة بالغلط.
+bool _looksOpaque(String word) {
+  if (word.length < 11) return false;
+  if (!RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(word)) return false;
+  final hasDigit = word.contains(RegExp(r'[0-9]'));
+  final mixedCase = word != word.toLowerCase() && word != word.toUpperCase();
+  return hasDigit || mixedCase;
+}
+
+/// المطابقة على الكلمات بس: المعرّفات الغامضة بتتشال من النص قبل المطابقة،
+/// وده بيحصل للروابط بس — الكلام العادي (بحث/عنوان) بيتفحص كله.
+String _dropOpaque(String normalised, Set<String> opaque) {
+  if (opaque.isEmpty) return normalised;
+  final words = _tokens(normalised).where((w) => !opaque.contains(w));
+  return words.join(' ');
 }
 
 /// كلمات النص بعد التطبيع.
@@ -204,13 +237,105 @@ String shieldHostOf(String input) {
   return host.startsWith('www.') ? host.substring(4) : host;
 }
 
+/// فك ليبل punycode (اللي بعد `xn--`) بالقواعد القياسية.
+///
+/// من غير الفك ده، نطاق عربي مكتوب `xn--...` بيعدّي: شكله معرّف غامض
+/// فبيتشال من مطابقة الكلمات، ومابيساويش أي نطاق في القايمة.
+String? _punycodeLabel(String input) {
+  const int base = 36;
+  const int tMin = 1;
+  const int tMax = 26;
+  const int skew = 38;
+  const int damp = 700;
+  const int initialBias = 72;
+  const int initialN = 128;
+
+  final output = <int>[];
+  var index = 0;
+  var rest = input;
+  final delimiter = rest.lastIndexOf('-');
+  if (delimiter > 0) {
+    for (var i = 0; i < delimiter; i++) {
+      final code = rest.codeUnitAt(i);
+      if (code >= 0x80) return null;
+      output.add(code);
+    }
+    rest = rest.substring(delimiter + 1);
+  }
+
+  int digitValue(int code) {
+    if (code >= 0x30 && code <= 0x39) return code - 22;
+    if (code >= 0x41 && code <= 0x5A) return code - 0x41;
+    if (code >= 0x61 && code <= 0x7A) return code - 0x61;
+    return base;
+  }
+
+  var n = initialN;
+  var i = 0;
+  var bias = initialBias;
+  var position = 0;
+  while (position < rest.length) {
+    final oldI = i;
+    var w = 1;
+    for (var k = base;; k += base) {
+      if (position >= rest.length) return null;
+      final digit = digitValue(rest.codeUnitAt(position++));
+      if (digit >= base) return null;
+      if (digit > (0x7FFFFFFF - i) ~/ w) return null;
+      i += digit * w;
+      final t = k <= bias ? tMin : (k >= bias + tMax ? tMax : k - bias);
+      if (digit < t) break;
+      if (w > 0x7FFFFFFF ~/ (base - t)) return null;
+      w *= base - t;
+    }
+    final length = output.length + 1;
+    var delta = oldI == 0 ? (i - oldI) ~/ damp : (i - oldI) ~/ 2;
+    delta += delta ~/ length;
+    var k = 0;
+    while (delta > ((base - tMin) * tMax) ~/ 2) {
+      delta ~/= base - tMin;
+      k += base;
+    }
+    bias = k + ((base - tMin + 1) * delta) ~/ (delta + skew);
+    n += i ~/ length;
+    i %= length;
+    if (n > 0x10FFFF) return null;
+    output.insert(i, n);
+    i++;
+  }
+  return String.fromCharCodes(output);
+}
+
+/// الهوست بعد فك أي ليبل `xn--` فيه. بيرجّع نفس الهوست لو مفيش punycode.
+String _hostDecoded(String host) {
+  if (!host.contains('xn--')) return host;
+  final labels = host.split('.');
+  final out = <String>[];
+  for (final label in labels) {
+    if (label.startsWith('xn--')) {
+      final decoded = _punycodeLabel(label.substring(4));
+      out.add(decoded ?? label);
+    } else {
+      out.add(label);
+    }
+  }
+  return out.join('.');
+}
+
 /// الهوست ده محجوب؟ (مطابقة على الهوست أو السب-دومين بالظبط)
 bool isBlockedHost(String host) {
   if (host.isEmpty) return false;
   var clean = host.toLowerCase().replaceAll(RegExp(r'\.+$'), '');
   if (clean.startsWith('www.')) clean = clean.substring(4);
-  // نسخة الليت كمان: p0rnhub.com و xv1deos.com.
-  final variants = <String>{clean, _leetVariant(clean)};
+  // نسخة الليت كمان: p0rnhub.com و xv1deos.com. والنسخة المفكوكة من
+  // punycode كمان، عشان المتصفح اللي بيبعت الهوست بصيغة xn-- مايعدّيش.
+  final decoded = _hostDecoded(clean);
+  final variants = <String>{
+    clean,
+    _leetVariant(clean),
+    if (decoded != clean) decoded,
+    if (decoded != clean) _leetVariant(decoded),
+  };
   for (final candidate in variants) {
     for (final blocked in blockedHosts) {
       if (candidate == blocked || candidate.endsWith('.$blocked')) return true;
@@ -229,15 +354,42 @@ ShieldVerdict shieldCheck(String input) {
   if (host.isNotEmpty && isBlockedHost(host)) {
     return const ShieldVerdict(true, ShieldReason.domain);
   }
+  // نطاق مكتوب punycode بيتفك ويتفحص بالاسم اللي بيمثله فعلًا.
+  final decodedHost = _hostDecoded(host);
+  if (decodedHost != host && isBlockedHost(decodedHost)) {
+    return const ShieldVerdict(true, ShieldReason.domain);
+  }
 
-  final normalised = shieldNormalise(text);
+  var normalised = shieldNormalise(text);
   if (normalised.isEmpty) return ShieldVerdict.clear;
   if (_hasBenignContext(normalised)) return ShieldVerdict.clear;
+
+  // في الروابط: المعرّفات الغامضة (base64url) وقيم الاستعلام المشفّرة
+  // بتتشال من المطابقة. مطابقة الكلمات عليها كانت بتحجب روابط سليمة.
+  if (host.isNotEmpty) {
+    final opaque = <String>{};
+    for (final raw in text.split(RegExp(r'[^A-Za-z0-9_-]+'))) {
+      if (_looksOpaque(raw)) opaque.add(raw.toLowerCase());
+    }
+    normalised = _dropOpaque(normalised, opaque);
+    if (normalised.isEmpty) return ShieldVerdict.clear;
+  }
 
   final glued = _glued(normalised);
   // نسخة الليت: p0rn و s3x. بتتقارن مع الاتنين، ومابتغيّرش النص الأساسي.
   final leet = _leetVariant(normalised);
   final leetGlued = leet == normalised ? glued : _glued(leet);
+  // الهوست المفكوك (punycode) بيتفحص بكلمات القاموس كمان: الليبل الغامض
+  // بيتشال من المطابقة، فمن غير السطر ده نطاق عربي محجوب كان بيعدّي.
+  final decodedHostText =
+      decodedHost != host && decodedHost.isNotEmpty ? shieldNormalise(decodedHost) : '';
+  final haystacks = <String>[
+    normalised,
+    glued,
+    leet,
+    leetGlued,
+    if (decodedHostText.isNotEmpty) decodedHostText,
+  ];
   for (final term in blockedTerms) {
     final normalisedTerm = shieldNormalise(term);
     // مصطلح قصير أوي بعد التطبيع (حرف/حرفين) مالوش قيمة مطابقة: بيحجب
@@ -246,11 +398,10 @@ ShieldVerdict shieldCheck(String input) {
     final pattern = RegExp(
       '(^| )${RegExp.escape(normalisedTerm)}( |\$)',
     );
-    if (pattern.hasMatch(normalised) ||
-        pattern.hasMatch(glued) ||
-        pattern.hasMatch(leet) ||
-        pattern.hasMatch(leetGlued)) {
-      return const ShieldVerdict(true, ShieldReason.term);
+    for (final haystack in haystacks) {
+      if (pattern.hasMatch(haystack)) {
+        return const ShieldVerdict(true, ShieldReason.term);
+      }
     }
   }
   return ShieldVerdict.clear;

@@ -46,7 +46,11 @@ void main() {
     // الخيارات نفسها جوّه دالة المحرك.
     final engineStart = source.indexOf('private fun downloadThroughEngine(');
     expect(engineStart, greaterThan(0), reason: 'downloadThroughEngine مش موجودة');
-    final engine = source.substring(engineStart, engineStart + 2500);
+    // نهاية الدالة هي أول `private fun` بعدها، مش طول ثابت: الدالة كبرت
+    // والنافذة الثابتة كانت بتقص قبل destroyProcessById.
+    final engineEnd = source.indexOf('private fun ', engineStart + 10);
+    expect(engineEnd, greaterThan(engineStart), reason: 'نهاية الدالة مش واضحة');
+    final engine = source.substring(engineStart, engineEnd);
     expect(engine.contains('addOption("-f", selector)'), isTrue,
         reason: 'المحرك مش بياخد صف الفيديو والصوت');
     expect(engine.contains('addOption("--merge-output-format", "mp4")'), isTrue,

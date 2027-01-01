@@ -38,7 +38,6 @@ MediaInfo _media({int durationSeconds = 125}) => MediaInfo(
 Future<Map<String, Object?>> _start(
   WidgetTester tester, {
   bool burnOff = false,
-  bool transcriptOff = false,
   int durationSeconds = 125,
 }) async {
   final captured = <String, Object?>{};
@@ -90,13 +89,12 @@ Future<Map<String, Object?>> _start(
   await tester.pumpAndSettle();
 
   if (burnOff) {
-    await tester.tap(find.byKey(const ValueKey<String>('subtitle-burn-block')));
+    // الاختيار بقى بلوك واحد من اتنين: «في المعرض والتطبيقات» (ثابتة) أو
+    // «في صافي وVLC فقط» (سريعة). التاني هو اللي مش بيدمج في الصورة.
+    final side = find.byKey(const ValueKey<String>('subtitle-mode-side'));
+    await tester.ensureVisible(side);
     await tester.pumpAndSettle();
-  }
-  if (transcriptOff) {
-    await tester.tap(
-      find.byKey(const ValueKey<String>('subtitle-transcript-block')),
-    );
+    await tester.tap(side);
     await tester.pumpAndSettle();
   }
 
@@ -150,10 +148,15 @@ void main() {
     expect(start['transcript'], isTrue);
   });
 
-  testWidgets('قفل مفتاح النص بيوقف ملف النص بس', (tester) async {
-    final start = await _start(tester, transcriptOff: true);
-    expect(start['transcript'], isFalse);
+  testWidgets('اختيار الترجمة بيسجّل ملف النص دايمًا: مفيش مفتاح بيقفله', (tester) async {
+    // النص بقى بيتحفظ مع الترجمة دايمًا، ومفيش مفتاح منفصل ليه في الشيت.
+    final start = await _start(tester);
+    expect(start['transcript'], isTrue);
     expect(start['hardSubtitle'], isTrue);
+    expect(
+      find.byKey(const ValueKey<String>('subtitle-transcript-block')),
+      findsNothing,
+    );
   });
 
   testWidgets('تحذير الفيديو الطويل بيظهر بس والمفتاح مفتوح', (tester) async {
@@ -202,7 +205,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('فيديو ٤٥ دقيقة أو أكتر'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey<String>('subtitle-burn-block')));
+    final side = find.byKey(const ValueKey<String>('subtitle-mode-side'));
+    await tester.ensureVisible(side);
+    await tester.pumpAndSettle();
+    await tester.tap(side);
     await tester.pumpAndSettle();
     expect(find.textContaining('فيديو ٤٥ دقيقة أو أكتر'), findsNothing);
   });

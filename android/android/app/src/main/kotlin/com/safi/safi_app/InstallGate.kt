@@ -24,6 +24,11 @@ object InstallGate {
     /// مسار النسخة اللي مستنية إذن المستخدم.
     private var pendingPath: String? = null
 
+    /// بينادى عليه قبل ما نفتح شاشة نظام بسبب التطبيق (شاشة إذن التثبيت
+    /// أو مثبّت النظام). التطبيق بيوقف وهو بيعرضها، والرجوع منها مش خروج
+    /// من التطبيق، فالخزنة ماتقفلش عليها.
+    var externalLaunch: (() -> Unit)? = null
+
     /// هل التطبيق مسموح له يثبّت تطبيقات دلوقتي؟
     fun canInstall(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
@@ -45,6 +50,7 @@ object InstallGate {
         )
         for (intent in candidates) {
             try {
+                externalLaunch?.invoke()
                 context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 return true
             } catch (t: Throwable) {
@@ -95,6 +101,7 @@ object InstallGate {
     fun launch(context: Context, path: String): Boolean {
         val intent = intent(context, path) ?: return false
         return try {
+            externalLaunch?.invoke()
             context.startActivity(intent)
             true
         } catch (t: Throwable) {

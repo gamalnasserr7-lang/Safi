@@ -16,6 +16,9 @@ import 'screens/browser_screen.dart';
 import 'screens/bulk_download_screen.dart';
 import 'screens/download_settings_screen.dart';
 import 'screens/downloads_screen.dart';
+import 'screens/security_settings_screen.dart';
+import 'screens/vault_lock_needed_screen.dart';
+import 'screens/vault_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/player_screen.dart';
 import 'widgets/player_queue_drawer.dart';
@@ -23,6 +26,7 @@ import 'screens/settings_screen.dart';
 import 'screens/transcript_screen.dart';
 import 'services/bulk_download.dart';
 import 'services/burn_in.dart';
+import 'services/caption_overlay.dart';
 import 'services/dash_manifest.dart';
 import 'services/fast_sources.dart';
 import 'services/app_launcher.dart';
@@ -59,11 +63,14 @@ import 'services/engine_errors.dart';
 import 'services/play_trace.dart';
 import 'services/probe_session.dart';
 import 'services/stream_probe.dart';
+import 'services/vault_lock.dart';
+import 'services/vault_prune.dart';
 import 'services/ytdlp_service.dart';
 import 'services/youtube_links.dart';
 import 'theme/app_theme.dart';
 import 'widgets/format_sheet.dart';
 import 'widgets/subtitle_label.dart';
+import 'widgets/subtitle_language_list.dart';
 import 'widgets/playlist_sheet.dart';
 
 class SafiApp extends StatelessWidget {
@@ -252,6 +259,11 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // قفل الخزنة: القفل التلقائي لما التطبيق يروح للخلفية فعلاً، ومسح
+    // بصمات كلمة المرور وكود الاسترجاع اللي كانوا متخزنين من النسخة اللي
+    // فاتت (المسار ده اتشال بالكامل).
+    _vaultLock.bind(_onAutoLock);
+    unawaited(_vaultLock.wipeLegacy());
     _progressSub = _service.progress.listen(_onProgress);
     // بقايا الشغل المؤقت من تشغيل سابق (مانيفست/إظهار) بتتشال في الخلفية.
     unawaited(_service.cleanupTemp());
@@ -592,6 +604,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     final live = <DownloadItem>[];
     final finished = <DownloadItem>[];
     for (final item in _downloads) {
+      // اللي في الخزنة مش بيظهر في المكتبة العادية: دي كل فكرة الخزنة.
+      if (item.inVault) continue;
       if (item.isLive) {
         live.add(item);
       } else {
@@ -704,8 +718,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         // لو في ترجمة مختارة، الكيوات هتتزح على وقت البداية المطلوب، فالنسخ
         // اللي بيبدأ من keyframe قبله كان بيخلّي الترجمة بدري ثانية أو اتنين.
         // القص الدقيق بيشيل الفرق من أصله.
-        // القص الدقيق مطلوب بس لما يكون فيه ملف ترجمة فعلًا هيتحرق. لو
-        // الترجمة اتطلبت وفشلت (saved=0)، مفيش حاجة تتحرق، والنسخ بلا
+        // القص الدقيق مطلوب بس لما يكون فيه ملف ترجمة فعلًا هيتظهر. لو
+        // الترجمة اتطلبت وفشلت (saved=0)، مفيش حاجة تتظهر، والنسخ بلا
         // إعادة ترميز أسرع وأدق.
         accurate: item.subtitle != null && item.subtitleOnDisk,
       );
@@ -768,35 +782,270 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// رسالة عامة: السطر بيقول إن مفيش ترجمة محفوظة. النص العادي مش ملف:
   /// بيتقري ويتنسخ من شاشة النص والترجمة.
   Future<void> _exportSubtitlePdf(DownloadItem item) async {
-    final path = item.subtitlePath;
-    if (path == null || !File(path).existsSync()) {
+    final title = displayTitle(item.title);
+    final baseMeta = exportMetaLines(
+      duration: (item.durationSeconds ?? 0) > 0
+          ? formatDuration(item.durationSeconds!)
+          : null,
+      url: item.url,
+    );
+    // المصدر الأول: ملف النص الكامل اللي فيه القسمين (الأصلي + العربي).
+    // من غير كده: ملف الترجمة الجانبي، زي الأول بالظبط.
+    List<Cue> original = const <Cue>[];
+    List<Cue> translated = const <Cue>[];
+    var originalLabel = '';
+    final transcript = await _transcriptFor(item);
+    if (transcript != null) {
+      original = transcript.original;
+      translated = transcript.arabic;
+      originalLabel = transcript.originalLabel;
+    }
+    if (original.isEmpty) {
+      final path = item.subtitlePath;
+      if (path != null && File(path).existsSync()) {
+        try {
+          original = parseCues(await File(path).readAsString());
+        } catch (_) {
+          original = const <Cue>[];
+        }
+      }
+    }
+    if (original.isEmpty && translated.isEmpty) {
       _snack('لا توجد ترجمة محفوظة مع هذا الفيديو.');
       return;
     }
-    final List<Cue> cues;
-    try {
-      cues = parseCues(await File(path).readAsString());
-    } catch (_) {
-      _snack('تعذّر قراءة ملف الترجمة.');
-      return;
+    var saved = 0;
+    if (original.isNotEmpty) {
+      final result = await exportSubtitleDocument(
+        title: title,
+        cues: original,
+        meta: <String>[
+          ...baseMeta,
+          if (originalLabel.trim().isNotEmpty) originalLabel.trim(),
+        ],
+      );
+      if (result.ok) saved++;
     }
-    final result = await exportSubtitleDocument(
-      title: displayTitle(item.title),
-      cues: cues,
-      meta: exportMetaLines(
-        duration: (item.durationSeconds ?? 0) > 0
-            ? formatDuration(item.durationSeconds!)
-            : null,
-        language: item.subtitleLanguage,
-        url: item.url,
-      ),
-    );
+    // الترجمة لو موجودة: ملف تاني بلغتها، مش نفس الملف بعنوانين.
+    if (translated.isNotEmpty && translated.length != original.length) {
+      final result = await exportSubtitleDocument(
+        title: '$title — مترجم',
+        cues: translated,
+        meta: <String>[...baseMeta, 'اللغة: عربي'],
+      );
+      if (result.ok) saved++;
+    }
     if (!mounted) return;
-    if (!result.ok) {
+    if (saved == 0) {
       _snack('تعذّر حفظ الملف.');
       return;
     }
-    _snack('تم حفظ ملف PDF في: الملفات ← التنزيلات ← صافي بي دي اف');
+    _snack(
+      saved == 1
+          ? 'تم حفظ ملف PDF في: الملفات ← التنزيلات ← صافي بي دي اف'
+          : 'تم حفظ ملفين PDF (الأصلي والمترجم) في: الملفات ← التنزيلات ← صافي بي دي اف',
+    );
+  }
+
+  /// تحويل فيديو نزل خلاص لملف صوت.
+  ///
+  /// بيستخدم نفس مسار الصوت في المحرك (ffmpeg) اللي بيستخدمه التنزيل،
+  /// فالمكتبات المطلوبة متجرّبة أصلًا. الفيديو الأصلي مايتلمسش.
+  Future<void> _convertToAudio(DownloadItem item) async {
+    final path = item.savedPath;
+    if (path == null || !File(path).existsSync()) {
+      _snack('الملف مش موجود على الجهاز.');
+      return;
+    }
+    if (item.isAudio) {
+      _snack('العنصر ده صوت أصلًا.');
+      return;
+    }
+    _snack('بحوّل الصوت…');
+    final result = await _service.extractAudio(
+      videoPath: path,
+      name: displayTitle(item.title),
+    );
+    if (!mounted) return;
+    if (result == null || result['ok'] != '1' || (result['path'] ?? '').isEmpty) {
+      final detail = (result?['err'] ?? '').trim();
+      _snack(detail.isEmpty ? 'تعذّر تحويل الصوت.' : 'تعذّر تحويل الصوت: $detail');
+      return;
+    }
+    PlayTrace.instance.log(
+      'AUDIO_EXPORT',
+      fields: <String, String>{'ok': '1', 'from': 'video'},
+    );
+    _snack('الصوت اتحفظ في مجلد الموسيقى.');
+  }
+
+  /// قفل الخزنة: قفل شاشة الهاتف أو البصمة، ونقل الملفات.
+  final VaultLock _vaultLock = VaultLock();
+
+  /// رجوع ملف من الخزنة شغّال دلوقتي: التنضيف بيستنى، لأن الملف بيتنقل
+  /// وقتها ووجوده مش مستقر.
+  bool _restoring = false;
+
+  /// فتح الخزنة: قفل الشاشة أو البصمة.
+  ///
+  /// لو الجهاز مالوش قفل، الخزنة ماتفتحش مفتوحة: بنشرحله وبنوديه إعدادات
+  /// الأمان في الهاتف. لو عدّى القفل، بنفتح المكتبة.
+  Future<void> _openVault() async {
+    final secure = await _vaultLock.deviceSecure();
+    if (!mounted) return;
+    if (!secure) {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => VaultLockNeededScreen(lock: _vaultLock),
+        ),
+      );
+      return;
+    }
+    final unlocked = await _vaultLock.unlock();
+    if (!unlocked || !mounted) return;
+    await _pruneMissingVaultItems();
+    if (!mounted) return;
+    await _showVault();
+  }
+
+  /// تنضيف الخزنة من صفوف ملفاتها مش موجودة.
+  ///
+  /// بعد استرجاع النسخة على تليفون جديد، السجل بيرجع والملفات لأ، فالصفوف
+  /// بتفضل على الشاشة من غير حاجة وراها. الفحص بيحصل قبل أي حذف، والسجل
+  /// مايتلمسش غير لما الفحص يقول إن الملف مش موجود. لو فيه رجوع شغّال،
+  /// التنضيف بيتخطى الجولة دي.
+  Future<void> _pruneMissingVaultItems() async {
+    if (_restoring) return;
+    final gone = await missingVaultItems(
+      _downloads,
+      exists: (path) => File(path).exists(),
+    );
+    // رجوع بدأ وإحنا بنفحص: بنسيب الجولة دي كلها.
+    if (_restoring || !mounted || gone.isEmpty) return;
+    final removed = <String>{for (final item in gone) item.id};
+    setState(() {
+      _downloads.removeWhere((item) => removed.contains(item.id));
+    });
+    _persistHistory();
+    PlayTrace.instance.log(
+      'VAULT_PRUNE',
+      fields: <String, String>{'removed': '${gone.length}'},
+    );
+    _snack(
+      gone.length == 1
+          ? 'ملف كان في الخزنة اتمسح من الجهاز، واتشال من القائمة.'
+          : '${gone.length} ملفات كانوا في الخزنة اتمسحوا من الجهاز، واتشالوا '
+              'من القائمة.',
+    );
+  }
+
+  /// التطبيق راح للخلفية فعلاً: الخزنة تتقفل على طول.
+  ///
+  /// بنقفل كل اللي فوق الرئيسية (الخزنة، والمشغّل اللي اتفتح منها)، وبعدها
+  /// بنشيل منع لقط الشاشة. الشاشات اللي بنفتحها إحنا (قفل الشاشة، منتقي
+  /// مجلد، شاشة تثبيت) مش بتوصل هنا، لأن الجسر بيعلم عليها قبل ما تفتح.
+  void _onAutoLock() {
+    if (!mounted) return;
+    SafiApp.navigatorKey.currentState?.popUntil((route) => route.isFirst);
+    unawaited(_vaultLock.setSecure(false));
+  }
+
+  Future<void> _showVault() async {
+    if (!mounted) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => VaultScreen(
+          lock: _vaultLock,
+          items: _downloads.where((item) => item.inVault).toList(),
+          onOpen: (item) => unawaited(_openItem(item, fromVault: true)),
+          onShare: _shareItem,
+          onRestore: (item) => unawaited(_restoreFromVault(item)),
+          onDelete: (item) => unawaited(_deleteFromVault(item)),
+        ),
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _openSecuritySettings() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => const SecuritySettingsScreen(),
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
+  /// «التعديل في الخزنة»: الملف بيتنقل لمساحة التطبيق الخاصة وبيتشال من
+  /// الجاليري والتنزيلات، والعنصر بيختفي من المكتبة العادية.
+  Future<void> _moveToVault(DownloadItem item) async {
+    final path = item.savedPath;
+    if (path == null || path.isEmpty) {
+      _snack('الملف مش موجود على الجهاز.');
+      return;
+    }
+    final result = await _service.vaultMove(path: path, isAudio: item.isAudio);
+    if (!mounted) return;
+    if (result == null || result['ok'] != '1') {
+      final why = (result?['err'] ?? '').trim();
+      _snack(why.isEmpty ? 'تعذّر نقل الملف للخزنة.' : 'تعذّر نقل الملف للخزنة: $why');
+      return;
+    }
+    setState(() {
+      item.inVault = true;
+      item.savedPath = result['path'];
+    });
+    _persistHistory();
+    PlayTrace.instance.log(
+      'VAULT_MOVE',
+      fields: <String, String>{'ok': '1', 'deleted': result['deleted'] ?? '-'},
+    );
+    _snack('الملف بقى في الخزنة، ومش هيظهر في الجاليري ولا التنزيلات.');
+  }
+
+  /// رجوع الملف من الخزنة للمكتبة والجاليري.
+  Future<void> _restoreFromVault(DownloadItem item) async {
+    final path = item.savedPath;
+    if (path == null || path.isEmpty) {
+      _snack('الملف مش موجود.');
+      return;
+    }
+    _restoring = true;
+    Map<String, String>? result;
+    try {
+      result = await _service.vaultRestore(path: path, isAudio: item.isAudio);
+    } finally {
+      _restoring = false;
+    }
+    if (!mounted) return;
+    if (result == null || result['ok'] != '1' || (result['path'] ?? '').isEmpty) {
+      _snack('تعذّر رجوع الملف للمكتبة.');
+      return;
+    }
+    setState(() {
+      item.inVault = false;
+      item.savedPath = result!['path'];
+    });
+    _persistHistory();
+    _snack('الملف رجع للمكتبة والجاليري.');
+  }
+
+  /// حذف نهائي من داخل الخزنة.
+  Future<void> _deleteFromVault(DownloadItem item) async {
+    final path = item.savedPath;
+    if (path != null && path.isNotEmpty) {
+      try {
+        final file = File(path);
+        if (file.existsSync()) file.deleteSync();
+      } catch (_) {
+        // الحذف فشل: العنصر بيفضل في القائمة، والمستخدم بيشوف إنه لسه فيه.
+      }
+    }
+    setState(() {
+      _downloads.removeWhere((other) => other.id == item.id);
+    });
+    _persistHistory();
+    _snack('اتحذف من الجهاز.');
   }
 
   /// كيوات الترجمة مضبوطة على المقطع: المقطع بيبدأ من ٠.
@@ -2715,8 +2964,11 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
                   ),
                 ),
               ),
-            for (final track in tracks)
-              InkWell(
+            // العربي الأول، بعده الإنجليزي، والباقي ورا «المزيد»: نفس
+            // الترتيب في المشغل وفي شيت التنزيل.
+            SubtitleLanguageList(
+              tracks: tracks,
+              rowBuilder: (rowContext, track) => InkWell(
                 onTap: () => Navigator.of(sheetContext).pop(track),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
@@ -2744,6 +2996,34 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
                   ),
                 ),
               ),
+              moreRowBuilder: (rowContext, expanded, onTap) => InkWell(
+                onTap: onTap,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 13,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        expanded
+                            ? Icons.keyboard_arrow_up_rounded
+                            : Icons.keyboard_arrow_down_rounded,
+                        size: 17,
+                        color: SafiColors.muted,
+                      ),
+                      const SizedBox(width: 9),
+                      Expanded(
+                        child: Text(
+                          expanded ? 'أقل' : 'المزيد',
+                          style: SafiText.meta.copyWith(fontSize: 13),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
             const SizedBox(height: 10),
           ],
         ),
@@ -2968,6 +3248,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
           if (files is List && files.isNotEmpty && files.first is String) {
             item.savedPath = files.first as String;
           }
+          final thumb = event['thumb'];
+          if (thumb is String && thumb.isNotEmpty) item.thumbPath = thumb;
         });
         _persistHistory();
         _pumpQueue();
@@ -3020,6 +3302,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         if (files is List && files.isNotEmpty && files.first is String) {
           item.savedPath = files.first as String;
         }
+        // صورة الغلاف اللي المحرك حفظها على الجهاز مع الملف.
+        final thumb = event['thumb'];
+        if (thumb is String && thumb.isNotEmpty) item.thumbPath = thumb;
         // القص بعد التنزيل (لو المسار اللي نزّل مابيقصش بنفسه)، وبعده
         // الترجمة — عشان الإظهار والملفات تبقى على المقطع من أوله.
         unawaited(_finishAfterDownload(item, event));
@@ -3364,9 +3649,24 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       _mediaNotifier.value = null;
     });
     final generation = ++_searchGeneration;
+    final started = DateTime.now();
     try {
       // ١) InnerTube: بحث واحد سريع من غير بايثون.
       final fast = await _innerTube.search(query);
+      // السطر ده بيقول أي مسار رد وكام مللي: المسار السريع نداء واحد
+      // (اتقاس ٠.٩ ثانية)، والبطء معناه إن المحرك (بايثون) هو اللي رد.
+      PlayTrace.instance.log(
+        'SEARCH_TIMING',
+        fields: <String, String>{
+          'branch': fast == null ? 'engine' : 'innertube',
+          'ms': '${DateTime.now().difference(started).inMilliseconds}',
+          'results': '${fast?.results.length ?? -1}',
+          // لو المسار السريع رجع فاضي: السبب بالظبط. ده اللي بيقول إن
+          // المحرك (البطيء) اتفتح ولا لأ، وليه.
+          'why': fast == null ? _innerTube.lastSearchFailure : '-',
+          'q': query.length > 60 ? query.substring(0, 60) : query,
+        },
+      );
       if (!mounted || generation != _searchGeneration) return;
       if (fast != null) {
         setState(() {
@@ -3380,6 +3680,14 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       }
       // ٢) المحرك: نفس اللي كان.
       final results = await _service.search(query, limit: _searchPage);
+      PlayTrace.instance.log(
+        'SEARCH_TIMING',
+        fields: <String, String>{
+          'branch': 'engine_done',
+          'ms': '${DateTime.now().difference(started).inMilliseconds}',
+          'results': '${results.length}',
+        },
+      );
       if (!mounted || generation != _searchGeneration) return;
       setState(() {
         _searchContinuation = null;
@@ -3628,12 +3936,41 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     var err = '-';
     var detail = '-';
     Map<String, String>? result;
+    Directory? overlayDir;
+    CaptionOverlay? overlay;
+    var captionsList = '';
     try {
+      // الكابشن المدوّر بيترسم صور بمقاس الإطار الفعلي. الأبعاد بتتجاب من
+      // الملف نفسه: أي رقم مخمّن بيطلّع الصندوق مزوّغ على الفيديو الرأسي.
+      final size = await _service.videoSize(video);
+      if (size != null) {
+        overlayDir = Directory(
+          '${Directory.systemTemp.path}/safi-captions-'
+          '${DateTime.now().microsecondsSinceEpoch}',
+        );
+        overlay = await buildCaptionOverlay(
+          cues: cues,
+          width: size['width'] ?? 0,
+          height: size['height'] ?? 0,
+          dirPath: overlayDir.path,
+        );
+        captionsList = overlay?.listPath ?? '';
+      }
+      PlayTrace.instance.log(
+        'SUBTITLE_OVERLAY',
+        fields: <String, String>{
+          'ok': captionsList.isEmpty ? '0' : '1',
+          'frames': '${overlay?.frames ?? 0}',
+          'size': size == null ? '-' : '${size['width']}x${size['height']}',
+          'err': size == null ? 'no_size' : '-',
+        },
+      );
       result = await _service.burnSubtitles(
         videoPath: video,
         assText: buildAssScript(cues),
         language: _iso3(lang),
         height: item.height,
+        captionsList: captionsList,
       );
       if (result == null) {
         err = 'no_result';
@@ -3647,6 +3984,13 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       // (Permission denied / No such file / error=13).
       final text = error.toString();
       detail = text.length > 300 ? text.substring(0, 300) : text;
+    } finally {
+      // الصور بتتشال بعد الإظهار: الفيديو بقى فيه البكسلات خلاص.
+      try {
+        overlayDir?.deleteSync(recursive: true);
+      } catch (_) {
+        // مجلد مؤقت مش بيتشال: مش سبب فشل، والنظام بينضفه.
+      }
     }
     final ok = result != null && result['ok'] == '1';
     PlayTrace.instance.log(
@@ -4774,6 +5118,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         // الاستخراج للتقرير، وقاعدة «Wi-Fi فقط» قبل ما يفتح اتصال.
         userAgent: option.userAgent,
         clientSet: item.clientSet,
+        thumbUrl: item.thumbnailUrl ?? '',
         wifiOnly: _wifiOnly,
         // حد السرعة من إعدادات التنزيل، على نفس القناة اللي المسار السريع
         // بيمشي عليها (throttle واحد مش اتنين).
@@ -5012,7 +5357,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   ///
   /// لو الملف مش موجود على الجهاز (اتمسح من بره) بنقولها بصراحة بدل ما
   /// نفتح مشغّل خارجي على حاجة مش موجودة.
-  Future<void> _openItem(DownloadItem item) async {
+  Future<void> _openItem(DownloadItem item, {bool fromVault = false}) async {
     final path = item.savedPath;
     if (path == null || path.isEmpty) {
       _snack('مسار الملف مش معروف.');
@@ -5042,6 +5387,11 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       sidecar = null;
     }
     if (!mounted) return;
+    if (fromVault) {
+      // فيلم جوّه الخزنة: منع لقط الشاشة بيفضل شغال لحد ما الخزنة تتقفل.
+      await _vaultLock.setSecure(true);
+      if (!mounted) return;
+    }
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => PlayerScreen(
@@ -5803,6 +6153,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
           onMoveUp: (item) => _moveQueued(item, -1),
           onMoveDown: (item) => _moveQueued(item, 1),
           onSubtitle: _pickSubtitleFor,
+          onConvertAudio: (item) => unawaited(_convertToAudio(item)),
+          onVault: (item) => unawaited(_moveToVault(item)),
           canMoveUp: (item) => _queue.canMoveUp(_downloads, item),
           canMoveDown: (item) => _queue.canMoveDown(_downloads, item),
         ),
@@ -5812,6 +6164,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         wifiOnly: _wifiOnly,
         defaultQuality: _defaultQuality,
         onDownloadSettings: () => _openDownloadSettings(),
+        onVault: () => unawaited(_openVault()),
+        onSecuritySettings: () => unawaited(_openSecuritySettings()),
         onWifiOnly: (value) {
           setState(() => _wifiOnly = value);
           _persistSettings();

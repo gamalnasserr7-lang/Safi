@@ -363,6 +363,9 @@ class YtdlpService {
     String userAgent = '',
     String clientSet = '',
     String clientTier = '',
+    // رابط صورة الغلاف اللي الفحص رجّعه: المسار السريع مابينزّلش صورة
+    // مع الملف، فالكوتلن بينزّلها بنفسه ويحفظها.
+    String thumbUrl = '',
     bool fastPath = true,
     bool wifiOnly = false,
     int speedLimitKbps = 0,
@@ -384,6 +387,7 @@ class YtdlpService {
         'userAgent': userAgent,
         'clientSet': clientSet,
         'clientTier': clientTier,
+        'thumbUrl': thumbUrl,
         'fastPath': fastPath,
         'wifiOnly': wifiOnly,
         'speedLimitKbps': speedLimitKbps,
@@ -779,6 +783,28 @@ class YtdlpService {
   ///
   /// النسخ بلا إعادة ترميز الأول (mode=copy)، وإعادة ترميز دقيقة لو النسخ
   /// طلع مقطوع (mode=encode).
+  /// عرض وطول أول ستريم صورة في الملف (ffprobe).
+  ///
+  /// الكابشن المرسوم بيتعمل بمقاس الإطار بالظبط، مش بنسبة مخمّنة.
+  Future<Map<String, int>?> videoSize(String path) async {
+    try {
+      final raw = await _channel.invokeMethod<dynamic>(
+        'videoSize',
+        <String, dynamic>{'path': path},
+      );
+      if (raw is Map) {
+        final width = (raw['width'] as num?)?.toInt() ?? 0;
+        final height = (raw['height'] as num?)?.toInt() ?? 0;
+        if (width > 0 && height > 0) {
+          return <String, int>{'width': width, 'height': height};
+        }
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// مدة الملف بالثواني (ffprobe). null معناها إننا ماعرفناش نقيس.
   Future<int?> fileDurationSeconds(String path) async {
     try {
@@ -990,6 +1016,55 @@ class YtdlpService {
   }
 
   /// استخراج الصوت من فيديو نزّلناه بنفسنا (مسار سريع): ffmpeg محلي فقط.
+  /// نقل ملف لخزنة التطبيق: نسخة خاصة + إخفاء من الجاليري والتنزيلات.
+  Future<Map<String, String>?> vaultMove({
+    required String path,
+    required bool isAudio,
+  }) async {
+    if (_demo) return null;
+    try {
+      final raw = await _channel.invokeMethod<dynamic>(
+        'vaultMove',
+        <String, dynamic>{'path': path, 'isAudio': isAudio},
+      );
+      if (raw is Map) {
+        return <String, String>{
+          'ok': '${raw['ok'] ?? '0'}',
+          'err': '${raw['err'] ?? '-'}',
+          'path': '${raw['path'] ?? ''}',
+          'deleted': '${raw['deleted'] ?? '-'}',
+        };
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// رجوع الملف من الخزنة للمكتبة والجاليري.
+  Future<Map<String, String>?> vaultRestore({
+    required String path,
+    required bool isAudio,
+  }) async {
+    if (_demo) return null;
+    try {
+      final raw = await _channel.invokeMethod<dynamic>(
+        'vaultRestore',
+        <String, dynamic>{'path': path, 'isAudio': isAudio},
+      );
+      if (raw is Map) {
+        return <String, String>{
+          'ok': '${raw['ok'] ?? '0'}',
+          'err': '${raw['err'] ?? '-'}',
+          'path': '${raw['path'] ?? ''}',
+        };
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<Map<String, String>?> extractAudio({
     required String videoPath,
     required String name,
@@ -1019,6 +1094,8 @@ class YtdlpService {
     required String assText,
     required String language,
     int? height,
+    // ملف الصور المرسومة (كابشن بزوايا مدورة). فاضي = الإظهار بمسار ass.
+    String captionsList = '',
   }) async {
     if (_demo) return null;
     try {
@@ -1028,6 +1105,7 @@ class YtdlpService {
           'videoPath': videoPath,
           'assText': assText,
           'language': language,
+          'captionsList': captionsList,
           // الدقة المختارة: بيحدد معدل بت المشفّر الصلب (mediacodec
           // مابياخدش crf)، وبتتسجل في BURN_ENC.
           'height': height ?? 0,

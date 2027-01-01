@@ -583,6 +583,20 @@ def _dynstr_refs(blob: bytes) -> set[int]:
 ORIGIN = b"$ORIGIN"
 
 
+def runpath_of(blob: bytes) -> str | None:
+    """قيمة DT_RUNPATH في الملف، أو None لو مفيش."""
+    table = _strtab(blob)
+    if table is None:
+        return None
+    strtab_off, _size, entries = table
+    for tag, val, _entry_off in entries:
+        if tag == 29:  # DT_RUNPATH
+            start = strtab_off + val
+            end = blob.index(b"\0", start)
+            return blob[start:end].decode("utf-8", "replace")
+    return None
+
+
 def patch_names(blob: bytearray, mapping: dict[str, str]) -> bytearray:
     """بيستبدل أسماء المكتبات في DT_NEEDED/DT_SONAME في نفس المكان.
 
@@ -731,11 +745,17 @@ class LibSource:
         return soname, self._read(entry)
 
 
-def apply_webp_override() -> list[str]:
+def apply_webp_override(mapping: dict[str, str]) -> list[str]:
     """بيحط نسخ WebP المبنية عندنا مكان نسخ الـAAR، وبيرجّع اللي اتحط.
 
     بيرفض أي نسخة مش متوافقة مع 16 ك.ب أو ناقصة: السكربت مايبدّلش ملف
     بمكسب مشكوك فيه.
+
+    النسخ دي بتتحط **بعد** حلقة التصحيح، فكانت بتفلت من patch_names وتفضل
+    شايلة RUNPATH بتاع Termux (/data/data/com.termux/files/usr/lib). libwebp
+    بيحتاج libsharpyuv.so، واللينكر بيحترم RUNPATH بتاع المكتبة نفسها، فكان
+    بيقول "library libsharpyuv.so not found: needed by libwebpmux.so" والملف
+    موجود جنبه في نفس المجلد. عشان كده بتعدّي على نفس التصحيح هنا.
     """
     if not WEBP_OVERRIDE_DIR.is_dir():
         return []
@@ -750,7 +770,7 @@ def apply_webp_override() -> list[str]:
         if align == 0 or align < 0x4000:
             print(f"  خطأ: {name} في مجلد البناء p_align=0x{align:x}")
             continue
-        (OUT_DIR / name).write_bytes(blob)
+        (OUT_DIR / name).write_bytes(patch_names(bytearray(blob), mapping))
         replaced.append(name)
     return replaced
 
@@ -810,7 +830,7 @@ def stage(check_only: bool) -> int:
         total += len(patched)
     # نسخ WebP المبنية عندنا بـ16 ك.ب بتحل محل نسخ الـAAR. الأسماء زي ما
     # هي (libwebp.so...) فمفيش تصحيح أسماء مطلوب.
-    replaced = apply_webp_override()
+    replaced = apply_webp_override(mapping)
     if replaced:
         print("  WebP: " + ", ".join(replaced) + " من " + str(WEBP_OVERRIDE_DIR))
     else:
@@ -833,6 +853,20 @@ def stage(check_only: bool) -> int:
     # بايت، وأوله ماجيك ELF. اسم بيعدّي على غير ما يتحقق منه بيخلّي فحص
     # الحزمة يقارن بأرقام غلط. الأخطاء كلها بتتجمع وتتطبع مرة واحدة، عشان
     # اللي بيقرا اللوج يشوف كل الناقص مش أول واحد بس.
+    # شرط نهائي: كل مكتبة في المجلد لازم RUNPATH بتاعها $ORIGIN. أي واحدة
+    # بتفلت (زي نسخ WebP اللي كانت بتتحط بعد التصحيح) بتفشل على الجهاز
+    # برسالة "library X not found" والملف جنبها.
+    wrong_runpath = [
+        (name, path)
+        for name in staged_names
+        for path in [runpath_of((OUT_DIR / name).read_bytes())]
+        if path is not None and path != "$ORIGIN"
+    ]
+    if wrong_runpath:
+        for name, path in wrong_runpath:
+            print(f"  خطأ: {name} RUNPATH = {path} (المفروض $ORIGIN)")
+        return 1
+
     manifest = OUT_DIR.parent / "manifest.txt"
     staged_names = sorted(p.name for p in OUT_DIR.iterdir() if p.name.endswith(".so"))
     magic = b"\x7fELF"

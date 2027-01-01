@@ -105,7 +105,9 @@ void main() {
     await tester.pump();
 
     // الكل ٣ = تم ١ + فشل ١ + متوقف ١، وشريحة «متوقف» ظهرت بدل ما الصف يضيع.
-    expect(find.text('٣'), findsNWidgets(2)); // العنوان + شريحة الكل (أرقام عربية)
+    // الرقم بقى على الشريحة بس: العنوان مابيعرضش إجمالي خلاص.
+    expect(find.text('٣'), findsOneWidget);
+    expect(find.text('الكل'), findsOneWidget);
     expect(find.text('متوقف'), findsWidgets);
   });
 }

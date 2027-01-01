@@ -106,7 +106,8 @@ class YtdlpPlugin(
     /// يوتيوب بيطلب PO Token من web لطلبات الفيديو (GVS) ومابنطلبوش من
     /// android_vr/tv. مش "" (إعدادات المكتبة الافتراضية): الافتراضي بيرجّع
     /// web في القايمة من غير ما نقصد.
-    private val fallbackChain = "android_vr,tv"
+    private val fallbackChain = YoutubeClientRouting.fallbackChain
+
     // كاش الاستخراج في الذاكرة، بوقت مع كل مدخل: نتيجة أقدم من نص ساعة
     // بتبقى بايتة (روابط التشغيل وقوايم الجودات بتتغيّر)، فبنرميها ونسأل
     // المحرك تاني بدل ما نستخدمها.
@@ -395,7 +396,15 @@ class YtdlpPlugin(
                 val seconds = if (path.isEmpty()) null else probeDurationSeconds(File(path))
                 result.success(seconds)
             }
+            // أبعاد الصورة الفعلية: الكابشن المرسوم بيتعمل بمقاسها بالظبط.
+            "videoSize" -> {
+                val path = call.argument<String>("path") ?: ""
+                val size = if (path.isEmpty()) null else probeVideoSize(File(path))
+                result.success(size)
+            }
             "extractAudio" -> extractAudio(call, result)
+            "vaultMove" -> vaultMove(call, result)
+            "vaultRestore" -> vaultRestore(call, result)
             "cancelBurn" -> { hardSubCancelled = true; result.success(null) }
             "storage" -> storage(result)
             // Dart بيبلّغ الأثر بمعرّف المحاولة، عشان سطور الجافا والسطور
@@ -2061,6 +2070,15 @@ class YtdlpPlugin(
                     }
                     lastStage = "merged: publish"
                     val published = MediaStoreSaver.publish(context, merged, isAudio = false)
+                    // صورة الغلاف: الملف اللي المحرك كتبه جنبه، وإلا الرابط
+                    // اللي الفحص رجّعه (المسار السريع مابينزّلش صورة).
+                    val thumbPath = saveThumbnail(
+                        dirs = listOf(dir),
+                        baseNames = listOf(merged.nameWithoutExtension),
+                        mediaPath = published,
+                    ).ifEmpty {
+                        fetchThumbnail(call.argument<String>("thumbUrl") ?: "", published)
+                    }
                     // `files` مطلوبة: الواجهة بتاخد منها مسار الملف المحفوظ.
                     emit(
                         mapOf(
@@ -2068,6 +2086,7 @@ class YtdlpPlugin(
                             "status" to "done",
                             "percent" to 100.0,
                             "files" to listOf(published),
+                            "thumb" to thumbPath,
                         )
                     )
                     lastStage = "merged: done"
@@ -2370,6 +2389,7 @@ class YtdlpPlugin(
         subtitleLang: String = "",
         clientLabel: String = "",
         speedLimitKbps: Int = 0,
+        retried: Boolean = false,
     ): File {
         val request = baseRequest(pageUrl)
         // --ignore-errors **بس** في مسار الدمج: الدمج هو الخطوة اللي ممكن
@@ -2386,7 +2406,15 @@ class YtdlpPlugin(
         // المحرك بيستخرج من عميل تاني، والـitag اللي اخترناه بيبقى مش موجود
         // عنده («Requested format is not available»).
         if (clientLabel.isNotBlank() && isYouTubeHost(pageUrl)) {
-            request.addOption("--extractor-args", "youtube:player_client=" + clientLabel)
+            // التقييد بعميل المسار السريع كان بيخلّي المحرك يسأل عميل
+            // SABR-only عن itag مالوش رابط. بنقيّد بس بعميل لسه بيرجّع
+            // روابط، وأي عميل تاني بياخد السلسلة الاحتياطية.
+            // القرار في YoutubeClientRouting: دالة صغيرة متختبرة، مش
+            // شرط متكتب جوه بناء الأمر.
+            val pinned = YoutubeClientRouting.pinnedClient(clientLabel)
+            if (pinned != null) {
+                request.addOption("--extractor-args", "youtube:player_client=" + pinned)
+            }
         }
         // حد السرعة من إعدادات التنزيل: نفس الرقم اللي المسار السريع بيستخدمه،
         // بس هنا للمحرك (المحرك بيفهمه كـ--limit-rate).
@@ -2483,10 +2511,16 @@ class YtdlpPlugin(
             }
             return produced
         }
-        if (run.exitCode != 0 && clientLabel.isNotBlank()) {
+        if (YoutubeClientRouting.shouldRetryOnce(
+                retried = retried,
+                clientLabel = clientLabel,
+                exitCode = run.exitCode,
+            )
+        ) {
             // العميل اللي نجح مع الـHTTP المباشر مش شرط يكون متاح في
-            // المحرك. محاولة واحدة من غير التقييد، بدل ما التنزيل يموت.
-            lastProbeReport += "\nengine: retry without player_client=" + clientLabel
+            // المحرك. محاولة واحدة بس، بالسلسلة الاحتياطية اللي لسه
+            // بترجّع روابط مباشرة، بدل ما التنزيل يموت.
+            lastProbeReport += "\nengine: retry with player_client=" + fallbackChain
             return downloadThroughEngine(
                 jobId = jobId,
                 pageUrl = pageUrl,
@@ -2494,8 +2528,9 @@ class YtdlpPlugin(
                 dir = dir,
                 merge = merge,
                 subtitleLang = subtitleLang,
-                clientLabel = "",
+                clientLabel = fallbackChain,
                 speedLimitKbps = speedLimitKbps,
+                retried = true,
             )
         }
         if (run.exitCode != 0) {
@@ -3111,6 +3146,208 @@ class YtdlpPlugin(
         }
     }
 
+    /// صورة الغلاف اللي المحرك نزّلها مع الفيديو (--write-thumbnail).
+    ///
+    /// بتتحفظ في مساحة التطبيق الدائمة مش في الكاش: الصف لازم يفضل شايف
+    /// الصورة بعد إعادة التشغيل ومن غير نت. الاسم مشتق من مسار الفيديو
+    /// المنشور، فصف واحد = صورة واحدة مفيش تعارض.
+    private fun saveThumbnail(
+        dirs: List<File>,
+        baseNames: List<String>,
+        mediaPath: String,
+    ): String {
+        if (mediaPath.isEmpty()) return ""
+        val imageExt = setOf("jpg", "jpeg", "png", "webp")
+        val candidates = mutableListOf<File>()
+        for (dir in dirs) {
+            val files = dir.listFiles() ?: continue
+            for (file in files) {
+                if (!file.isFile || file.length() < 512L) continue
+                if (!imageExt.contains(file.extension.lowercase())) continue
+                val base = file.nameWithoutExtension
+                if (baseNames.any { it.isNotEmpty() && base.startsWith(it) }) {
+                    candidates.add(file)
+                }
+            }
+        }
+        val source = candidates.firstOrNull() ?: return ""
+        return try {
+            val outDir = File(context.filesDir, "thumbs").apply { mkdirs() }
+            val out = File(
+                outDir,
+                Integer.toHexString(mediaPath.hashCode()) + "." + source.extension.lowercase(),
+            )
+            source.copyTo(out, overwrite = true)
+            out.absolutePath
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
+    /// صورة الغلاف لما المسار السريع هو اللي نزّل الملف: مفيش ملف صورة
+    /// جنبه، فبننزّل الرابط اللي الفحص رجّعه (مش رابط مخمّن) بنفس الشروط.
+    private fun fetchThumbnail(url: String, mediaPath: String): String {
+        if (url.isEmpty() || mediaPath.isEmpty()) return ""
+        return try {
+            val outDir = File(context.filesDir, "thumbs").apply { mkdirs() }
+            val ext = when {
+                url.contains(".png", true) -> "png"
+                url.contains(".webp", true) -> "webp"
+                else -> "jpg"
+            }
+            val out = File(outDir, Integer.toHexString(mediaPath.hashCode()) + "." + ext)
+            val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            connection.connectTimeout = 8000
+            connection.readTimeout = 8000
+            connection.instanceFollowRedirects = true
+            connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13)")
+            connection.inputStream.use { input ->
+                out.outputStream().use { output -> input.copyTo(output) }
+            }
+            connection.disconnect()
+            if (out.length() < 512L) {
+                out.delete()
+                ""
+            } else {
+                out.absolutePath
+            }
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
+    /// الخزنة: نقل الملف لمساحة التطبيق الخاصة وإخفاؤه من النظام.
+    ///
+    /// علامة في قاعدة بيانات التطبيق مش خزنة: الملف بيفضل في الجاليري
+    /// والتنزيلات وأي تطبيق ملفات بيلاقيه. فالنقل هنا حقيقي:
+    ///   ١) نسخة في filesDir/vault (مساحة التطبيق، مش مقروءة لتطبيق تاني
+    ///      على أندرويد ١٠+).
+    ///   ٢) صف MediaStore بيتشال، والملف العام بيتحذف — فالملف بيختفي من
+    ///      الجاليري ومن مجلد التنزيلات.
+    /// مفيش حذف قبل ما النسخة الخاصة تتأكد: الفشل في النص بيسيب الملف
+    /// العام زي ما هو بدل ما يضيّعه.
+    private fun vaultMove(call: MethodCall, result: MethodChannel.Result) {
+        val path = call.argument<String>("path") ?: ""
+        val isAudio = call.argument<Boolean>("isAudio") ?: false
+        if (path.isEmpty()) {
+            result.success(mapOf("ok" to "0", "err" to "missing_path", "path" to ""))
+            return
+        }
+        Thread {
+            try {
+                val source = File(path)
+                if (!source.exists() || source.length() < 1024L) {
+                    result.success(mapOf("ok" to "0", "err" to "missing_file", "path" to ""))
+                    return@Thread
+                }
+                val vault = File(context.filesDir, "vault").apply { mkdirs() }
+                // علامة إن المجلد ده مش وسائط: أي فاحص ميديا بيتخطاه.
+                try {
+                    val marker = File(vault, ".nomedia")
+                    if (!marker.exists()) marker.writeText("")
+                } catch (_: Throwable) {
+                    // العلامة مش شرط لشغل الخزنة: الملفات في مساحة خاصة أصلًا.
+                }
+                val target = File(
+                    vault,
+                    Integer.toHexString(path.hashCode()) + "_" + source.name,
+                )
+                source.copyTo(target, overwrite = true)
+                if (!target.exists() || target.length() < 1024L) {
+                    result.success(mapOf("ok" to "0", "err" to "copy_failed", "path" to ""))
+                    return@Thread
+                }
+                // بعد النسخة المؤكدة بس: الملف العام وصفّه في MediaStore.
+                val deleted = MediaDeleter.delete(context, path)
+                PlayTraceNative.mark(
+                    "VAULT_MOVE",
+                    mapOf(
+                        "bytes" to target.length().toString(),
+                        "deleted" to deleted,
+                        "audio" to (if (isAudio) "1" else "0"),
+                    ),
+                )
+                result.success(
+                    mapOf(
+                        "ok" to "1",
+                        "err" to "-",
+                        "path" to target.absolutePath,
+                        "deleted" to deleted,
+                    ),
+                )
+            } catch (t: Throwable) {
+                result.success(
+                    mapOf("ok" to "0", "err" to (t.message ?: "exception"), "path" to ""),
+                )
+            }
+        }.start()
+    }
+
+    /// رجوع الملف من الخزنة: بينشر من جديد في MediaStore (فبيرجع للجاليري
+    /// والتنزيلات)، وبعد النشر بس بيتشال من مساحة التطبيق.
+    private fun vaultRestore(call: MethodCall, result: MethodChannel.Result) {
+        val path = call.argument<String>("path") ?: ""
+        val isAudio = call.argument<Boolean>("isAudio") ?: false
+        if (path.isEmpty()) {
+            result.success(mapOf("ok" to "0", "err" to "missing_path", "path" to ""))
+            return
+        }
+        Thread {
+            try {
+                val source = File(path)
+                if (!source.exists()) {
+                    result.success(mapOf("ok" to "0", "err" to "missing_file", "path" to ""))
+                    return@Thread
+                }
+                val published = MediaStoreSaver.publish(context, source, isAudio)
+                if (published.isNullOrEmpty()) {
+                    result.success(mapOf("ok" to "0", "err" to "publish_failed", "path" to ""))
+                    return@Thread
+                }
+                source.delete()
+                PlayTraceNative.mark(
+                    "VAULT_RESTORE",
+                    mapOf("published" to "1", "audio" to (if (isAudio) "1" else "0")),
+                )
+                result.success(mapOf("ok" to "1", "err" to "-", "path" to published))
+            } catch (t: Throwable) {
+                result.success(
+                    mapOf("ok" to "0", "err" to (t.message ?: "exception"), "path" to ""),
+                )
+            }
+        }.start()
+    }
+
+    /// عرض وطول أول ستريم صورة في الملف.
+    ///
+    /// الصندوق المدوّر بيتعمل صورة بنفس مقاس الإطار، وأي رقم مخمّن هنا
+    /// بيطلّع الصندوق مزوّغ أو في مكانه الغلط على الفيديو الرأسي.
+    private fun probeVideoSize(file: File): Map<String, Int>? {
+        return try {
+            val probe = ffprobeBinary() ?: return null
+            val builder = ProcessBuilder(
+                probe.absolutePath,
+                "-v", "error",
+                "-select_streams", "v:0",
+                "-show_entries", "stream=width,height",
+                "-of", "csv=p=0:s=x",
+                file.absolutePath,
+            ).redirectErrorStream(true)
+            builder.environment()["LD_LIBRARY_PATH"] = ffmpegLibraryPath()
+            val process = builder.start()
+            val output = process.inputStream.bufferedReader().readText()
+            process.waitFor()
+            val parts = output.trim().split("x")
+            if (parts.size != 2) return null
+            val width = parts[0].trim().toIntOrNull() ?: return null
+            val height = parts[1].trim().toIntOrNull() ?: return null
+            if (width <= 0 || height <= 0) null else
+                mapOf("width" to width, "height" to height)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     /// إظهار الترجمة في الصورة: تنفيذ منفصل تمامًا (ثريد لوحده) عشان إعادة
     /// ترميز ٦٠-١٢٠ ثانية ماتسدّش الفحص ولا التنزيل.
     private val hardSubPool = Executors.newSingleThreadExecutor()
@@ -3120,6 +3357,9 @@ class YtdlpPlugin(
         val videoPath = call.argument<String>("videoPath") ?: ""
         val assText = call.argument<String>("assText") ?: ""
         val language = call.argument<String>("language") ?: "und"
+        // مسار ملف الصور المرسومة (زوايا مدورة). موجود = الإظهار بالـoverlay،
+        // مش موجود = مسار ass القديم (مستطيل).
+        val captionsList = call.argument<String>("captionsList") ?: ""
         // طول الجودة المختارة (لو الواجهة بعتته) بيحدد معدل بت المشفّر الصلب.
         burnTargetHeight = call.argument<Int>("height") ?: 0
 
@@ -3246,15 +3486,33 @@ class YtdlpPlugin(
                         ":fontsdir=" + filterPath(work) +
                         ":force_style='FontName=Noto Sans Arabic'"
 
+                // الكابشن المرسوم: ملف concat فيه صورة لكل كيو وصورة شفافة
+                // للفواصل. بيتقرأ كستريم تاني فوق الفيديو، فالصندوق المدوّر
+                // بيظهر بكسلاته بالظبط زي ما اترسم.
+                val captionInput =
+                    captionsList.takeIf { it.isNotEmpty() }?.let { File(it) }
+                var useOverlay = captionInput != null &&
+                    captionInput.exists() && captionInput.length() > 16L
+                val overlayFilter =
+                    "[1:v]format=rgba[c];[0:v][c]overlay=0:H-h:eof_action=pass:format=auto[v]"
+
                 fun burnArgs(encoder: String): List<String> {
-                    val head = mutableListOf(
-                        "-y",
-                        "-i", input.absolutePath,
-                        "-vf", filterArg,
-                        "-c:v", encoder,
-                    )
+                    val head = mutableListOf("-y", "-i", input.absolutePath)
+                    if (useOverlay && captionInput != null) {
+                        head.addAll(
+                            listOf(
+                                "-f", "concat", "-safe", "0",
+                                "-i", captionInput.absolutePath,
+                                "-filter_complex", overlayFilter,
+                                "-map", "[v]", "-map", "0:a?",
+                            ),
+                        )
+                    } else {
+                        head.addAll(listOf("-vf", filterArg))
+                    }
+                    head.addAll(listOf("-c:v", encoder))
                     if (encoder == "libx264") {
-                        // أسرع بريسيت مع جودة مقبولة: الحرق على الموبايل
+                        // أسرع بريسيت مع جودة مقبولة: الإظهار على الموبايل
                         // إعادة ترميز كاملة، والوقت هو اللي المستخدم بيشوفه.
                         head.addAll(listOf("-preset", "superfast", "-crf", "24", "-pix_fmt", "yuv420p"))
                     } else {
@@ -3320,7 +3578,18 @@ class YtdlpPlugin(
                     msUsed = hw.third.substringBefore('|').toLongOrNull() ?: 0L
                 } else {
                     fallback = true
-                    val sw = runBurn("libx264")
+                    var sw = runBurn("libx264")
+                    if (!sw.first && useOverlay) {
+                        // مسار الصور فشل (concat/overlay): منرجّعش فشل
+                        // للمستخدم — بنرجع لمسار ass، الترجمة مستطيل أحسن
+                        // من إنها ماتظهرش خالص.
+                        useOverlay = false
+                        PlayTraceNative.mark(
+                            "BURN_OVERLAY_FALLBACK",
+                            mapOf("err" to sw.third.substringAfter('|').take(300)),
+                        )
+                        sw = runBurn("libx264")
+                    }
                     encoderUsed = "libx264"
                     msUsed = sw.third.substringBefore('|').toLongOrNull() ?: 0L
                     if (!sw.first) {
@@ -3337,6 +3606,7 @@ class YtdlpPlugin(
                 PlayTraceNative.mark(
                     "BURN_ENC",
                     mapOf(
+                        "caption" to (if (useOverlay) "overlay" else "ass"),
                         "enc" to encoderUsed,
                         "hw" to (if (usedHw) "1" else "0"),
                         "fallback" to (if (fallback) "1" else "0"),
@@ -5418,6 +5688,10 @@ class YtdlpPlugin(
                     request.addOption("--no-playlist")
                     request.addOption("--newline")
                     request.addOption("--windows-filenames")
+                    // صورة الغلاف: المحرك بينزّلها جنب الفيديو في نفس
+                    // مجلد العمل. بعد النشر بننقلها لمكان دائم ونربطها
+                    // بالصف، فالواجهة بتقراها من القرص مش من النت.
+                    if (mode != "audio") request.addOption("--write-thumbnail")
                     // يوتيوب بيقسّم الفيديو لقطع، وyt-dlp بينزّل قطعة واحدة في
                     // المرة افتراضيًا. أربع قطع متوازية أسرع في العادي، وأكتر
                     // من كده بيبدأ يضر (سيرفرات بتحدّ الاتصالات، واحتمال
@@ -5983,6 +6257,17 @@ class YtdlpPlugin(
                 // نجاح العملية، والتقرير بعد كده يقول «—» كأن مفيش اختيار
                 // حصل أصلًا. السطر ده بيثبّت اللي اشتغل فعلًا.
                 if (lastSelector.isBlank()) lastSelector = "done: " + lastStage
+                // صورة الغلاف اللي المحرك كتبها جنب الفيديو (--write-thumbnail).
+                val thumbPath = if (prepareOnly) {
+                    ""
+                } else {
+                    saveThumbnail(
+                        dirs = listOf(publishFrom, staging),
+                        baseNames = mediaFiles(publishFrom).map { it.nameWithoutExtension },
+                        mediaPath = published.firstOrNull() ?: "",
+                    )
+                }
+                if (thumbPath.isNotEmpty()) note("thumbnail: " + thumbPath)
                 emit(
                     mapOf(
                         "jobId" to jobId,
@@ -5990,6 +6275,7 @@ class YtdlpPlugin(
                         "percent" to 100.0,
                         "selector" to lastSelector,
                         "files" to published,
+                        "thumb" to thumbPath,
                         "lowerQuality" to singleOnly,
                         "subtitlePath" to subtitlePath,
                         "subtitleOutcome" to subtitleOutcome,

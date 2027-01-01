@@ -18,7 +18,9 @@ import '../services/url_validator.dart';
 import '../theme/app_theme.dart';
 import '../widgets/busy_pulse.dart';
 import '../widgets/waiting_ring.dart';
+import '../services/caption_overlay.dart';
 import '../widgets/player_controls.dart';
+import '../widgets/subtitle_language_list.dart';
 import '../widgets/player_chrome.dart';
 import '../widgets/player_queue_drawer.dart';
 
@@ -182,9 +184,10 @@ class _PlayerScreenState extends State<PlayerScreen>
   VolumeState _volume = const VolumeState();
   // الافتراضي «معتدل»: مش بيملأ الشاشة ويقص نص الصورة، ومش بيسيب أشرطة
   // كبيرة. تفصيله في VideoFit.moderate.
-  // الافتراضي بقى «ملء»: الصورة بتاخد المساحة كلها لحد شريط التحكم،
-  // والاحتوء (اللي بيسيب سواد فوق وتحت) بقى اختيار المستخدم.
-  VideoFit _fit = VideoFit.cover;
+  // مفيش زرار «احتواء» خلاص: الفيديو بيعرض بنسبته الطبيعية كاملة، من غير
+  // قص ومن غير تكبير قسري. اللي أوسع من الشاشة بياخد أشرطة فوق وتحت،
+  // واللي أطول بياخد أشرطة على الجانبين.
+  VideoFit _fit = VideoFit.contain;
   String? _error;
   bool _ready = false;
   // المشغّل بيشتغل من الشبكة: لما الاتصال يتقطع بنعرض «بنستنى النت» وبنجرّب
@@ -816,8 +819,11 @@ class _PlayerScreenState extends State<PlayerScreen>
                 _pickTrack(null);
               },
             ),
-            for (final track in tracks)
-              ListTile(
+            // العربي الأول، بعده الإنجليزي، والباقي ورا «المزيد» في نفس
+            // الشيت — نفس ترتيب شيت التنزيل بالظبط.
+            SubtitleLanguageList(
+              tracks: tracks,
+              rowBuilder: (rowContext, track) => ListTile(
                 title: Text(track.label, style: const TextStyle(fontSize: 13)),
                 trailing: _track?.code == track.code
                     ? const Icon(Icons.check, size: 18, color: SafiColors.gold)
@@ -827,6 +833,21 @@ class _PlayerScreenState extends State<PlayerScreen>
                   _pickTrack(track);
                 },
               ),
+              moreRowBuilder: (rowContext, expanded, onTap) => ListTile(
+                title: Text(
+                  expanded ? 'أقل' : 'المزيد',
+                  style: const TextStyle(fontSize: 13),
+                ),
+                trailing: Icon(
+                  expanded
+                      ? Icons.keyboard_arrow_up_rounded
+                      : Icons.keyboard_arrow_down_rounded,
+                  size: 18,
+                  color: SafiColors.muted,
+                ),
+                onTap: onTap,
+              ),
+            ),
             const SizedBox(height: 8),
           ],
         ),
@@ -908,6 +929,11 @@ class _PlayerScreenState extends State<PlayerScreen>
         duration: controller?.value.duration ?? Duration.zero,
         playing: controller?.value.isPlaying ?? false,
         cueText: _cueText,
+        videoAspect: (controller != null &&
+                controller.value.size.width > 0 &&
+                controller.value.size.height > 0)
+            ? controller.value.size.width / controller.value.size.height
+            : null,
         trackError: _trackError,
         loadingTrack: _loadingTrack,
         trackLabel: _track?.label,
@@ -941,7 +967,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         volume: _volume,
         onMute: _toggleMute,
         fit: _fit,
-        onFit: _cycleFit,
+        onFit: null,
         onRotate: _toggleOrientation,
         queueLength: widget.queue.length,
         onPrev: widget.queue.isEmpty
@@ -1119,8 +1145,6 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (controller != null) await controller.setVolume(next.effective);
   }
 
-  void _cycleFit() => setState(() => _fit = nextFit(_fit));
-
   /// تدوير الشاشة: أفقي ↔ حر. الوضع الحر بيرجّع الشاشة لاتجاه الجهاز،
   /// والتدوير التاني بيثبّتها على الاتجاه اللي هي فيه دلوقتي.
   Future<void> _toggleOrientation() async {
@@ -1204,6 +1228,7 @@ class PlayerView extends StatelessWidget {
     this.trackLabel,
     this.hasTracks = false,
     this.video,
+    this.videoAspect,
     this.buffering = false,
     this.stalled = false,
     this.thumbnailUrl,
@@ -1277,6 +1302,11 @@ class PlayerView extends StatelessWidget {
   final VoidCallback onClose;
   final Widget? video;
 
+  /// نسبة عرض الفيديو لطوله. الكابشن بيقعد ١٠.٥٪ فوق حرف الصورة نفسه،
+  /// وده اللي بيخلي مكانه هو هو في الأفقي والرأسي. null = بنحسب على
+  /// المساحة كلها.
+  final double? videoAspect;
+
   /// الفيديو واقف مستني بيانات من الشبكة.
   final bool buffering;
 
@@ -1330,13 +1360,16 @@ class PlayerView extends StatelessWidget {
         : MediaQuery.withNoTextScaling(
             child: Center(
             child: Container(
+              key: const ValueKey<String>('player-caption'),
               padding: const EdgeInsets.symmetric(
-                horizontal: 12,
+                horizontal: 10,
                 vertical: 4,
               ),
               decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.72),
-                borderRadius: BorderRadius.circular(8),
+                // نفس شكل الإظهار: أسود بـ٦٠% تعتيم، على قد الكلام، بحواف
+                // مستديرة صغيرة.
+                color: Colors.black.withValues(alpha: 0.60),
+                borderRadius: BorderRadius.circular(6),
               ),
               child: Text(
                 cueText!,
@@ -1355,10 +1388,26 @@ class PlayerView extends StatelessWidget {
             ),
           ),
           );
+    // مساحة المشغّل بعد الـSafeArea، ومنها مكان الكابشن: ١٠.٥٪ من ارتفاع
+    // الصورة المعروضة فوق حرفها السفلي — نفس نسبة الإظهار بالظبط.
+    final media = MediaQuery.of(context);
+    final areaWidth = media.size.width;
+    final areaHeight =
+        media.size.height - media.padding.top - media.padding.bottom;
+    var shownHeight = areaHeight;
+    final aspect = videoAspect;
+    if (aspect != null && aspect > 0 && areaWidth > 0) {
+      final contained = areaWidth / aspect;
+      if (contained < areaHeight) shownHeight = contained;
+    }
+    final letterbox = (areaHeight - shownHeight) / 2;
+    final captionBottom = (letterbox < 0 ? 0.0 : letterbox) +
+        shownHeight * kCaptionBottomMargin;
     return SafeArea(
       // شريط الأدوات بيدير نفسه: إخفاء بعد ٣ ثواني، لمسة تظهره،
       // وقفل لمس بيمنع أي لمسة بالغلط.
       child: PlayerChrome(
+        captionBottom: captionBottom,
         playing: playing,
         tapSeek: tapSeekSeconds,
         onTapSeek: (delta) {
@@ -1529,18 +1578,8 @@ class PlayerView extends StatelessWidget {
                     ],
                   ),
                 ),
-                // وضع الصورة انتقل هنا: مكان تاني مش بيزحم صف الأدوات،
-                // والمستخدم بيلاقيه مع زراير الشاشة التانية.
-                IconButton(
-                  key: const ValueKey<String>('player-fit'),
-                  onPressed: onFit ?? () {},
-                  icon: const Icon(
-                    Icons.aspect_ratio_rounded,
-                    color: Colors.white,
-                    size: 21,
-                  ),
-                  tooltip: 'وضع الصورة: ${fitLabel(fit)}',
-                ),
+                // زرار «وضع الصورة» اتشال: الفيديو بيعرض بنسبته الطبيعية
+                // كاملة، فمفيش وضع تاني يختاره المستخدم.
                 if (onPip != null)
                   IconButton(
                     key: const ValueKey<String>('player-pip-button'),
@@ -1578,17 +1617,6 @@ class PlayerView extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // الترجمة فوق شريط التقدّم بفجوة صغيرة: مسافتها بقت
-                  // جزء من العمود نفسه، فمستحيل تطلع في نص الصورة مهما كان
-                  // حجم الخط أو مقاس الشاشة.
-                  if (caption != null)
-                    Padding(
-                      // ٥٦ من الشمال: زرار القفل واقف في الشريط الشمال بعرض
-                      // حوالي ٤٨، والترجمة كانت بتوصل لنفس ارتفاعه وتلزق فيه.
-                      // و١٤ تحت: فجوة واضحة بينها وبين شريط التقدّم.
-                      padding: const EdgeInsets.only(left: 56, bottom: 14),
-                      child: caption,
-                    ),
                   // الشريط بقى هو نفسه اللي بيرسم فقاعة الوقت وقت السحب
                   // والساعتين على الطرفين.
                   // حالة الترجمة سطر لوحده فوق الشريط: في صف الأدوات كانت

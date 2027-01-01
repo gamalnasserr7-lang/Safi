@@ -279,6 +279,54 @@ List<SubtitleTrack> primarySubtitleTracks(List<SubtitleTrack> tracks) {
   return out;
 }
 
+/// كود اللغة الأساسي للتركة: العربي/الإنجليزي بيتقروا من [translateTo] لو
+/// موجود، لأن التركة المترجمة لعربي كودها الأصلي حاجة تانية.
+String subtitleBaseCode(SubtitleTrack track) {
+  final target = (track.translateTo ?? '').trim();
+  final code = (target.isNotEmpty ? target : track.code).toLowerCase();
+  return code.split(RegExp(r'[-_]')).first;
+}
+
+/// ترتيب قايمة لغات الترجمة في كل الشاشات: العربي الأول، بعده الإنجليزي،
+/// وبعدهم الباقي زي ما جه.
+///
+/// الترتيب مش أبجدي عن قصد: دول اللغتين اللي المستخدم بيختار من بينهم في
+/// العادي، وأي قايمة تبدأ بغيرهم بتخلي الاختيار المعتاد مدفون تحت لغات
+/// مش هيفتحها.
+List<SubtitleTrack> orderedSubtitleTracks(List<SubtitleTrack> tracks) {
+  final picked = pickerSubtitleTracks(tracks);
+  final arabic = <SubtitleTrack>[];
+  final english = <SubtitleTrack>[];
+  final rest = <SubtitleTrack>[];
+  for (final track in picked) {
+    final code = subtitleBaseCode(track);
+    if (code == 'ar') {
+      arabic.add(track);
+    } else if (code == 'en') {
+      english.add(track);
+    } else {
+      rest.add(track);
+    }
+  }
+  return <SubtitleTrack>[...arabic, ...english, ...rest];
+}
+
+/// اللغات اللي بتفضل ظاهرة قبل «المزيد»: العربي والإنجليزي وبس.
+///
+/// لو الفيديو مالوش ولا واحدة منهم، بنعرض أول لغتين زي الأول بدل قايمة
+/// فاضية. العربي والإنجليزي عمرهم ما بيروحوا جوه المجموعة المخفية.
+List<SubtitleTrack> basicSubtitleTracks(List<SubtitleTrack> tracks) {
+  final ordered = orderedSubtitleTracks(tracks);
+  final basic = <SubtitleTrack>[
+    for (final track in ordered)
+      if (subtitleBaseCode(track) == 'ar') track,
+    for (final track in ordered)
+      if (subtitleBaseCode(track) == 'en') track,
+  ];
+  if (basic.isEmpty) return ordered.take(2).toList();
+  return basic;
+}
+
 /// باقي الترجمات اللي بتظهر بعد «إظهار باقي الترجمات».
 List<SubtitleTrack> extraSubtitleTracks(List<SubtitleTrack> tracks) {
   final primary = primarySubtitleTracks(tracks).map((t) => t.id).toSet();

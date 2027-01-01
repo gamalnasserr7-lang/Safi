@@ -14,8 +14,6 @@ import '../theme/app_theme.dart';
 
 
 /// مسافة الترجمة والشريط مخفي: قريبة من حافة الصورة زي يوتيوب.
-const double _captionIdle = 40;
-
 class PlayerChrome extends StatefulWidget {
   const PlayerChrome({
     super.key,
@@ -23,6 +21,7 @@ class PlayerChrome extends StatefulWidget {
     required this.playing,
     required this.overlay,
     this.alwaysOnTop,
+    this.captionBottom = 40,
     this.tapSeek,
     this.onTapSeek,
     this.locked = false,
@@ -48,6 +47,11 @@ class PlayerChrome extends StatefulWidget {
   /// حاجة بتفضل ظاهرة حتى والشريط مخفي — الترجمة. مكانها فوق منطقة
   /// الشريط بمسافة ثابتة، مش جوّاه: قبل كده كانت بتختفي معاه.
   final Widget? alwaysOnTop;
+
+  /// مسافة الكابشن من تحت المساحة، محسوبة في شاشة المشغّل: ١٠.٥٪ من
+  /// ارتفاع الإطار المعروض، نفس الهامش اللي بيظهر بيه. ثابتة في الحالتين
+  /// (الشريط ظاهر أو مخفي) عشان الترجمة ماتنطّش لما الشريط يختفي.
+  final double captionBottom;
 
   /// ثواني القفزة لما يدوس على جنب الفيديو. صفر/فاضي = الميزة مقفولة،
   /// واللمسة العادية بتظهر/تخفي الشريط زي الأول.
@@ -152,23 +156,15 @@ class _PlayerChromeState extends State<PlayerChrome> {
             },
           ),
         ),
-        // الترجمة والشريط مخفي: قريبة من تحت زي يوتيوب. والشريط ظاهر
-        // بتبقى جوّه مجموعة الأدوات نفسها (شاشة المشغّل بتحطها فوق شريط
-        // التقدّم)، فمسافتها مابتتحسبش هنا ومستحيل تطلع في نص الصورة.
+        // الترجمة ملزوقة في مكان واحد: نفس المسافة من تحت في الحالتين،
+        // فمابتتحركش لما الشريط يظهر أو يختفي. المسافة جاية من شاشة
+        // المشغّل محسوبة على إطار الفيديو نفسه (١٠.٥٪ من ارتفاعه).
         if (widget.alwaysOnTop != null)
-          AnimatedPositioned(
-            duration: const Duration(milliseconds: 180),
-            curve: Curves.easeOut,
+          Positioned(
             left: 52,
             right: 20,
-            bottom: _captionIdle,
-            child: IgnorePointer(
-              child: AnimatedOpacity(
-                duration: const Duration(milliseconds: 180),
-                opacity: visible ? 0 : 1,
-                child: widget.alwaysOnTop!,
-              ),
-            ),
+            bottom: widget.captionBottom,
+            child: IgnorePointer(child: widget.alwaysOnTop!),
           ),
         // جنب الفيديو: قفزة لورا أو لقدام. فوق طبقة اللمسة العادية عشان
         // تاخد اللمسة قبلها، وتحت الأدوات عشان الزراير تفضل قابلة للدوس.

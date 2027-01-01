@@ -237,7 +237,7 @@ Future<void> showFormatSheet({
         captionsTimedOut = false;
         subtitleProblem = null;
         // مفيش اختيار تلقائي: خطوة اللغة الأول، وبعد ما المستخدم يختار
-        // تظهر خطوة المكان (حرق في الصورة أو ملف جنبه).
+        // تظهر خطوة المكان (إظهار في الصورة أو ملف جنبه).
         // اختيار المستخدم مابيتغيّرش لو كان اختار قبل كده.
       });
       _scrollToSwitch();
@@ -1035,7 +1035,7 @@ Future<void> showFormatSheet({
                                     subtitleChoice,
                                     // الاختيار مش معروض دلوقتي، فالقيمة false
                                     // دايمًا. الكود اللي بيقراها زي ما هو.
-                                    // الاختيار بقى واحد من اتنين: الحرق في
+                                    // الاختيار بقى واحد من اتنين: الإظهار في
                                     // الصورة، أو ملف جوّه الحاوية بسرعة.
                                     embedSubtitle:
                                         subtitleChoice != null && !subtitleBurn,
@@ -1580,7 +1580,9 @@ List<SubtitleTrack> _visibleTracks(
   required int limit,
   SubtitleTrack? chosen,
 }) {
-  final base = all ? tracks : primarySubtitleTracks(tracks);
+  // نفس ترتيب كل الشاشات: العربي، الإنجليزي، وبعدهم الباقي — في الحالتين،
+  // فالقايمة المفتوحة مابتلزقش العربي في نصها.
+  final base = all ? orderedSubtitleTracks(tracks) : basicSubtitleTracks(tracks);
   final head = base.take(limit).toList();
   if (chosen != null && !head.any((track) => track.id == chosen.id)) {
     head.add(chosen);
@@ -1590,14 +1592,14 @@ List<SubtitleTrack> _visibleTracks(
 
 /// فيه ترجمات أكتر من اللي في القايمة المصغّرة؟
 bool _hasMoreTracks(List<SubtitleTrack> tracks) =>
-    extraSubtitleTracks(tracks).isNotEmpty;
+    orderedSubtitleTracks(tracks).length > basicSubtitleTracks(tracks).length;
 
 /// فيديو طويل: الإظهار بيعيد ترميز كل الصورة، فالتكلفة بتكبر مع المدة.
 bool _longVideo(MediaInfo media) {
   return media.durationSeconds >= 45 * 60;
 }
 
-/// اختيار مكان الترجمة: حرق في الصورة، أو ملف جوّه الفيديو بسرعة.
+/// اختيار مكان الترجمة: إظهار في الصورة، أو ملف جوّه الفيديو بسرعة.
 ///
 /// الاختيار الأول هو الافتراضي: الترجمة بتظهر في المعرض وواتساب، بس
 /// إعادة الترميز بتاخد وقت. التاني أسرع وبيبان في صافي وVLC بس.

@@ -2,9 +2,19 @@ import 'subtitles.dart';
 
 /// سكربت الإظهار: بياخد الكيوات المترجمة ويرجّع ملف .ass جاهز.
 ///
-/// الأرقام هنا مش زوق: ١٢٨٠×٧٢٠ هي نسبة الفيديو الأفقي، Alignment=2 يعني
-/// تحت في النص، وBorderStyle=3 + Outline=6 بيعملوا شريط خلف النص عشان
-/// يبان على أي خلفية فاتحة أو غامقة.
+/// الشكل متطابق مع المرجع اللي المستخدم بعته: النص في النص تحت، وأبيض،
+/// وحواليه صندوق أسود شبه شفاف على قد الكلام بس.
+///
+/// الأرقام نسبة من ارتفاع الإطار مش بكسلات، عشان تفضل زي ما هي في
+/// الأفقي والرأسي: libass بيحجم السكربت على ارتفاع الفيديو، فالهامش تحت
+/// بيفضل نفس النسبة في الاتجاهين.
+///   MarginV = 76 من 720 = 10.5% من الارتفاع.
+///   Fontsize = 40 من 720 = 5.5% (حجم الكابشن في المرجع).
+///   Outline = 8 = حشوة الصندوق حوالين الكلام.
+///   BackColour/OutlineColour = &H66000000 = أسود بـ٦٠% تعتيم.
+///   BorderStyle = 3 = صندوق على قد السطر، مش شريط بعرض الفيديو.
+/// الصندوق في ASS مستطيل: الاستدارة اللي في المرجع مالهاش مقابل في الصيغة،
+/// فأقرب شكل هو المستطيل بحشوة صغيرة.
 String buildAssScript(List<Cue> cues, {String fontName = 'Noto Sans Arabic SemBd'}) {
   final buffer = StringBuffer()
     ..writeln('[Script Info]')
@@ -22,8 +32,8 @@ String buildAssScript(List<Cue> cues, {String fontName = 'Noto Sans Arabic SemBd
       'Alignment, MarginL, MarginR, MarginV, Encoding',
     )
     ..writeln(
-      'Style: Safi,$fontName,46,&H00FFFFFF,&H00FFFFFF,&H90000000,&H90000000,'
-      '-1,0,0,0,100,100,0,0,3,6,0,2,60,60,26,1',
+      'Style: Safi,$fontName,40,&H00FFFFFF,&H00FFFFFF,&H66000000,&H66000000,'
+      '-1,0,0,0,100,100,0,0,3,8,0,2,60,60,76,1',
     )
     ..writeln()
     ..writeln('[Events]')

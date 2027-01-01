@@ -241,6 +241,7 @@ class DownloadItem {
     this.transcriptPath,
     this.subtitleTracks = const <SubtitleTrack>[],
     this.thumbnailUrl,
+    this.thumbPath,
     this.videoId,
     this.embedSubtitle = false,
     this.subtitleEmbedded = false,
@@ -349,6 +350,15 @@ class DownloadItem {
   /// صف «تم التنزيل» يعرض الصورة بدل أيقونة عامة بعد إعادة التشغيل كمان.
   /// مفيش تحميل للصورة في السكة: فشلها مش بيفشّل التنزيل.
   final String? thumbnailUrl;
+
+  /// صورة الغلاف محفوظة على القرص (نزّلها المحرك مع الفيديو، أو نزّلها
+  /// التطبيق من رابط الفحص). موجودة = الصف بيعرضها من الملف مباشرة،
+  /// من غير نت ومن غير ما يفتحها من جديد.
+  String? thumbPath;
+
+  /// العنصر جوه الخزنة: مش بيظهر في مكتبة التنزيلات، والملف نفسه اتنقل
+  /// لمساحة التطبيق الخاصة واتشال من الجاليري والتنزيلات.
+  bool inVault = false;
 
   final String? videoId;
 
@@ -486,6 +496,8 @@ class DownloadItem {
         'subtitleEmbedded': subtitleEmbedded,
         'videoId': videoId,
         'thumbnailUrl': thumbnailUrl,
+        'thumbPath': thumbPath,
+        'inVault': inVault,
         'playUrl': playUrl,
         'audioUrl': audioUrl,
         'embedSubtitle': embedSubtitle,
@@ -543,7 +555,7 @@ class DownloadItem {
     final rawPhase = json['phase'];
     final percent = rawPercent is num ? rawPercent.toDouble() : 0.0;
     final phaseName = rawPhase is String ? rawPhase : '';
-    return DownloadItem(
+    final item = DownloadItem(
       id: rawId is String && rawId.trim().isNotEmpty
           ? rawId
           : 'saved-${DateTime.now().microsecondsSinceEpoch}',
@@ -580,6 +592,10 @@ class DownloadItem {
               (json['thumbnailUrl'] as String).trim().isNotEmpty
           ? json['thumbnailUrl'] as String
           : null,
+      thumbPath: json['thumbPath'] is String &&
+              (json['thumbPath'] as String).trim().isNotEmpty
+          ? json['thumbPath'] as String
+          : null,
       embedSubtitle: json['embedSubtitle'] == true,
       subtitleEmbedded: json['subtitleEmbedded'] == true,
       playUrl: json['playUrl'] is String ? json['playUrl'] as String : null,
@@ -596,6 +612,8 @@ class DownloadItem {
               .toList()
           : const <DownloadOption>[],
     );
+    item.inVault = json['inVault'] == true;
+    return item;
   }
 
   static String _text(Object? value, String fallback) =>

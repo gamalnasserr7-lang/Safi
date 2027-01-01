@@ -131,7 +131,26 @@ internal object SubtitleExport {
             var canvas = page.canvas
             var y = MARGIN.toFloat()
 
+            // رقم الصفحة في وسط الهامش السفلي: ملف مذاكرة بيتقرا على
+            // موبايل، والرجوع لصفحة معيّنة من غير رقم مش ممكن.
+            fun pageNumber() {
+                val footer = TextPaint(meta).apply {
+                    textSize = 9f
+                    color = 0xFF999999.toInt()
+                }
+                val label = (document.pages.size + 1).toString()
+                val layout = StaticLayout.Builder
+                    .obtain(label, 0, label.length, footer, width.toInt())
+                    .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                    .build()
+                canvas.save()
+                canvas.translate(MARGIN.toFloat(), (PAGE_HEIGHT - MARGIN + 14).toFloat())
+                layout.draw(canvas)
+                canvas.restore()
+            }
+
             fun newPage() {
+                pageNumber()
                 document.finishPage(page)
                 page = document.startPage(
                     PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, document.pages.size + 1).create(),
@@ -180,6 +199,7 @@ internal object SubtitleExport {
             y += 6f
             for (paragraph in request.paragraphs) draw(paragraph, body, 10f)
 
+            pageNumber()
             document.finishPage(page)
             val name = uniqueName(context, base, "pdf")
             val values = ContentValues().apply {

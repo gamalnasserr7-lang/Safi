@@ -30,9 +30,11 @@ void main() {
     });
 
     test('الملخص بالنص المطلوب، والمفرد مش «1 مهام»', () {
+      // الافتراضي بقى ٢ و٢ (زي ما الاختبار اللي فوقه بيتأكد)، والملخص
+      // لازم يتبع نفس الافتراضي: كان لسه مكتوب ٥ و١ من قيمة قديمة.
       expect(
         const DownloadSettings().concurrencySummary,
-        'Wi-Fi: 5 مهام | بيانات الهاتف المحمول: مهمة واحدة',
+        'Wi-Fi: 2 مهام | بيانات الهاتف المحمول: 2 مهام',
       );
       expect(
         const DownloadSettings(maxConcurrentMobile: 3).concurrencySummary,
@@ -69,7 +71,7 @@ void main() {
       expect(back.speedLimitKbps, 0);
       expect(back.mobileDataAllowed, isTrue);
       expect(back.folder, defaultDownloadFolder);
-      expect(DownloadSettings.fromJson(null).maxConcurrentWifi, 5);
+      expect(DownloadSettings.fromJson(null).maxConcurrentWifi, 2);
     });
 
     test('حد السرعة بالشكل والبايت', () {
@@ -115,7 +117,7 @@ void main() {
       expect(find.text('مسار التنزيل'), findsOneWidget);
       expect(find.text('الحد الأقصى لمهام التنزيل'), findsOneWidget);
       expect(
-        find.text('Wi-Fi: 5 مهام | بيانات الهاتف المحمول: مهمة واحدة'),
+        find.text('Wi-Fi: 2 مهام | بيانات الهاتف المحمول: 2 مهام'),
         findsOneWidget,
       );
       expect(find.text('حد سرعة التنزيل'), findsOneWidget);

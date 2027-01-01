@@ -7,6 +7,7 @@ import '../services/media_deleter.dart';
 import '../services/title_clean.dart';
 import '../services/ytdlp_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/download_actions_sheet.dart';
 import '../widgets/download_row.dart';
 
 class DownloadsScreen extends StatefulWidget {
@@ -31,6 +32,8 @@ class DownloadsScreen extends StatefulWidget {
     required this.onSubtitle,
     required this.canMoveUp,
     required this.canMoveDown,
+    this.onConvertAudio,
+    this.onVault,
   });
 
   final SaveFolders folders;
@@ -64,6 +67,12 @@ class DownloadsScreen extends StatefulWidget {
 
   /// جلب ترجمة لملف نزل خلاص.
   final ValueChanged<DownloadItem> onSubtitle;
+
+  /// تحويل الفيديو لصوت من شيت الأفعال.
+  final ValueChanged<DownloadItem>? onConvertAudio;
+
+  /// التعديل في الخزنة. الخزنة لسه من غير مواصفات، فالسطر بيقول كده.
+  final ValueChanged<DownloadItem>? onVault;
   final bool Function(DownloadItem item) canMoveUp;
   final bool Function(DownloadItem item) canMoveDown;
 
@@ -577,6 +586,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                           onMoveUp: widget.canMoveUp(item) ? () => widget.onMoveUp(item) : null,
                           onMoveDown: widget.canMoveDown(item) ? () => widget.onMoveDown(item) : null,
                           onDetails: () => _showDetails(item),
+                          onActions: () => _showActions(item),
                           // الملف على القرص هو الدليل، مش المسار: صف
                           // كان بيخفي الزرار ويقول «معاها» وملف مش موجود.
                           onSubtitle: !item.subtitleOnDisk &&
@@ -603,6 +613,40 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     );
   }
   /// شيت تفاصيل العنصر: الجودة والحجم والمكان، والإجراءات اللي تخصه.
+  /// شيت الأفعال: نفس ترتيب الصورة اللي المستخدم بعتها.
+  void _showActions(DownloadItem item) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: SafiColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) => DownloadActionsSheet(
+        item: item,
+        onVault: () => widget.onVault != null
+            ? widget.onVault!(item)
+            : _snack('الخزنة لسه مش متظبطة.'),
+        onConvertAudio: () => widget.onConvertAudio != null
+            ? widget.onConvertAudio!(item)
+            : _snack('تحويل الصوت مش متاح للعنصر ده.'),
+        onShare: item.phase == DownloadPhase.done
+            ? () => widget.onShare(item)
+            : null,
+        onDelete: item.phase == DownloadPhase.done ? () => _deleteFile(item) : null,
+        onExportPdf: widget.onExportPdf != null && item.subtitleOnDisk
+            ? () => widget.onExportPdf!(item)
+            : null,
+        onTranscript: (item.transcriptPath ?? '').isNotEmpty
+            ? () => widget.onOpenTranscript(item)
+            : null,
+        onSubtitle: !item.subtitleOnDisk && item.subtitleTracks.isNotEmpty
+            ? () => widget.onSubtitle(item)
+            : null,
+        onFolder: () => widget.onOpenFolder(item),
+      ),
+    );
+  }
+
   void _showDetails(DownloadItem item) {
     showModalBottomSheet<void>(
       context: context,

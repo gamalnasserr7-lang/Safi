@@ -9,6 +9,10 @@
     <external-files-path name="safi_movies" path="Movies/Safi/" />
     <external-files-path name="safi_music" path="Music/Safi/" />
     <files-path name="safi_internal" path="Safi/" />
+    <!-- الخزنة: ملف جوّه الخزنة لازم يتسلّم للتطبيق اللي المستخدم بيختاره
+         وقت «مشاركة». من غير السطر ده getUriForFile بيرمي، والمشاركة
+         بترجع «مفيش مسار» والملف موجود. -->
+    <files-path name="safi_vault" path="vault/" />
     <!-- الملفات اللي اتحفظت في التخزين المشترك (Movies/Safi، Music/Safi).
          الـMediaStore هو المسار الأساسي، وده احتياطي لما الصف مش موجود في
          الفهرس: من غيره getUriForFile بيرمي والزرار يبان ميت. -->

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import '../format_utils.dart';
@@ -28,6 +30,7 @@ class DownloadRow extends StatelessWidget {
     this.onMoveUp,
     this.onMoveDown,
     this.onDetails,
+    this.onActions,
     this.onSubtitle,
     this.onOverrideNetwork,
     this.onOpenSubtitle,
@@ -53,6 +56,10 @@ class DownloadRow extends StatelessWidget {
 
   /// فتح شيت التفاصيل: الضغط على اسم الملف بيفتحه.
   final VoidCallback? onDetails;
+
+  /// شيت الأفعال (الثلاث نقط): لما يبقى موجود، الزرار بيفتحه بدل القايمة
+  /// الصغيرة. الشيت بيوري صورة الفيديو وعنوانه ومصدره، وكل فعل بأيقونته.
+  final VoidCallback? onActions;
 
 
   /// جلب ترجمة لملف نزل خلاص. بيظهر بس لما يكون فيه لغات متاحة ولسه
@@ -337,11 +344,39 @@ class DownloadRow extends StatelessWidget {
     // الإظهار شغّال: السطر بيقول المرحلة، والزرار بيبطلها. الصف المنزّل
     // مالوش «إيقاف مؤقت»، فالإلغاء هو الإجراء الوحيد اللي ينفع هنا.
     final burning = item.postStage == PostStage.burn.name;
-    // الصورة المصغّرة: الرابط اللي اتحفظ مع العنصر وقت التنزيل. تحميلها
-    // شبكي ومش في سكة التنزيل: لو فشل، أو العنصر صوت، أيقونة النوع
-    // بترجع مكانها. مفيش مكان بيتوقف مستني صورة.
-    final String thumb =
-        item.isAudio ? '' : (item.thumbnailUrl ?? '').trim();
+    // الصورة المصغّرة بترتيب الأولوية:
+    //   ١) الملف اللي نزّل مع الفيديو واتحفظ على الجهاز: بيشتغل بعد إعادة
+    //      التشغيل ومن غير نت، ومفيش طلب شبكة لكل صف.
+    //   ٢) الرابط اللي اتحفظ مع العنصر وقت التنزيل (للصفوف القديمة).
+    //   ٣) أيقونة النوع زي الأول.
+    // مفيش مكان بيتوقف مستني صورة، وفشل الصورة مش فشل للصف.
+    final String localPath =
+        item.isAudio ? '' : (item.thumbPath ?? '').trim();
+    final File? localFile = localPath.isEmpty
+        ? null
+        : (File(localPath).existsSync() ? File(localPath) : null);
+    final String thumb = item.isAudio ? '' : (item.thumbnailUrl ?? '').trim();
+    Widget fallbackIcon() => Icon(
+          item.isAudio
+              ? Icons.graphic_eq_rounded
+              : Icons.play_circle_outline_rounded,
+          size: 20,
+          color: SafiColors.muted,
+        );
+    final Widget? picture = localFile != null
+        ? Image.file(
+            localFile,
+            fit: BoxFit.cover,
+            gaplessPlayback: true,
+            errorBuilder: (context, error, stack) => fallbackIcon(),
+          )
+        : (thumb.isEmpty
+            ? null
+            : Image.network(
+                thumb,
+                fit: BoxFit.cover,
+                errorBuilder: (context, error, stack) => fallbackIcon(),
+              ));
     final size = item.savedPath == null ? null : formatBytes(item.expectedBytes);
     // ترتيب السطر زي المرجع: الحجم الأول وبعده المدة، والجودة آخر حاجة.
     final meta = <String>[
@@ -372,24 +407,30 @@ class DownloadRow extends StatelessWidget {
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(color: SafiColors.edge, width: 0.8),
                 ),
-                child: thumb.isEmpty
-                    ? Icon(
-                        item.isAudio
-                            ? Icons.graphic_eq_rounded
-                            : Icons.play_circle_outline_rounded,
-                        size: 20,
-                        color: SafiColors.muted,
-                      )
-                    : Image.network(
-                        thumb,
-                        fit: BoxFit.cover,
-                        errorBuilder: (context, error, stack) => Icon(
-                          item.isAudio
-                              ? Icons.graphic_eq_rounded
-                              : Icons.play_circle_outline_rounded,
-                          size: 22,
-                          color: SafiColors.muted,
-                        ),
+                child: picture == null
+                    ? fallbackIcon()
+                    : Stack(
+                        fit: StackFit.expand,
+                        children: <Widget>[
+                          picture,
+                          // شارة التشغيل فوق الصورة زي يوتيوب: الصورة بتقول
+                          // إيه ده، والشارة بتقول إنه بيتشغّل هنا.
+                          if (!item.isAudio)
+                            Center(
+                              child: Container(
+                                padding: const EdgeInsets.all(2),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.45),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const Icon(
+                                  Icons.play_arrow_rounded,
+                                  size: 18,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
               ),
             ),
@@ -454,6 +495,13 @@ class DownloadRow extends StatelessWidget {
                       ],
                     ],
                   ),
+                  // جملة «تم» اللي فيها حاجة تتقال (الترجمة مادخلتش
+                  // الفيديو مثلًا): بتفضل على الصف بعد ما يخلص. السطر ده
+                  // كان اتشال في ترميم الصف، والرسالة بقت بتضيع.
+                  if ((item.message ?? '').isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    _noteLine(),
+                  ],
                 ],
               ),
             ),
@@ -471,18 +519,31 @@ class DownloadRow extends StatelessWidget {
               child: const Text('إلغاء', style: TextStyle(fontSize: 12)),
             )
           else
-          _RowOverflow(
-            hasTranscript: (item.transcriptPath ?? '').isNotEmpty,
-            canFetchSubtitle: onSubtitle != null &&
-                !item.subtitleOnDisk &&
-                item.subtitleTracks.isNotEmpty,
-            onSubtitle: onSubtitle,
-            onTranscript: onOpenTranscript,
-            onExportPdf: onExportPdf,
-            onShare: onShare,
-            onFolder: onOpenFolder,
-            onRemove: () => _confirmRemove(context),
-          ),
+          // الثلاث نقط: شيت الأفعال لما الشاشة تبعته، وإلا القايمة القديمة.
+          if (onActions != null)
+            IconButton(
+              key: const ValueKey<String>('row-overflow'),
+              tooltip: 'المزيد',
+              onPressed: onActions,
+              icon: const Icon(
+                Icons.more_vert_rounded,
+                size: 18,
+                color: SafiColors.muted,
+              ),
+            )
+          else
+            _RowOverflow(
+              hasTranscript: (item.transcriptPath ?? '').isNotEmpty,
+              canFetchSubtitle: onSubtitle != null &&
+                  !item.subtitleOnDisk &&
+                  item.subtitleTracks.isNotEmpty,
+              onSubtitle: onSubtitle,
+              onTranscript: onOpenTranscript,
+              onExportPdf: onExportPdf,
+              onShare: onShare,
+              onFolder: onOpenFolder,
+              onRemove: () => _confirmRemove(context),
+            ),
         ],
       ),
     );
@@ -781,18 +842,30 @@ class DownloadRow extends StatelessWidget {
                 const SizedBox(width: 2),
               ],
               if (!wide && hasPath) const Spacer(),
-              _RowOverflow(
-                hasTranscript: (item.transcriptPath ?? '').isNotEmpty,
-                canFetchSubtitle: onSubtitle != null &&
-                    !item.subtitleOnDisk &&
-                    item.subtitleTracks.isNotEmpty,
-                onSubtitle: onSubtitle,
-                onTranscript: onOpenTranscript,
-                onExportPdf: onExportPdf,
-                onShare: wide ? null : onShare,
-                onFolder: wide ? null : onOpenFolder,
-                onRemove: () => _confirmRemove(context),
-              ),
+              if (onActions != null)
+                IconButton(
+                  key: const ValueKey<String>('row-overflow'),
+                  tooltip: 'المزيد',
+                  onPressed: onActions,
+                  icon: const Icon(
+                    Icons.more_vert_rounded,
+                    size: 18,
+                    color: SafiColors.muted,
+                  ),
+                )
+              else
+                _RowOverflow(
+                  hasTranscript: (item.transcriptPath ?? '').isNotEmpty,
+                  canFetchSubtitle: onSubtitle != null &&
+                      !item.subtitleOnDisk &&
+                      item.subtitleTracks.isNotEmpty,
+                  onSubtitle: onSubtitle,
+                  onTranscript: onOpenTranscript,
+                  onExportPdf: onExportPdf,
+                  onShare: wide ? null : onShare,
+                  onFolder: wide ? null : onOpenFolder,
+                  onRemove: () => _confirmRemove(context),
+                ),
             ],
           );
         },

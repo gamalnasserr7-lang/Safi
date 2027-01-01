@@ -20,6 +20,8 @@ class SettingsScreen extends StatelessWidget {
     required this.onClipboardDetection,
     required this.onWifiOnly,
     this.onDownloadSettings,
+    this.onVault,
+    this.onSecuritySettings,
     required this.onDefaultQuality,
     required this.onClearHistory,
     required this.engine,
@@ -53,6 +55,12 @@ class SettingsScreen extends StatelessWidget {
 
   /// فتح شاشة «إعدادات التنزيل» (المسار، التزامن، السرعة، بيانات الهاتف).
   final VoidCallback? onDownloadSettings;
+
+  /// الخزنة: بيفتح كلمة المرور وبعدها مكتبة الخزنة.
+  final VoidCallback? onVault;
+
+  /// «إعدادات الأمان»: كلمة مرور الخزنة وتغييرها.
+  final VoidCallback? onSecuritySettings;
   final ValueChanged<String> onDefaultQuality;
   final VoidCallback onClearHistory;
   final EngineStatus? engine;
@@ -188,6 +196,18 @@ class SettingsScreen extends StatelessWidget {
                 label: 'إعدادات التنزيل',
                 value: 'المسار، التزامن، السرعة، بيانات الهاتف',
                 onTap: onDownloadSettings!,
+              ),
+            if (onVault != null)
+              _ValueRow(
+                label: 'الخزنة',
+                value: 'ملفات محمية بقفل الشاشة',
+                onTap: onVault!,
+              ),
+            if (onSecuritySettings != null)
+              _ValueRow(
+                label: 'إعدادات الأمان',
+                value: 'قفل الهاتف والبصمة',
+                onTap: onSecuritySettings!,
               ),
             _SwitchRow(
               label: 'كشف الروابط في الحافظة',

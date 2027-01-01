@@ -88,12 +88,14 @@ void main() {
     if (track.evaluate().isNotEmpty) {
       await tester.tap(track.first);
       await tester.pump(const Duration(milliseconds: 400));
+      // الصوت مالوش صورة تظهر فيها الترجمة، فاختيار «في المعرض» مابيظهرش
+      // خالص. الاختيار بقى بلوك واحد من اتنين بدل مفتاحين.
       expect(
-        find.byKey(const ValueKey<String>('subtitle-transcript-block')),
-        findsOneWidget,
+        find.byKey(const ValueKey<String>('subtitle-mode-burn')),
+        findsNothing,
       );
       expect(
-        find.byKey(const ValueKey<String>('subtitle-burn-block')),
+        find.byKey(const ValueKey<String>('subtitle-mode-side')),
         findsNothing,
       );
     }
@@ -109,7 +111,11 @@ void main() {
       await tester.tap(track.first);
       await tester.pump(const Duration(milliseconds: 400));
       expect(
-        find.byKey(const ValueKey<String>('subtitle-burn-block')),
+        find.byKey(const ValueKey<String>('subtitle-mode-burn')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('subtitle-mode-side')),
         findsOneWidget,
       );
     }

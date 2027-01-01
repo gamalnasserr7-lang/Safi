@@ -412,10 +412,47 @@ class InnerTube {
     return null;
   }
 
+  /// سبب آخر بحث رجع فاضي — بيتكتب في أثر التشغيل.
+  ///
+  /// من غير السطر ده، «البحث بطيء» مش معروف سببه: النداء السريع بيرجع null
+  /// في أي استثناء (شبكة، ٤٠٣، مهلة، رد مش مفهوم)، والتطبيق بيسكت وينتقل
+  /// للمحرك (بايثون) اللي بياخد ثواني. الحقل ده بيقول أي واحد حصل.
+  String lastSearchFailure = '-';
+
+  /// آخر محاولة بحث سقطت بمهلة (مش برد غلط ولا شبكة مرفوضة).
+  bool _lastSearchTimedOut = false;
+
   Future<InnerTubeSearch?> search(String query, {String? continuation}) async {
     final key = 'search:$query:${continuation ?? ''}';
     final hit = _cached(key);
     if (hit is InnerTubeSearch) return hit;
+    // نداء أول من غير visitor (أول بحث في جلسة جديدة مالوش visitor).
+    final first = await _searchOnce(query, continuation, key);
+    if (first != null) return first;
+    // محاولة تانية واحدة بـvisitorData قبل ما نسيب المكان للمحرك (بايثون).
+    //
+    // ده كان الفرق الكبير: البحث ماكانش بيجيب visitor خالص، ويوتيوب بيربط
+    // الجلسة بيه ويرد على النداء اللي من غيره برد مش مفهوم أو فاضي —
+    // فالتطبيق كان بيسكت وينتقل للمحرك البطيء في كل بحث من أول تشغيل.
+    // visitor موجود من رد ناجح قبل كده؟ بنستخدمه. مفيش؟ بنجيبه مرة واحدة.
+    // مهلة أول نداء معناها الشبكة نفسها بطيئة: إعادة المحاولة هتضيف
+    // ثواني على مستخدم مستني، فبنسيب المكان للمحرك على طول.
+    if (_lastSearchTimedOut) return null;
+    final visitor = await ensureVisitorData().timeout(
+      const Duration(seconds: 4),
+      onTimeout: () => null,
+    );
+    if (visitor == null || visitor.isEmpty) return null;
+    final second = await _searchOnce(query, continuation, key);
+    if (second != null) lastSearchFailure = '-';
+    return second;
+  }
+
+  Future<InnerTubeSearch?> _searchOnce(
+    String query,
+    String? continuation,
+    String key,
+  ) async {
     final body = jsonEncode(<String, Object?>{
       'context': _context('WEB', visitorData: _visitorData),
       'query': query,
@@ -423,6 +460,7 @@ class InnerTube {
       'params': 'EgIQAQ%3D%3D',
       if (continuation != null) 'continuation': continuation,
     });
+    _lastSearchTimedOut = false;
     try {
       final text = await _transport(InnerTubeCall(
         path: _searchPath,
@@ -440,10 +478,21 @@ class InnerTube {
           _visitorAt = DateTime.now();
         }
       }
-      if (parsed == null) return null;
+      if (parsed == null) {
+        lastSearchFailure = 'parse_null';
+        return null;
+      }
+      if (parsed.results.isEmpty) {
+        lastSearchFailure = 'empty';
+        return null;
+      }
+      lastSearchFailure = '-';
       _remember(key, parsed);
       return parsed;
-    } catch (_) {
+    } catch (error) {
+      final text = error.toString();
+      _lastSearchTimedOut = error is TimeoutException;
+      lastSearchFailure = text.length > 120 ? text.substring(0, 120) : text;
       return null;
     }
   }

@@ -30,6 +30,9 @@ class MainActivity : FlutterActivity() {
     private var pipChannel: MethodChannel? = null
     private var pip: PipController? = null
 
+    /// قفل الخزنة: قفل الشاشة أو البصمة عن طريق النظام.
+    private var vaultLock: VaultLock? = null
+
     /// مسار جاي مع فتح التطبيق (إشعار التحديث مثلًا) قبل ما Flutter يبقى جاهز.
     private var routeChannel: MethodChannel? = null
 
@@ -68,6 +71,13 @@ class MainActivity : FlutterActivity() {
         YtdlpPlugin(this, flutterEngine.dartExecutor.binaryMessenger).register()
         // قناة تحديث التطبيق: تنزيل الـAPK في خدمة أمامية بتقدّم حقيقي.
         UpdatePlugin(this, flutterEngine.dartExecutor.binaryMessenger).register()
+
+        // قفل الخزنة: قفل الشاشة أو البصمة، ومنع لقط الشاشة جوّه الخزنة.
+        val lock = VaultLock(this, flutterEngine.dartExecutor.binaryMessenger)
+        lock.register()
+        vaultLock = lock
+        // شاشة إذن التثبيت أو المثبّت نفسه: وقفة بسببنا، مش خروج.
+        InstallGate.externalLaunch = { lock.markExternal() }
 
         // قناة حذف الملفات: حذف حقيقي من الميديا ستور مش إزالة من القائمة.
         MethodChannel(
@@ -228,7 +238,15 @@ class MainActivity : FlutterActivity() {
     /// تحديث مستنية الإذن، التثبيت بيكمّل لوحده من غير ما يدوس تاني.
     override fun onResume() {
         super.onResume()
+        vaultLock?.onResume()
         InstallGate.resumeIfReady(this)
+    }
+
+    /// التطبيق راح للخلفية فعلاً: الخزنة تتقفل (إلا لو اللي حصل إن شاشة
+    /// نظام بنفتحها إحنا: قفل الشاشة، منتقي مجلد، شاشة تثبيت).
+    override fun onStop() {
+        vaultLock?.onStop()
+        super.onStop()
     }
 
     /// المستخدم دخل أو طلع من نافذة PiP: Flutter بيقرر يوقف ولا يكمّل.
@@ -323,6 +341,7 @@ class MainActivity : FlutterActivity() {
             return
         }
         pendingFolderResult = result
+        vaultLock?.markExternal()
         try {
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
                 addFlags(
@@ -371,6 +390,7 @@ class MainActivity : FlutterActivity() {
             return
         }
         pendingTextFolderResult = result
+        vaultLock?.markExternal()
         try {
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
                 addFlags(
@@ -387,6 +407,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (vaultLock?.onActivityResult(requestCode, resultCode) == true) return
         if (requestCode == folderRequestCode) {
             val result = pendingFolderResult
             pendingFolderResult = null

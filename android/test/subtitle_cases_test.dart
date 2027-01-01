@@ -90,6 +90,26 @@ Future<void> _close(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+
+/// العلامة «تلقائية» بقت عنصر منفصل جنب الاسم في نفس الصف، مش سلسلة واحدة
+/// («العربية · تلقائي»). المدقق ده بيجمع نصوص الصف اللي المستخدم شايفها
+/// ويقارنها بالجملة المتوقعة، فالتستات تفضل بتتكلم عن اللي على الشاشة.
+Finder trackLabel(String expected) => find.byElementPredicate((Element element) {
+      if (element.widget is! Row) return false;
+      final parts = <String>[];
+      var nestedRow = false;
+      void walk(Element child) {
+        final widget = child.widget;
+        // الصف الداخلي بس: صف القايمة اللي حواليه بيلمّ نفس النصوص.
+        if (widget is Row) nestedRow = true;
+        if (widget is Text && widget.data != null) parts.add(widget.data!);
+        child.visitChildren(walk);
+      }
+
+      element.visitChildren(walk);
+      return !nestedRow && parts.join(' ') == expected;
+    });
+
 void main() {
   testWidgets('فيديو مش يوتيوب: جملة «مفيش ترجمة متاحة»، مش «جرّب تاني»', (tester) async {
     await _openSheet(
@@ -166,8 +186,9 @@ void main() {
     );
     await _answer(tester);
 
-    expect(find.text('العربية · تلقائي'), findsOneWidget);
-    expect(find.text('العربية'), findsNothing);
+    expect(trackLabel('العربية · تلقائية'), findsOneWidget);
+    // الاسم بقى جوّه صف العلامة، مش صف لوحده: بيظهر مرة واحدة.
+    expect(find.text('العربية'), findsOneWidget);
   });
 
   testWidgets('نفس اللغة مرفوعة ومتلقائية: المرفوعة بس', (tester) async {
@@ -182,13 +203,15 @@ void main() {
     await _answer(tester);
 
     expect(find.text('العربية'), findsOneWidget);
-    expect(find.text('العربية · تلقائي'), findsNothing);
-    expect(find.text('الإنجليزية · تلقائي'), findsOneWidget);
+    expect(trackLabel('العربية · تلقائية'), findsNothing);
+    expect(trackLabel('الإنجليزية · تلقائية'), findsOneWidget);
   });
 
-  testWidgets('لغة من غير لينك مباشر بتفضل في القايمة', (tester) async {
-    // اللينك بقى للاحتياطي بس: التنزيل بيعمله المحرك بـ--sub-langs، فشيل
-    // اللغة لمجرد إن لينكها مش قابل للتحميل كان بيفضي القايمة كلها.
+  testWidgets('لغة من غير لينك مباشر مش بتتعرض في القايمة', (tester) async {
+    // القرار الحالي (subtitles.dart:875): القايمة فلتر عرض، والتركة اللي
+    // مالهاش لينك فعلي مش بتتعرض لأن الدوس عليها بيدّي ملف فاضي. المحرك
+    // لسه بينزّل اللغة بـ--sub-langs من المسار التاني، فاللغة مش ضايعة،
+    // بس مش معروضة كاختيار بيفشل.
     await _openSheet(
       tester,
       _media(const <SubtitleTrack>[
@@ -200,8 +223,8 @@ void main() {
     await _answer(tester);
 
     expect(find.text('الفرنسية'), findsOneWidget);
-    expect(find.text('العربية · تلقائي'), findsOneWidget);
-    expect(find.text('الإنجليزية · تلقائي'), findsOneWidget);
+    expect(find.text('العربية'), findsNothing);
+    expect(find.text('الإنجليزية'), findsNothing);
     expect(find.text('مفيش ترجمة في الفيديو ده.'), findsNothing);
   });
 
@@ -210,7 +233,7 @@ void main() {
     await _answer(tester);
 
     expect(find.text('مفيش ترجمة في الفيديو ده.'), findsOneWidget);
-    expect(find.textContaining('· تلقائي'), findsNothing);
+    expect(find.text('تلقائية'), findsNothing);
   });
 
   testWidgets('لسه بيدوّر: سطر جوّه الشيت، وبعد المهلة بيقول الحقيقة', (tester) async {
@@ -242,7 +265,7 @@ void main() {
     ]);
     await tester.pumpAndSettle();
 
-    expect(find.text('العربية · تلقائي'), findsOneWidget);
+    expect(trackLabel('العربية · تلقائية'), findsOneWidget);
     // البلوك قفل لوحده لما الإجابة وصلت.
     expect(find.text('استنى شوية… بندوّر على ترجمة ولا لا'), findsNothing);
     expect(find.text('مفيش ترجمة في الفيديو ده.'), findsNothing);
@@ -275,26 +298,26 @@ void main() {
     await _answer(tester);
 
     // المصغّرة: عربي وإنجليزي بس — مش ١٢ لغة زي الأول.
-    expect(find.text('العربية · تلقائي'), findsOneWidget);
+    expect(trackLabel('العربية · تلقائية'), findsOneWidget);
     expect(find.text('الإنجليزية'), findsOneWidget);
-    expect(find.text('Language 0 · تلقائي'), findsNothing);
-    expect(find.text('إظهار باقي الترجمات'), findsOneWidget);
+    expect(trackLabel('Language 0 · تلقائية'), findsNothing);
+    expect(find.text('المزيد'), findsOneWidget);
 
-    await tester.ensureVisible(find.text('إظهار باقي الترجمات'));
+    await tester.ensureVisible(find.text('المزيد'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('إظهار باقي الترجمات'));
+    await tester.tap(find.text('المزيد'));
     await tester.pumpAndSettle();
     // بعد الإظهار: الزرار بيتحول لإخفاء، والباقي بيظهر.
-    expect(find.text('إظهار باقي الترجمات'), findsNothing);
-    expect(find.text('إخفاء باقي الترجمات'), findsOneWidget);
-    expect(find.text('Language 0 · تلقائي'), findsOneWidget);
+    expect(find.text('المزيد'), findsNothing);
+    expect(find.text('أقل'), findsOneWidget);
+    expect(trackLabel('Language 0 · تلقائية'), findsOneWidget);
 
-    await tester.ensureVisible(find.text('إخفاء باقي الترجمات'));
+    await tester.ensureVisible(find.text('أقل'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('إخفاء باقي الترجمات'));
+    await tester.tap(find.text('أقل'));
     await tester.pumpAndSettle();
-    expect(find.text('إظهار باقي الترجمات'), findsOneWidget);
-    expect(find.text('Language 0 · تلقائي'), findsNothing);
+    expect(find.text('المزيد'), findsOneWidget);
+    expect(trackLabel('Language 0 · تلقائية'), findsNothing);
   });
 
   group('خدمة الترجمة أول طريقة', () {
@@ -318,7 +341,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('الإنجليزية'), findsNothing);
-      expect(find.text('الإنجليزية · تلقائي'), findsNothing);
+      expect(trackLabel('الإنجليزية · تلقائية'), findsNothing);
       // ولسه بيدوّر: المحرك ماردّش، فمفيش ادعاء إن فيه أو مفيش.
       expect(find.text('مفيش ترجمة في الفيديو ده.'), findsNothing);
       await _close(tester);

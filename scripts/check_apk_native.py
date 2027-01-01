@@ -340,12 +340,19 @@ def main() -> int:
     # ---- القافلة: بنبدأ من جذور libav جوه الحزمة وبنمشي DT_NEEDED حرفيًا.
     # الحلقة دي هي اللي بتمسك اسم مرقّم زي libexpat.so.1 مش موجود في الحزمة
     # (الموجود libexpat1.so)، من غير أي قايمة مكتوبة بالإيد.
+    # الجذور: الملفات اللي إحنا حضرناها بس. الـAAR بيشحن libffmpeg.so و
+    # libffprobe.so بأسمائها المرقّمة القديمة (libavformat.so.61...) وبيبقوا
+    # في الحزمة زي ما هما؛ التطبيق مابيشغّلهمش (بيشغّل libffmpeg_pp.so اللي
+    # إحنا صحّحنا أسماءه). فمطالباتهم للمكتبات بتتطبع للمعلومة، مش بتفشل
+    # البناء — وإلا كل run كان هيفشل على ملف مش مستخدم أصلًا.
     roots: list[str] = []
     for exact in ROOT_EXACT:
-        if exact in present:
+        if exact in present and exact in ours:
             roots.append(exact)
     for family in ROOT_FAMILIES:
-        matches = sorted(name for name in present if name.startswith(family))
+        matches = sorted(
+            name for name in present if name.startswith(family) and name in ours
+        )
         if not matches:
             problems.append("مفيش جذر " + family + "*.so في الحزمة")
         roots.extend(matches)
@@ -375,8 +382,18 @@ def main() -> int:
             hint = ""
             if needed.startswith("libz1"):
                 hint = " (المتوقع libz1.so من التحضير)"
-            problems.append(f"{current}: DT_NEEDED {needed} مش موجود في الحزمة{hint}")
+            message = f"{current}: DT_NEEDED {needed} مش موجود في الحزمة{hint}"
+            if current in ours:
+                problems.append(message)
+            else:
+                print("  للمعلومة: " + message)
     print(f"  القافلة: {len(seen)} مكتبة اتفتحت من {len(set(roots))} جذر")
+
+    # ---- التنفيذي اللي التطبيق بيشغّله فعلًا. libffmpeg.so بتاع الـAAR
+    # بيطلب أسماء مرقّمة (libavformat.so.61) مش موجودة في الحزمة، فلو النسخة
+    # المصحّحة (libffmpeg_pp.so) ناقصة، المسار بيرجع لنسخة مش هتشتغل.
+    if "libffmpeg_pp.so" in manifest_names and "libffmpeg_pp.so" not in present:
+        problems.append("libffmpeg_pp.so متحضّر ومش في الحزمة (التطبيق بيشغّله قبل libffmpeg.so)")
 
     # ---- البايتات: اسم موجود مش دليل إن اللي جوّه هو اللي اتبني. الـstrip
     # بيغيّر الحجم، فالمقارنة مع stripped_native_libs هي الدقيقة (بايت)،

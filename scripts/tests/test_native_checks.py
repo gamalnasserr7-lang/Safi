@@ -261,6 +261,52 @@ class CheckApkTests(unittest.TestCase):
         self.assertIn("extractNativeLibs=false", done.stdout)
 
 
+    def test_unpatched_aar_ffmpeg_is_informational(self) -> None:
+        # الـAAR بيشحن libffmpeg.so بأسماء مرقّمة قديمة، والتطبيق بيشغّل
+        # libffmpeg_pp.so بدله. مطالبات الملف القديم بتتطبع للمعلومة.
+        entries = self.base()
+        entries["libffmpeg_pp.so"] = elf64(
+            needed=("libavformat61.so", "libavcodec61.so"), soname=None
+        )
+        entries["libffmpeg.so"] = elf64(needed=("libavformat.so.61",), soname="libffmpeg.so")
+        apk = self.tmp / "app.apk"
+        make_apk(apk, entries)
+        stage = make_stage(self.tmp / "stage", {**entries, "libffmpeg.so": entries["libffmpeg.so"]})
+        # libffmpeg.so مش من التحضير في الواقع: بنشيله من manifest والقرص.
+        stage = make_stage(
+            self.tmp / "stage2",
+            {k: v for k, v in entries.items() if k != "libffmpeg.so"},
+        )
+        done = run_check(apk, stage)
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn("للمعلومة: libffmpeg.so: محتاج libavformat.so.61", done.stdout)
+
+    def test_missing_staged_av_library_fails(self) -> None:
+        entries = self.base()
+        entries["libffmpeg_pp.so"] = elf64(needed=("libavformat61.so",), soname=None)
+        entries.pop("libavformat61.so")
+        apk = self.tmp / "app.apk"
+        make_apk(apk, entries)
+        stage = make_stage(self.tmp / "stage", {**entries, "libavformat61.so": elf64(soname="libavformat61.so")})
+        done = run_check(apk, stage)
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("libavformat61.so", done.stdout)
+
+    def test_missing_patched_executable_fails(self) -> None:
+        # libffmpeg_pp.so متحضّر وموجود في manifest، ومش في الحزمة: التطبيق
+        # هيرجع لنسخة الـAAR اللي بتطلب أسماء مرقّمة مش موجودة.
+        entries = self.base()
+        apk = self.tmp / "app.apk"
+        make_apk(apk, entries)
+        stage = make_stage(
+            self.tmp / "stage",
+            {**entries, "libffmpeg_pp.so": elf64(soname=None)},
+        )
+        done = run_check(apk, stage)
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("libffmpeg_pp.so متحضّر ومش في الحزمة", done.stdout)
+
+
 class ZipalignTests(unittest.TestCase):
     def run_zip(self, text: str, code: int) -> subprocess.CompletedProcess[str]:
         with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as handle:

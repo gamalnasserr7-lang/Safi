@@ -251,7 +251,6 @@ String? _punycodeLabel(String input) {
   const int initialN = 128;
 
   final output = <int>[];
-  var index = 0;
   var rest = input;
   final delimiter = rest.lastIndexOf('-');
   if (delimiter > 0) {

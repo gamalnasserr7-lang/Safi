@@ -43,6 +43,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from stage_ffmpeg_jnilibs import (  # noqa: E402
     SYSTEM_LIBS,
+    elf_search_paths,
     _dynamic_symbols,
     elf_layout_problems,
     elf_min_load_align,
@@ -336,6 +337,17 @@ def main() -> int:
     }
     for problem in search_path_problems(ours_blobs):
         problems.append(problem)
+    # RUNPATH لازم يكون $ORIGIN: المكتبات جاية من بناء Termux ومسارها
+    # /data/data/com.termux/files/usr/lib مش موجود على أي موبايل، واللينكر
+    # بيحترم RUNPATH من الملف نفسه (بخلاف LD_LIBRARY_PATH في عمليات exec).
+    # أي مسار تاني متبقّي معناه إن التنفيذي هيفشل بـ"library not found".
+    for name, blob in sorted(ours_blobs.items()):
+        for tag, paths in elf_search_paths(blob).items():
+            for path in paths:
+                if path.strip() != "$ORIGIN":
+                    problems.append(
+                        f"{name}: مسار بحث مش $ORIGIN (tag {tag}): {path}"
+                    )
 
     # ---- القافلة: بنبدأ من جذور libav جوه الحزمة وبنمشي DT_NEEDED حرفيًا.
     # الحلقة دي هي اللي بتمسك اسم مرقّم زي libexpat.so.1 مش موجود في الحزمة

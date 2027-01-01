@@ -73,8 +73,9 @@ class PlayTarget {
 class PlayerSeekPrefs {
   PlayerSeekPrefs._();
 
-  /// ثواني القفزة، ٠ = مقفولة.
-  static int seconds = 0;
+  /// ثواني القفزة، ٠ = مقفولة. الافتراضي ١٠ ثواني زي المشغّلات التانية،
+  /// والمستخدم يقدر يغيّرها من جوّه المشغّل.
+  static int seconds = 10;
 
   /// بيتنادى لما المستخدم يغيّر الرقم من جوّه المشغّل، عشان يتحفظ.
   static ValueChanged<int>? onChanged;
@@ -181,7 +182,9 @@ class _PlayerScreenState extends State<PlayerScreen>
   VolumeState _volume = const VolumeState();
   // الافتراضي «معتدل»: مش بيملأ الشاشة ويقص نص الصورة، ومش بيسيب أشرطة
   // كبيرة. تفصيله في VideoFit.moderate.
-  VideoFit _fit = VideoFit.moderate;
+  // الافتراضي بقى «ملء»: الصورة بتاخد المساحة كلها لحد شريط التحكم،
+  // والاحتوء (اللي بيسيب سواد فوق وتحت) بقى اختيار المستخدم.
+  VideoFit _fit = VideoFit.cover;
   String? _error;
   bool _ready = false;
   // المشغّل بيشتغل من الشبكة: لما الاتصال يتقطع بنعرض «بنستنى النت» وبنجرّب
@@ -1372,9 +1375,15 @@ class PlayerView extends StatelessWidget {
         alwaysOnTop: caption,
         child: Stack(
           children: [
+          // الفيديو بيملا المساحة كلها لحد شريط التحكم. قبل كده كان في
+          // Center بحجم الصورة الطبيعية، فكان بيطلع شريط صغير في نص الشاشة
+          // وسواد فوق وتحت، والترجمة المحروقة في الصورة كانت بتتكسر على
+          // حافته.
+          if (video != null)
+            Positioned.fill(child: video!)
+          else
           Center(
               child:
-                  video ??
                   (error != null
                       ? Padding(
                           padding: const EdgeInsets.all(24),
@@ -1399,24 +1408,35 @@ class PlayerView extends StatelessWidget {
                       : _loadingState()),
             ),
             if (buffering && ready)
-              // مؤشر الانتظار فوق الفيديو: الحركة الدهبية نفسها اللي في باقي
-              // التطبيق، والنص بيقول إننا مستنيين الشبكة مش بنجهّز تنزيل.
-              Positioned.fill(
+              // مؤشر الانتظار شارة صغيرة فوق الصورة، مش طبقة سوداء تغطيها:
+              // المستخدم طلب إن الفيديو يفضل باين وهو مستني الشبكة. الشارة
+              // بتقعد تحت الهيدر على طول، ومابتاخدش لمس.
+              Positioned(
+                top: 64,
+                left: 0,
+                right: 0,
                 child: IgnorePointer(
-                  child: ColoredBox(
-                    color: const Color(0x66000000),
-                    child: Center(
-                      child: Column(
+                  child: Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.55),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: <Widget>[
-                          const BusyEmoji(size: 34),
-                          const SizedBox(height: 8),
+                          const BusyEmoji(size: 16),
+                          const SizedBox(width: 6),
                           Text(
                             stalled
                                 ? 'النت قطع، بنحاول نرجّع الفيديو…'
                                 : 'بنستنى النت…',
                             style: const TextStyle(
-                              fontSize: 12,
+                              fontSize: 11,
                               fontWeight: FontWeight.w700,
                               color: SafiColors.text,
                             ),

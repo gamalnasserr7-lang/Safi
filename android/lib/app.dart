@@ -43,6 +43,7 @@ import 'services/storage_service.dart';
 import 'services/cancel_token.dart';
 import 'services/storage_guard.dart';
 import 'services/subtitle_cooldown.dart';
+import 'services/subtitle_export.dart';
 import 'services/subtitles.dart';
 import 'services/transcript.dart';
 import 'services/title_clean.dart';
@@ -62,6 +63,7 @@ import 'services/ytdlp_service.dart';
 import 'services/youtube_links.dart';
 import 'theme/app_theme.dart';
 import 'widgets/format_sheet.dart';
+import 'widgets/subtitle_label.dart';
 import 'widgets/playlist_sheet.dart';
 
 class SafiApp extends StatelessWidget {
@@ -702,7 +704,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         // لو في ترجمة مختارة، الكيوات هتتزح على وقت البداية المطلوب، فالنسخ
         // اللي بيبدأ من keyframe قبله كان بيخلّي الترجمة بدري ثانية أو اتنين.
         // القص الدقيق بيشيل الفرق من أصله.
-        accurate: item.subtitle != null,
+        // القص الدقيق مطلوب بس لما يكون فيه ملف ترجمة فعلًا هيتحرق. لو
+        // الترجمة اتطلبت وفشلت (saved=0)، مفيش حاجة تتحرق، والنسخ بلا
+        // إعادة ترميز أسرع وأدق.
+        accurate: item.subtitle != null && item.subtitleOnDisk,
       );
       if (result == null) {
         err = 'no_result';
@@ -742,11 +747,56 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       item.trimDoneInPost = true;
       setState(() => item.savedPath = newPath);
       _persistHistory();
+      // المدة بعد القص هي مدة المقطع. الرقم القديم كان بيفضل مدة الفيديو
+      // الكامل، فالصف بيقول رقم مش بتاعه.
+      unawaited(_service.fileDurationSeconds(newPath).then((seconds) {
+        if (seconds != null && seconds > 0 && mounted) {
+          setState(() => item.durationSeconds = seconds);
+          _persistHistory();
+        }
+      }));
       return;
     }
     setState(() {});
     // القص فشل: الملف الكامل موجود، فمابنضيّعوش. بنقولها في سطر واحد.
     _snack('القص ماحصلش، والفيديو نزل كامل.');
+  }
+
+  /// حفظ الترجمة كملف PDF في التنزيلات.
+  ///
+  /// المصدر ملف الترجمة المحفوظ مع العنصر. لو مفيش ملف، مفيش محاولة ومفيش
+  /// رسالة عامة: السطر بيقول إن مفيش ترجمة محفوظة. النص العادي مش ملف:
+  /// بيتقري ويتنسخ من شاشة النص والترجمة.
+  Future<void> _exportSubtitlePdf(DownloadItem item) async {
+    final path = item.subtitlePath;
+    if (path == null || !File(path).existsSync()) {
+      _snack('لا توجد ترجمة محفوظة مع هذا الفيديو.');
+      return;
+    }
+    final List<Cue> cues;
+    try {
+      cues = parseCues(await File(path).readAsString());
+    } catch (_) {
+      _snack('تعذّر قراءة ملف الترجمة.');
+      return;
+    }
+    final result = await exportSubtitleDocument(
+      title: displayTitle(item.title),
+      cues: cues,
+      meta: exportMetaLines(
+        duration: (item.durationSeconds ?? 0) > 0
+            ? formatDuration(item.durationSeconds!)
+            : null,
+        language: item.subtitleLanguage,
+        url: item.url,
+      ),
+    );
+    if (!mounted) return;
+    if (!result.ok) {
+      _snack('تعذّر حفظ الملف.');
+      return;
+    }
+    _snack('تم حفظ ملف PDF في: الملفات ← التنزيلات ← صافي بي دي اف');
   }
 
   /// كيوات الترجمة مضبوطة على المقطع: المقطع بيبدأ من ٠.
@@ -1665,6 +1715,12 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     final startIndex = batch.indexWhere((entry) => entry.url == item.url);
     _playerOpenCount += 1;
     try {
+      // شاشة التمويه مابتحبسش المشغّل: لو المستخدم داس تشغيل، الشاشة
+      // بتتقفل والمشغّل بيظهر على طول. النص والزرار زي ما هما، اللي اتغيّر
+      // بس إن المشغّل مابيستناش.
+      if (_veilVisible && mounted) {
+        setState(() => _veilVisible = false);
+      }
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => PlayerScreen(
@@ -2066,7 +2122,13 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     String trackCode = '',
   }) async {
     // كولداون شغّال على نفس الهوست واللغة: مفيش طلب خالص.
-    final cooldownKey = SubtitleCooldown.keyFor(url: url, trackCode: trackCode);
+    // الكولداون على الطلبات المترجَمة بس: 429 على (ar-en-GB) مش معناه إن
+    // المسار الأصلي (en) مقفول. ده اللي كان بيقفل en وهو شغّال.
+    final cooldownKey = SubtitleCooldown.keyFor(
+      url: url,
+      trackCode: trackCode,
+      translated: url.contains('tlang='),
+    );
     final left = _subtitleCooldown.secondsLeft(cooldownKey, DateTime.now());
     if (left > 0) {
       diag?['err'] = 'cooldown';
@@ -2083,12 +2145,28 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       if (visitor != null && visitor.isNotEmpty) {
         request.headers.set('X-Goog-Visitor-Id', visitor);
       }
-      final response = await request.close().timeout(
+      var response = await request.close().timeout(
         const Duration(seconds: 8),
       );
       diag?['http'] = response.statusCode;
+      // 429 مش «مفيش ترجمة»: يوتيوب بيهدّي الطلبات المتكررة ويرجّع الرابط
+      // شغّال بعد لحظة. محاولة تانية بعد وقفة قصيرة بتنجح غالبًا، والقفل
+      // الطويل بعد أول 429 كان بيمنع أي محاولة تانية خالص.
       if (response.statusCode == 429) {
-        // المصدر بيرفض مؤقتًا: بنقفل المفتاح ده لشوية بدل ما نضرب تاني.
+        await response.drain<void>();
+        await Future<void>.delayed(const Duration(milliseconds: 1500));
+        final retry = await client.getUrl(Uri.parse(url));
+        retry.headers.set(HttpHeaders.acceptLanguageHeader, 'ar,en;q=0.8');
+        final visitorAgain = _innerTube.visitorData;
+        if (visitorAgain != null && visitorAgain.isNotEmpty) {
+          retry.headers.set('X-Goog-Visitor-Id', visitorAgain);
+        }
+        response = await retry.close().timeout(const Duration(seconds: 8));
+        diag?['http'] = response.statusCode;
+        diag?['retry'] = 1;
+      }
+      if (response.statusCode == 429) {
+        // لسه بيرفض: قفل قصير بس (٤٥ ثانية)، والتصاعد بعده لو اتكرر.
         diag?['err'] = '429';
         diag?['cooldown'] = _subtitleCooldown.register429(
           cooldownKey,
@@ -2121,10 +2199,12 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     required Map<String, Object?> diag,
     required String? dest,
     required bool saved,
+    String caller = 'sidecar',
   }) {
     PlayTrace.instance.log(
       'SAFI_SUBTITLE_SAVE',
       fields: <String, String>{
+        'caller': caller,
         'track': (track.translateTo ?? track.code),
         'url': url == null ? 'missing' : 'present',
         'fmt': 'vtt',
@@ -2167,6 +2247,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         diag: diag,
         dest: item.subtitlePath,
         saved: saved,
+        caller: 'sidecar',
       );
       if (saved) return true;
       if (refreshed) break;
@@ -2603,8 +2684,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// ترجمة لملف نزل خلاص: بنعرض اللغات اللي كانت متاحة وقت التنزيل،
   /// والمختارة بتتحفظ جنب الفيديو بنفس مسار التنزيل.
   Future<void> _pickSubtitleFor(DownloadItem item) async {
-    final tracks = item.subtitleTracks;
-    if (tracks.isEmpty || item.subtitlePath != null) return;
+    final tracks = pickerSubtitleTracks(item.subtitleTracks);
+    if (item.subtitlePath != null) return;
     final picked = await showModalBottomSheet<SubtitleTrack>(
       context: context,
       backgroundColor: SafiColors.surface,
@@ -2623,6 +2704,17 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
                 child: Text('اختار الترجمة', style: SafiText.section),
               ),
             ),
+            if (tracks.isEmpty)
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 6, 16, 18),
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    'لا توجد ترجمة متاحة لهذا الفيديو.',
+                    style: SafiText.meta,
+                  ),
+                ),
+              ),
             for (final track in tracks)
               InkWell(
                 onTap: () => Navigator.of(sheetContext).pop(track),
@@ -2640,8 +2732,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
                       ),
                       const SizedBox(width: 9),
                       Expanded(
-                        child: Text(
-                          track.label,
+                        child: SubtitleTrackLabel(
+                          track: track,
                           style: const TextStyle(
                             fontSize: 13,
                             color: SafiColors.text,
@@ -3115,6 +3207,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
           trimByEngine: false,
           extras: effectiveExtras,
           subtitle: subtitle,
+          thumbnailUrl: item.thumbnailUrl.isEmpty ? null : item.thumbnailUrl,
           hardSubtitle: hardSubtitle && subtitle != null,
           saveTranscript: transcript && subtitle != null,
           videoId: youtubeVideoId(item.url),
@@ -3701,10 +3794,17 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       if (cues.isEmpty) return null;
       final language = item.subtitleLanguage;
       final isArabic = language == 'عربي';
+      // نفس النص المنضّف اللي بيتحفظ في الـPDF: فقرات متصلة من غير تكرار
+      // الكيوات المتزحلقة، مش سطور التوقيت الخام.
+      final prose = <Cue>[
+        for (final paragraph in narrativeParagraphs(cues))
+          Cue(start: Duration.zero, end: Duration.zero, text: paragraph),
+      ];
+      final body = prose.isEmpty ? cues : prose;
       return Transcript(
         title: item.title,
-        arabic: isArabic ? cues : const <Cue>[],
-        original: isArabic ? const <Cue>[] : cues,
+        arabic: isArabic ? body : const <Cue>[],
+        original: isArabic ? const <Cue>[] : body,
         originalLabel: language,
       );
     } catch (_) {
@@ -3715,7 +3815,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// الإظهار ماحصلش: الفيديو نزل بترجمة ملف لوحدها. بنقولها في سطر واحد بدل
   /// ما نسيب فيديو من غير ترجمة ومن غير تفسير.
   void _burnFellBack(DownloadItem item) {
-    const sentence = 'الترجمة مادخلتش في الفيديو: نزل بملف ترجمة جنبه، ومش هتبان في معرض الصور.';
+    const sentence = 'تعذّر تحميل الترجمة الآن — تم حفظ الفيديو بدونها.';
     if (!mounted) return;
     setState(() {
       item.message = sentence;
@@ -4567,6 +4667,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       extras: effectiveExtras,
       subtitle: subtitle,
       subtitleTracks: media.subtitles,
+      thumbnailUrl: media.thumbnailUrl,
       // الترجمة جوّه الفيديو محتاجة معرّف الفيديو لو حصلت إعادة محاولة.
       videoId: youtubeVideoId(_lastUrl),
       clientSet: media.clientSet,
@@ -5282,6 +5383,23 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// إلغاء تنزيل شغّال: الحالة بتتغيّر في الواجهة فورًا، وبعدها بنبلغ المحرك.
   /// لو المحرك رفض (العملية خلصت قبل الضغط) الحالة بتفضل «ملغي» ومفيش كراش.
   Future<void> _cancelDownload(DownloadItem item) async {
+    // الإظهار شغل المحرك بعد ما التنزيل خلص: الصف مش «شغّال» بس الشغل
+    // مستمر، فالإلغاء لازم يوصل للمحرك مش للطابور.
+    if (item.postStage == PostStage.burn.name) {
+      try {
+        await _service.cancelBurn();
+      } catch (_) {
+        // المحرك مش شغّال أصلًا: مفيش حاجة تتلغي.
+      }
+      if (!mounted) return;
+      setState(() {
+        item.postStage = '';
+        item.postPercent = 0;
+      });
+      _persistHistory();
+      _snack('اتلغى إظهار الترجمة، والفيديو نزل بملف ترجمة جنبه.');
+      return;
+    }
     if (!item.isActive) return;
     _fastCancelled.add(item.id);
     _tokenFor(item.id).cancel();
@@ -5677,6 +5795,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
           onOpenSubtitle: _openSubtitleFile,
           onOverrideNetwork: _overrideMobileFor,
           onOpenTranscript: (item) => unawaited(_openTranscript(item)),
+          onExportPdf: (item) => unawaited(_exportSubtitlePdf(item)),
           onShare: _shareItem,
           onOpenFolder: _openFolder,
           onPause: _pauseDownload,

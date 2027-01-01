@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
@@ -385,6 +386,8 @@ class YtdlpPlugin(
             "readTextFile" -> readTextFile(call, result)
             "burnSubtitles" -> burnSubtitles(call, result)
             "trimVideo" -> trimVideo(call, result)
+            // حفظ النص والترجمة كملف في Download/«صافي بي دي اف».
+            "exportSubtitle" -> exportSubtitle(call, result)
             // مدة ملف على القرص: القص بعد التنزيل بيتأكد بيها إن المقطع
             // اتقص فعلًا، مش بيفترض إن المحرك نفّذ الأقسام.
             "fileDurationSeconds" -> {
@@ -2689,6 +2692,19 @@ class YtdlpPlugin(
                     result.success(mapOf("ok" to "0", "err" to "publish_failed", "path" to ""))
                     return@execute
                 }
+                // نداء اختياري: بعض تطبيقات الملفات بتقرا الفهرس القديم لحد
+                // ما المسح يمشي، فالمقطع المقصوص يفضل مستخبي دقايق.
+                try {
+                    val scanPath = if (published.startsWith("content://")) {
+                        Uri.parse(published).path ?: ""
+                    } else {
+                        published
+                    }
+                    if (scanPath.isNotEmpty()) {
+                        MediaScannerConnection.scanFile(context, arrayOf(scanPath), null, null)
+                    }
+                } catch (_: Throwable) {
+                }
                 result.success(mapOf("ok" to "1", "err" to "-", "path" to published))
             } catch (t: Throwable) {
                 result.success(
@@ -2746,6 +2762,44 @@ class YtdlpPlugin(
     /// الطريقة: نسخ بلا إعادة ترميز الأول (سريع، والجودة زي ما هي). لو النسخ
     /// فشل أو طلع ملف مقطوع/مدته غلط، إعادة ترميز دقيقة. و`-avoid_negative_ts
     /// make_zero` عشان الملف مايبدأش بطوابع سالبة بعد `-ss`.
+    /// حفظ نص الترجمة وترجمتها: PDF منسّق أو نص عادي، في مجلد «صافي بي دي اف».
+    private fun exportSubtitle(call: MethodCall, result: MethodChannel.Result) {
+        val title = call.argument<String>("title") ?: ""
+        val meta = call.argument<List<String>>("meta") ?: emptyList()
+        val paragraphs = call.argument<List<String>>("paragraphs") ?: emptyList()
+        if (paragraphs.isEmpty()) {
+            result.success(mapOf("ok" to "0", "err" to "empty"))
+            return
+        }
+        val saved = try {
+            SubtitleExport.save(
+                context,
+                SubtitleExport.Request(
+                    title = title,
+                    meta = meta,
+                    paragraphs = paragraphs,
+                ),
+            )
+        } catch (t: Throwable) {
+            null
+        }
+        PlayTraceNative.mark(
+            "SUBTITLE_EXPORT",
+            mapOf(
+                "paragraphs" to paragraphs.size.toString(),
+                "saved" to (if (saved == null) "0" else "1"),
+                "name" to (saved ?: "-").take(80),
+            ),
+        )
+        result.success(
+            mapOf(
+                "ok" to (if (saved == null) "0" else "1"),
+                "name" to (saved ?: ""),
+                "folder" to "التنزيلات/صافي بي دي اف",
+            ),
+        )
+    }
+
     private fun trimVideo(call: MethodCall, result: MethodChannel.Result) {
         val videoPath = call.argument<String>("videoPath") ?: ""
         val start = (call.argument<Int>("startSeconds") ?: -1)
@@ -3126,11 +3180,19 @@ class YtdlpPlugin(
                 ass.writeText(assText, Charsets.UTF_8)
                 // fontconfig على أندرويد مفيش عنده fonts.conf أصلاً، فlibass
                 // بيفشل بـ"Cannot load default config file" أو بيرسم مربعات.
+                // مسار فيه & أو < بيكسر الـXML، والملف كله بيبقى غير صالح
+                // وساعتها libass بيرجع لمربعات.
+                fun xmlEscape(value: String): String = value
+                    .replace("&", "&amp;")
+                    .replace("<", "&lt;")
+                    .replace(">", "&gt;")
                 val fontsConf = File(work, "fonts.conf")
                 fontsConf.writeText(
                     "<?xml version=\"1.0\"?>\n" +
-                        "<fontconfig><dir>" + work.absolutePath + "</dir>" +
-                        "<cachedir>" + File(work, "cache").absolutePath + "</cachedir>" +
+                        "<fontconfig>" +
+                        "<dir>" + xmlEscape(work.absolutePath) + "</dir>" +
+                        "<dir>/system/fonts</dir>" +
+                        "<cachedir>" + xmlEscape(File(work, "cache").absolutePath) + "</cachedir>" +
                         "</fontconfig>\n",
                     Charsets.UTF_8,
                 )
@@ -3143,6 +3205,27 @@ class YtdlpPlugin(
                     done(false, "font_missing", t.message ?: "-")
                     return@execute
                 }
+                // مش كل روم فيها عيلة الخط العربي بنفس الاسم. بنسجّل اللي
+                // اتلاقى فعلًا: الملف المرفق، وأقرب خط عربي على الجهاز،
+                // واللي force_style بيعتمد عليه.
+                val systemArabic = try {
+                    File("/system/fonts").listFiles()?.firstOrNull { candidate ->
+                        val name = candidate.name.lowercase()
+                        name.contains("arabic") || name.contains("naskh")
+                    }?.absolutePath ?: "-"
+                } catch (_: Throwable) {
+                    "-"
+                }
+                val fontOk = font.length() > 1024L
+                PlayTraceNative.mark(
+                    "BURN_FONT",
+                    mapOf(
+                        "bundled" to font.absolutePath,
+                        "bytes" to font.length().toString(),
+                        "system" to systemArabic,
+                        "used" to (if (fontOk) "bundled" else "system"),
+                    ),
+                )
                 val ffmpeg = ffmpegBinary()
                 if (ffmpeg == null) {
                     done(false, "no_ffmpeg", "-")
@@ -3155,8 +3238,13 @@ class YtdlpPlugin(
                 // python المشتركة) ماكانوش على المسار خالص.
                 val libPath = ffmpegLibraryPath()
                 // الفلتر واحد للاتنين: مسار ass ومجلد الخطوط كاملين.
+                // force_style بتثبّت عيلة الخط العربي بالاسم اللي جوه الملف
+                // اللي اتنسخ فوق. من غيرها libass بياخد خط النظام، والخط
+                // الافتراضي على أندرويد مالوش عربي في بعض الإصدارات.
                 val filterArg =
-                    "ass=" + filterPath(ass) + ":fontsdir=" + filterPath(work)
+                    "ass=" + filterPath(ass) +
+                        ":fontsdir=" + filterPath(work) +
+                        ":force_style='FontName=Noto Sans Arabic'"
 
                 fun burnArgs(encoder: String): List<String> {
                     val head = mutableListOf(
@@ -3166,7 +3254,9 @@ class YtdlpPlugin(
                         "-c:v", encoder,
                     )
                     if (encoder == "libx264") {
-                        head.addAll(listOf("-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"))
+                        // أسرع بريسيت مع جودة مقبولة: الحرق على الموبايل
+                        // إعادة ترميز كاملة، والوقت هو اللي المستخدم بيشوفه.
+                        head.addAll(listOf("-preset", "superfast", "-crf", "24", "-pix_fmt", "yuv420p"))
                     } else {
                         // mediacodec مابيعرفش crf ولا preset: بياخد معدل بت
                         // صريح. الرقم بيتسجل في BURN_ENC عشان يبقى معروف.
@@ -3288,7 +3378,18 @@ class YtdlpPlugin(
                     val renamed = renameRow(newUri, File(videoPath).name)
                     if (!renamed.isNullOrEmpty()) finalVideo = File(renamed)
                 }
-                done(true, "-", finalVideo.name, finalVideo.absolutePath)
+                // المدد الفعلية بتتبعت في TRIM_RESULT: من غيرها التقرير
+                // بيقول dur_in=- dur_out=- ومستحيل نتأكد إن النسخ أو
+                // الترميز طلع بالطول المطلوب.
+                done(
+                    true,
+                    "-",
+                    finalVideo.name,
+                    finalVideo.absolutePath,
+                    mode = mode,
+                    durIn = durIn ?: -1,
+                    durOut = durOut ?: -1,
+                )
             } catch (t: Throwable) {
                 done(false, "exception", describeThrowable(t))
             } finally {
@@ -5995,6 +6096,16 @@ class YtdlpPlugin(
         for (name in listOf("libpython.so", "libpython.zip.so", "libffmpeg.so", "libffmpeg.zip.so", "libqjs.so")) {
             val file = File(bin, name)
             append(name).append(": exists=").append(file.exists()).append(" size=").append(file.length()).append("\n")
+        }
+        // اللي في lib/arm64 هو اللي اللينكر بيشوفه وقت تنفيذ ffmpeg. التقرير
+        // كان بيوري packages/ffmpeg/usr/lib بس، فالمشكلة كانت مخفية.
+        val nativeSo = bin.listFiles { file -> file.isFile && file.name.endsWith(".so") }
+            ?.sortedBy { it.name } ?: emptyList()
+        append("nativeLibraryDir so count: ").append(nativeSo.size).append("\n")
+        for (name in listOf("libavdevice61.so", "libwebp.so", "libwebpmux.so", "libsharpyuv.so", "libc++_shared.so")) {
+            val file = File(bin, name)
+            append("nativeLibraryDir ").append(name).append(": exists=").append(file.exists())
+                .append(" size=").append(file.length()).append("\n")
         }
         val packages = File(File(context.noBackupFilesDir, "youtubedl-android"), "packages")
         val ffmpegDir = File(packages, "ffmpeg")

@@ -72,7 +72,12 @@ Future<void> _open(WidgetTester tester) async {
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(const SafiApp());
-  await tester.pumpAndSettle();
+  // إطارات محدودة بدل pumpAndSettle: الاختبار اللي قبله بيسيب تايمر شغّال
+  // (طلب تجهيز معلّق)، والشجرة الجديدة فيها حركة مش بتخلص، فـpumpAndSettle
+  // كان بيستنى للأبد وبيعلّق الملف كله.
+  for (var i = 0; i < 4; i++) {
+    await tester.pump(const Duration(milliseconds: 300));
+  }
   await tester.tap(find.text('يلا نبدأ'));
   await tester.pump();
 }
@@ -81,7 +86,12 @@ Future<void> _search(WidgetTester tester) async {
   await tester.enterText(find.byType(TextField).hitTestable().first, 'قهوة');
   await tester.pump();
   await tester.tap(find.byIcon(Icons.arrow_back_rounded).hitTestable());
-  await tester.pumpAndSettle();
+  // pumpAndSettle هنا كان بيعلّق لما الاختبار اللي قبله بيسيب تايمر شغّال
+  // (اختبار التجهيز المعلّق): الشجرة فيها حركة مش بتخلص، فـpumpAndSettle
+  // بيفضل يستنى للأبد. إطارات محدودة بتعمل نفس الشغل من غير انتظار مفتوح.
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 600));
+  await tester.pump(const Duration(milliseconds: 600));
 }
 
 void main() {
@@ -140,11 +150,16 @@ void main() {
     // وشيت الجودة مش موجود خالص.
     expect(find.textContaining('شاهد دلوقتي'), findsNothing);
 
-    // بنقفل الطلب بخطأ عشان نسيبهوش معلّق: مفيش تايمر مهلة بيفضل شغّال
-    // بعد الاختبار.
-    pending.completeError(PlatformException(code: 'ENGINE', message: 'مفيش نت.'));
+    // بنقفل الطلب بقيمة عشان نسيبهوش معلّق: مفيش تايمر مهلة بيفضل شغّال
+    // بعد الاختبار. القيمة مش خطأ عن قصد: الخطأ على Completer محدش مستنيه
+    // (الشاشة اتقفلت) بيطلع خطأ غير متعامل، وهو اللي كان بيكسر قناة
+    // الاختبار وبيعلّق الملف كله.
+    pending.complete(<String, Object?>{'ok': false});
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
+    // شجرة فاضية في الآخر: أي تايمر أو اشتراك لسه شغّال بيتقفل هنا، فمايتسربش
+    // للاختبار اللي بعده.
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('الرجوع من المشغّل وهو بيجهّز بيلغي الفحص', (tester) async {
@@ -173,9 +188,10 @@ void main() {
     expect(calls.where((call) => call.method == 'cancelProbe'), isNotEmpty);
     expect(find.textContaining('بنجهّز الفيديو'), findsNothing);
 
-    pending.completeError(PlatformException(code: 'ENGINE', message: 'مفيش نت.'));
+    pending.complete(<String, Object?>{'ok': false});
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('زرار التنزيل بيفتح شيت الجودة زي ما كان', (tester) async {

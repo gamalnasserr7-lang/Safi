@@ -806,3 +806,113 @@ Future<List<Cue>?> readLocalCues(String path) async {
     return null;
   }
 }
+
+/// أسماء اللغات اللي تتعرض في الاختيار: اسم مفهوم، مش كود مركّب زي ar-en-GB.
+const Map<String, String> subtitleLanguageNames = <String, String>{
+  'ar': 'العربية',
+  'en': 'English',
+  'fr': 'Français',
+  'es': 'Español',
+  'de': 'Deutsch',
+  'tr': 'Türkçe',
+  'ru': 'Русский',
+  'ur': 'اردو',
+  'hi': 'हिन्दी',
+  'id': 'Indonesia',
+  'fa': 'فارسی',
+};
+
+/// التراكات اللي اختيار الترجمة بره المشغّل بيعرضها.
+///
+/// ده فلتر عرض بس: التراكات اللي مالهاش رابط فعلي مش بتتعرض (الدوس عليها
+/// بيدي ملف فاضي)، ودردشة البث المباشر مش ترجمة، والنسخة المرفوعة بتغلب
+/// التلقائية لنفس اللغة، والطلب المترجَم (tlang) مش بيتولّد من هنا أصلًا
+/// عشان ما نضربش مسار الترجمة الآلية بطلبات 429.
+///
+/// [usableSubtitleTracks] بتفضل زي ما هي: المحرك بينزّل بالـ--sub-langs
+/// ومحتاج اللغة حتى لو رابطها ناقص.
+List<SubtitleTrack> pickerSubtitleTracks(List<SubtitleTrack> all) {
+  final ordered = <SubtitleTrack>[
+    ...all.where((track) => !track.auto && track.playable),
+    ...all.where((track) => track.auto && track.playable),
+  ];
+  final out = <SubtitleTrack>[];
+  final seen = <String>{};
+  for (final track in ordered) {
+    final code = track.code.toLowerCase();
+    if (code.startsWith('live_chat')) continue;
+    final base = code.split(RegExp(r'[-_]')).first;
+    if (!seen.add(base)) continue;
+    out.add(track);
+  }
+  return out;
+}
+
+/// الاسم اللي بيتعرض للتركة: لغة مفهومة، و«تلقائية» لوحدها لو كانت asr.
+String pickerTrackName(SubtitleTrack track) {
+  final code = track.code.toLowerCase();
+  final base = code.split(RegExp(r'[-_]')).first;
+  final known = subtitleLanguageNames[base];
+  var label = known ?? (track.name.trim().isEmpty ? base : track.name.trim());
+  // الاسم اللي يوتيوب بيرجّعه ساعات بيكون الكود نفسه (ar-en-GB): بنستبدله
+  // باسم اللغة، عشان المستخدم مايشوفش كود مركّب.
+  if (label.contains('-') || label.toLowerCase() == code) {
+    label = known ?? base;
+  }
+  return label;
+}
+
+/// الاسم لوحده من غير «تلقائية»: الواجهة بترسم الجزئين كعنصرين منفصلين،
+/// فالاتجاه بيتحدد لكل واحد لوحده.
+String pickerTrackLabel(SubtitleTrack track) {
+  final label = pickerTrackName(track);
+  return track.auto ? '$label · تلقائية' : label;
+}
+
+/// نص الترجمة كفقرات متصلة، من غير توقيتات ومن غير تكرار.
+///
+/// ده تحسين جودة المخرج بس: مفيش أي مكان في الواجهة بيشرحه أو بيسميه.
+/// يوتيوب بيكرّر السطر في كل كيوة وهو بيتزحلق (rolling captions)، فالسطر
+/// الواحد كان بيطلع عشر مرات في الملف. هنا السطر اللي بيكمّل اللي قبله
+/// بيتحسب سطر واحد، والفقرات بتتقفل على علامة وقف أو لما تطول.
+List<String> narrativeParagraphs(List<Cue> cues, {int maxChars = 420}) {
+  final lines = <String>[];
+  for (final cue in cues) {
+    final text = cue.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (text.isEmpty) continue;
+    if (lines.isEmpty) {
+      lines.add(text);
+      continue;
+    }
+    final previous = lines.last;
+    // السطر المتكرر أو اللي بيبدأ بآخر سطر: ده نفس السطر بيتزحلق.
+    if (text == previous || previous.endsWith(text)) continue;
+    if (text.startsWith(previous)) {
+      lines[lines.length - 1] = text;
+      continue;
+    }
+    // السطر الجديد بيكمّل نفس الجملة: بيتلزق مكانه.
+    if (!previous.contains(RegExp(r'[.!?؟…]\s*$'))) {
+      lines[lines.length - 1] = '$previous $text';
+      continue;
+    }
+    lines.add(text);
+  }
+  final paragraphs = <String>[];
+  final buffer = StringBuffer();
+  for (final line in lines) {
+    if (buffer.isNotEmpty && buffer.length + line.length + 1 > maxChars) {
+      paragraphs.add(buffer.toString());
+      buffer.clear();
+    }
+    if (buffer.isNotEmpty) buffer.write(' ');
+    buffer.write(line);
+    // علامة وقف = آخر فقرة.
+    if (RegExp(r'[.!?؟…]\s*$').hasMatch(line)) {
+      paragraphs.add(buffer.toString());
+      buffer.clear();
+    }
+  }
+  if (buffer.isNotEmpty) paragraphs.add(buffer.toString());
+  return paragraphs;
+}

@@ -21,6 +21,7 @@ class DownloadsScreen extends StatefulWidget {
     required this.onOpenSubtitle,
     this.onOverrideNetwork,
     required this.onOpenTranscript,
+    this.onExportPdf,
     required this.onShare,
     required this.onOpenFolder,
     required this.onPause,
@@ -48,6 +49,9 @@ class DownloadsScreen extends StatefulWidget {
   /// فتح النص الكامل (الترجمة + الأصل) في شاشة قراءة.
   final ValueChanged<DownloadItem> onOpenTranscript;
 
+  /// حفظ الترجمة كملف PDF من قائمة الصف.
+  final ValueChanged<DownloadItem>? onExportPdf;
+
   /// الدرع: تسليم الملف للتطبيق المساعد. مابيتعرضش على كارت نص.
   final ValueChanged<DownloadItem> onShare;
   final ValueChanged<DownloadItem> onOpenFolder;
@@ -72,6 +76,9 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   int _filter = 0;
   final TextEditingController _search = TextEditingController();
   String _query = '';
+
+  /// خانة البحث بتفتح من أيقونة العدسة، مش واقفة على الشاشة دايمًا.
+  bool _searchOpen = false;
 
   @override
   void dispose() {
@@ -139,6 +146,15 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   /// فلتر واحد لكل تاب، عشان العدّاد والقائمة يستخدموا نفس الشرط بالظبط.
   /// نفس تصنيف العدّاد بالحرف (bucketOf)، فالصف بيظهر في تاب واحد بس
   /// والعدّاد بيساوي اللي تحته.
+  /// تصفية بنوع الملف: 0 الكل، 1 فيديو، 2 صوت.
+  int _media = 0;
+
+  bool _matchesMedia(DownloadItem item) => switch (_media) {
+        1 => item.kind == FormatKind.video,
+        2 => item.isAudio,
+        _ => true,
+      };
+
   bool _matchesFilter(DownloadItem item) => switch (_filter) {
         1 => bucketOf(item) == DownloadBucket.live,
         2 => bucketOf(item) == DownloadBucket.done,
@@ -155,6 +171,254 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     return item.label.toLowerCase().contains(query);
   }
 
+  /// صف العنوان: العنوان على اليمين، وتلات أيقونات مع بعض على أقصى الشمال.
+  Widget _titleHeader(int live, int waiting) {
+    // Stack مش Row: المجموعة متثبتة على الحرف الشمال بالظبط (left: 0)،
+    // والعنوان متثبت على اليمين. الـRow كان بيسيب مسافة مش مفهومة.
+    return SizedBox(
+      height: 34,
+      child: Stack(
+        children: <Widget>[
+          Align(
+            alignment: Alignment.centerRight,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                if (live > 0 || waiting > 0) ...[
+                  Text(
+                    '${arabicDigits('$live')} شغّال · ${arabicDigits('$waiting')} مستني',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: SafiText.label,
+                  ),
+                  const SizedBox(width: 10),
+                ],
+                const Text(
+                  'التنزيلات',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+                ),
+              ],
+            ),
+          ),
+          Positioned(
+            left: 0,
+            top: 0,
+            bottom: 0,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                _filterButton(),
+                _headerAction(
+                  actionKey: 'downloads-clear',
+                  icon: Icons.delete_outline_rounded,
+                  tooltip: 'مسح اللي خلص',
+                  onTap: _finished.isEmpty ? null : _confirmClearFinished,
+                ),
+                _headerAction(
+                  actionKey: 'downloads-search-open',
+                  icon: Icons.search_rounded,
+                  tooltip: 'بحث',
+                  onTap: () => setState(() => _searchOpen = true),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _headerAction({
+    required String actionKey,
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback? onTap,
+  }) {
+    // مساحة لمس ٢٨ بالظبط: IconButton بتزوّد مساحة اللمس لـ٤٨، والمجموعة
+    // كانت بتبعد عن حرف الشاشة بسببها.
+    return GestureDetector(
+      key: ValueKey<String>(actionKey),
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: SizedBox(
+        width: 34,
+        height: 34,
+        child: Icon(
+          icon,
+          size: 22,
+          color: onTap == null ? SafiColors.edge : SafiColors.muted,
+        ),
+      ),
+    );
+  }
+
+  Widget _filterButton() {
+    return PopupMenuButton<int>(
+      key: const ValueKey<String>('downloads-media-filter'),
+      tooltip: 'تصفية',
+      color: SafiColors.surface,
+      position: PopupMenuPosition.under,
+      offset: const Offset(0, 6),
+      padding: EdgeInsets.zero,
+      // child بدل icon: زر الأيقونة الجاهز بياخد ٤٨، والمجموعة كلها ٢٨.
+      child: SizedBox(
+        width: 34,
+        height: 34,
+        child: Icon(
+          Icons.filter_alt_outlined,
+          size: 22,
+          color: _media == 0 ? SafiColors.muted : SafiColors.gold,
+        ),
+      ),
+      constraints: const BoxConstraints(minWidth: 150, maxWidth: 190),
+      onSelected: (value) => setState(() => _media = value),
+      itemBuilder: (context) => <PopupMenuEntry<int>>[
+        _filterItem(1, Icons.play_circle_outline_rounded, 'فيديو فقط'),
+        _filterItem(2, Icons.music_note_rounded, 'صوت فقط'),
+        _filterItem(0, Icons.filter_alt_off_outlined, 'إلغاء التصفية'),
+      ],
+    );
+  }
+
+  PopupMenuItem<int> _filterItem(int value, IconData icon, String label) {
+    return PopupMenuItem<int>(
+      value: value,
+      height: 36,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      child: Row(
+        children: <Widget>[
+          Container(
+            width: 24,
+            height: 24,
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.05),
+              borderRadius: BorderRadius.circular(7),
+            ),
+            child: Icon(
+              icon,
+              size: 14,
+              color: _media == value ? SafiColors.gold : SafiColors.muted,
+            ),
+          ),
+          const SizedBox(width: 9),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12.5),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// خانة البحث مكان صف العنوان: بتفتح من العدسة وبتقفل بعلامة الإغلاق.
+  Widget _searchHeader() {
+    return Row(
+      children: <Widget>[
+        Expanded(
+          child: Container(
+            height: 38,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.05),
+              borderRadius: BorderRadius.circular(SafiRadius.chip),
+              border: Border.all(color: SafiColors.edge),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.search_rounded, size: 17, color: SafiColors.muted),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    autofocus: true,
+                    controller: _search,
+                    onChanged: (value) => setState(() => _query = value),
+                    textInputAction: TextInputAction.search,
+                    style: const TextStyle(fontSize: 12.5, color: SafiColors.text),
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      border: InputBorder.none,
+                      hintText: 'دوّر باسم الملف',
+                      hintStyle: TextStyle(fontSize: 12, color: Color(0xFF6B7078)),
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                  ),
+                ),
+                if (_query.isNotEmpty)
+                  GestureDetector(
+                    onTap: () {
+                      _search.clear();
+                      setState(() => _query = '');
+                    },
+                    behavior: HitTestBehavior.opaque,
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                      child: Icon(Icons.close_rounded, size: 15, color: SafiColors.muted),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        IconButton(
+          key: const ValueKey<String>('downloads-search-close'),
+          onPressed: () {
+            _search.clear();
+            setState(() {
+              _query = '';
+              _searchOpen = false;
+            });
+          },
+          tooltip: 'إغلاق البحث',
+          iconSize: 18,
+          icon: const Icon(Icons.close_rounded, size: 18, color: SafiColors.muted),
+        ),
+      ],
+    );
+  }
+
+  /// الصفوف اللي خلصت: المسح من القائمة بيخصها، والملفات على الجهاز مابتتمسحش.
+  List<DownloadItem> get _finished => widget.items
+      .where((item) => bucketOf(item) == DownloadBucket.done)
+      .toList();
+
+  Future<void> _confirmClearFinished() async {
+    final done = _finished;
+    if (done.isEmpty) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: SafiColors.surface,
+        title: const Text('مسح اللي خلص من القائمة؟', style: TextStyle(fontSize: 15)),
+        content: const Text(
+          'الصفوف هتتشال من القائمة، والملفات اللي على الجهاز مابتتمسحش.',
+          style: TextStyle(fontSize: 12.5, height: 1.7),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            key: const ValueKey<String>('downloads-clear-confirm'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            style: FilledButton.styleFrom(backgroundColor: SafiColors.gold),
+            child: const Text('مسح', style: TextStyle(color: SafiColors.background)),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    for (final item in done) {
+      widget.onRemove(item);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     // العدّاد لازم يطابق اللي تحته: «الكل 14» وفوقه 0+12+1=13 كان بيخلّي
@@ -163,7 +427,8 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     // العدّادات في مكان واحد قابل للاختبار: services/download_counts.dart.
     final counts = downloadCounts(widget.items);
     final items = widget.items
-        .where((item) => _matchesFilter(item) && _matchesQuery(item))
+        .where((item) =>
+            _matchesFilter(item) && _matchesMedia(item) && _matchesQuery(item))
         .toList();
 
     final live = widget.items.where((item) => item.isActive).length;
@@ -174,86 +439,8 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(18, 14, 18, 2),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                // على الخط الكبير العنوان بيتقصّر بدل ما يزحم العدّاد.
-                const Flexible(
-                  child: Text(
-                    'التنزيلات',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 3),
-                  child: Text(
-                    arabicDigits('${widget.items.length}'),
-                    style: SafiText.label.copyWith(color: SafiColors.gold),
-                  ),
-                ),
-                if (live > 0 || waiting > 0)
-                  Expanded(
-                    child: Text(
-                      '${arabicDigits('$live')} شغّال · ${arabicDigits('$waiting')} مستني',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.left,
-                      style: SafiText.label,
-                    ),
-                  )
-                else
-                  const Spacer(),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 10, 18, 0),
-            child: Container(
-              height: 38,
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.05),
-                borderRadius: BorderRadius.circular(SafiRadius.chip),
-                border: Border.all(color: SafiColors.edge),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.search_rounded, size: 17, color: SafiColors.muted),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: _search,
-                      onChanged: (value) => setState(() => _query = value),
-                      textInputAction: TextInputAction.search,
-                      style: const TextStyle(fontSize: 12.5, color: SafiColors.text),
-                      decoration: const InputDecoration(
-                        isDense: true,
-                        border: InputBorder.none,
-                        hintText: 'دوّر باسم الملف',
-                        hintStyle: TextStyle(fontSize: 12, color: Color(0xFF6B7078)),
-                        contentPadding: EdgeInsets.zero,
-                      ),
-                    ),
-                  ),
-                  if (_query.isNotEmpty)
-                    GestureDetector(
-                      onTap: () {
-                        _search.clear();
-                        setState(() => _query = '');
-                      },
-                      behavior: HitTestBehavior.opaque,
-                      child: const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-                        child: Icon(Icons.close_rounded, size: 15, color: SafiColors.muted),
-                      ),
-                    ),
-                ],
-              ),
-            ),
+            padding: const EdgeInsets.fromLTRB(6, 12, 18, 2),
+            child: _searchOpen ? _searchHeader() : _titleHeader(live, waiting),
           ),
           const SizedBox(height: 8),
           SizedBox(
@@ -317,27 +504,47 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
           Expanded(
             child: items.isEmpty
                 ? Center(
-                    child: _query.trim().isEmpty
+                    // ترتيب الحالات: البحث الأول (نتيجته هي اللي المستخدم
+                    // شايفها)، بعده تصفية النوع، وبعدهم التاب الفاضي.
+                    child: _query.trim().isNotEmpty
                         ? _EmptyState(
-                            icon: _filter == 2
-                                ? Icons.download_done_rounded
-                                : _filter == 3
-                                    ? Icons.error_outline_rounded
-                                    : Icons.download_rounded,
-                            title: _filter == 0
-                                ? 'مفيش تنزيلات لسه'
-                                : _filter == 1
-                                    ? 'مفيش حاجة شغالة دلوقتي'
-                                    : _filter == 2
-                                        ? 'مفيش ملفات خلصت لسه'
-                                        : 'مفيش تنزيلات فشلت',
-                            body: 'الصق رابط في الرئيسية، اختار الجودة، وهتلاقيه هنا.',
-                          )
-                        : _EmptyState(
                             icon: Icons.search_off_rounded,
                             title: 'مفيش نتايج لـ«$_query»',
                             body: 'جرّب جزء من الاسم، أو امسح البحث تشوف كل حاجة.',
-                          ),
+                            action: 'عرض الكل',
+                            onAction: () {
+                              _search.clear();
+                              setState(() {
+                                _query = '';
+                                _media = 0;
+                              });
+                            },
+                          )
+                        : _media != 0
+                            ? _EmptyState(
+                                icon: Icons.filter_alt_off_rounded,
+                                title: _media == 2
+                                    ? 'مفيش ملفات صوتية لسه'
+                                    : 'مفيش ملفات فيديو لسه',
+                                body: 'لسه مفيش ملفات من النوع ده.',
+                                action: 'إلغاء التصفية',
+                                onAction: () => setState(() => _media = 0),
+                              )
+                            : _EmptyState(
+                                icon: _filter == 2
+                                    ? Icons.download_done_rounded
+                                    : _filter == 3
+                                        ? Icons.error_outline_rounded
+                                        : Icons.download_rounded,
+                                title: _filter == 0
+                                    ? 'مفيش تنزيلات لسه'
+                                    : _filter == 1
+                                        ? 'مفيش حاجة شغالة دلوقتي'
+                                        : _filter == 2
+                                            ? 'مفيش ملفات خلصت لسه'
+                                            : 'مفيش تنزيلات فشلت',
+                                body: 'الصق رابط في الرئيسية، اختار الجودة، وهتلاقيه هنا.',
+                              ),
                   )
                 : ListView(
                     padding: const EdgeInsets.only(bottom: 18),
@@ -360,6 +567,9 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                               ? null
                               : () => widget.onOverrideNetwork!(item),
                           onOpenTranscript: () => widget.onOpenTranscript(item),
+                          onExportPdf: widget.onExportPdf == null
+                              ? null
+                              : () => widget.onExportPdf!(item),
                           onShare: () => widget.onShare(item),
                           onOpenFolder: () => widget.onOpenFolder(item),
                           onPause: () => widget.onPause(item),
@@ -416,11 +626,21 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
 
 /// شاشة فاضية: أيقونة، سطر يشرح الحالة، وجملة تقول الخطوة الجاية.
 class _EmptyState extends StatelessWidget {
-  const _EmptyState({required this.icon, required this.title, required this.body});
+  const _EmptyState({
+    required this.icon,
+    required this.title,
+    required this.body,
+    this.action,
+    this.onAction,
+  });
 
   final IconData icon;
   final String title;
   final String body;
+
+  /// زرار واحد بيرجّع القايمة كاملة (مسح بحث أو إلغاء تصفية).
+  final String? action;
+  final VoidCallback? onAction;
 
   @override
   Widget build(BuildContext context) {
@@ -443,6 +663,16 @@ class _EmptyState extends StatelessWidget {
           Text(title, textAlign: TextAlign.center, style: SafiText.section),
           const SizedBox(height: 8),
           Text(body, textAlign: TextAlign.center, style: SafiText.meta.copyWith(height: 1.7)),
+          if (action != null && onAction != null) ...[
+            const SizedBox(height: 10),
+            TextButton(
+              onPressed: onAction,
+              child: Text(
+                action!,
+                style: const TextStyle(fontSize: 12.5, color: SafiColors.gold),
+              ),
+            ),
+          ],
         ],
       ),
     );

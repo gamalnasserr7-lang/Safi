@@ -240,6 +240,7 @@ class DownloadItem {
     this.subtitlePath,
     this.transcriptPath,
     this.subtitleTracks = const <SubtitleTrack>[],
+    this.thumbnailUrl,
     this.videoId,
     this.embedSubtitle = false,
     this.subtitleEmbedded = false,
@@ -344,6 +345,11 @@ class DownloadItem {
 
   /// معرّف يوتيوب (١١ حرف): بيفضل مع العنصر عشان الترجمة تقدر تجيب رابط
   /// جديد لو الرابط المحفوظ انتهى (403/410) وهو في الطابور.
+  /// رابط الصورة المصغّرة زي ما جه وقت التنزيل. بيتحفظ مع العنصر عشان
+  /// صف «تم التنزيل» يعرض الصورة بدل أيقونة عامة بعد إعادة التشغيل كمان.
+  /// مفيش تحميل للصورة في السكة: فشلها مش بيفشّل التنزيل.
+  final String? thumbnailUrl;
+
   final String? videoId;
 
   /// الترجمة تتحط جوّه الفيديو (mov_text/MKV) بدل ملف جنبه.
@@ -364,7 +370,8 @@ class DownloadItem {
   /// صف «نص فقط»: ملف نص، مفيش ميديا. البادج والعدّادات والأكشنز بتقراها.
 
   /// مدة الفيديو بالثواني: بتتكتب في ترويسة ملف النص، ومتاحة للصف.
-  final int? durationSeconds;
+  /// المدة بتتحدّث بعد القص: الرقم القديم بيبقى مدة الفيديو الكامل.
+  int? durationSeconds;
 
   /// حدود المقطع المطلوب بالثواني. بتتحفظ مع العنصر عشان تعيش بعد إعادة
   /// التشغيل، وتتطبق على كل مسارات التنزيل (مش على مسار yt-dlp بس).
@@ -478,6 +485,7 @@ class DownloadItem {
         'subtitleTranslatable': subtitle?.translatable,
         'subtitleEmbedded': subtitleEmbedded,
         'videoId': videoId,
+        'thumbnailUrl': thumbnailUrl,
         'playUrl': playUrl,
         'audioUrl': audioUrl,
         'embedSubtitle': embedSubtitle,
@@ -568,6 +576,10 @@ class DownloadItem {
       expectedBytes: json['expectedBytes'] is num ? (json['expectedBytes'] as num).toInt() : null,
       subtitle: _subtitleFromJson(json),
       videoId: json['videoId'] is String ? json['videoId'] as String : null,
+      thumbnailUrl: json['thumbnailUrl'] is String &&
+              (json['thumbnailUrl'] as String).trim().isNotEmpty
+          ? json['thumbnailUrl'] as String
+          : null,
       embedSubtitle: json['embedSubtitle'] == true,
       subtitleEmbedded: json['subtitleEmbedded'] == true,
       playUrl: json['playUrl'] is String ? json['playUrl'] as String : null,

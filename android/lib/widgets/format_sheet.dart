@@ -12,6 +12,7 @@ import '../services/transcript_api.dart';
 import '../services/title_clean.dart';
 import '../services/ytdlp_service.dart';
 import '../theme/app_theme.dart';
+import 'subtitle_label.dart';
 import 'busy_cancel.dart';
 import 'safi_toggle.dart';
 import 'mode_cards.dart';
@@ -98,7 +99,8 @@ Future<void> showFormatSheet({
   /// المفتاحين اللي المستخدم طلبهم بنفسه: الترجمة تبان في الفيديو اللي في
   /// المعرض، والنص يتكتب في ملف. الاتنين مستقلين عن بعض.
   bool subtitleBurn = true;
-  bool subtitleTranscript = true;
+  // ملف النص بيتحفظ دايمًا مع الترجمة: مش خيار في الشيت، والنص بيتقري
+  // ويتنسخ من «النص والترجمة» في التنزيلات.
 
 
   // لسه بندوّر على ترجمة؟ البلوك المموّه ظاهر في نص الشاشة لحد ما الإجابة
@@ -225,15 +227,18 @@ Future<void> showFormatSheet({
     }
     // اللغات معروفة أصلًا (من المسار السريع أو من المحرك)؟ بتظهر على طول.
     // مفيش «بندوّر على ترجمة» وهي قدامنا: الانتظار محسوس ومش حقيقي.
-    final known = usableSubtitleTracks(live.subtitles);
+    // الاختيار بيعرض اللي الفيديو عنده فعلًا: مفيش طلب مترجَم بيتولّد هنا
+    // (tlang)، والتراكات اللي مالهاش رابط مش بتتعرض.
+    final known = pickerSubtitleTracks(live.subtitles);
     if (known.isNotEmpty) {
       refresh?.call(() {
         subtitleOn = true;
         checkingSubtitles = false;
         captionsTimedOut = false;
         subtitleProblem = null;
+        // مفيش اختيار تلقائي: خطوة اللغة الأول، وبعد ما المستخدم يختار
+        // تظهر خطوة المكان (حرق في الصورة أو ملف جنبه).
         // اختيار المستخدم مابيتغيّرش لو كان اختار قبل كده.
-        subtitleChoice ??= known.first;
       });
       _scrollToSwitch();
       return;
@@ -289,9 +294,8 @@ Future<void> showFormatSheet({
         _hideCheck();
         refresh?.call(() {
           checkingSubtitles = false;
-          if (known.isNotEmpty) {
-            if (subtitleChoice == null) subtitleChoice = known.first;
-          }
+          // مفيش اختيار تلقائي: الشيت بيسأل عن اللغة الأول، وبعد ما المستخدم
+          // يختار تظهر خطوة المكان.
         });
         return;
       }
@@ -447,9 +451,11 @@ Future<void> showFormatSheet({
           final pending = loading && live.formats.isEmpty && !formatTimedOut;
           // اللغات المعروضة: اللي خدمة الترجمة رجّعتها الأول، وإلا اللي
           // المحرك رجّعها.
-          final engineTracks = usableSubtitleTracks(live.subtitles);
+          final engineTracks = pickerSubtitleTracks(live.subtitles);
           // المحرك هو مصدر القايمة: كل صف بيتعرض لازم يكون قابل للتنزيل.
-          final tracks = withTranslations(engineTracks);
+          // مفيش withTranslations هنا: توليد طلبات tlang تلقائيًا كان بياخد
+          // 429 ويقفل مسار الترجمة كله.
+          final tracks = engineTracks;
           final hasMoreTracks = _hasMoreTracks(tracks);
           // نص فقط: نفس الحاوية، ومحتواها لوحة النص. مفيش فحص ومفيش ميديا.
           final textUsable = tracks
@@ -837,19 +843,36 @@ Future<void> showFormatSheet({
                                         ),
                                       )
                                   else ...[
+                                    // خطوة اللغة الأول: القايمة بتختفي بعد
+                                    // الاختيار، وبعدها بس تظهر خطوة المكان.
+                                    if (subtitleChoice == null)
                                     for (final track in _visibleTracks(
                                       tracks,
                                       all: subtitleAll,
                                       limit: subtitleShown,
-                                      chosen: subtitleChoice,
                                     ))
                                       _SubtitleChoice(
-                                        // المترجمة: الاسم فوق واللغة الأصلية
-                                        // تحته بسطر صغير. العادية زي ما كانت:
-                                        // سطر واحد فيه «· تلقائي» لو تلقائية.
+                                        // الاسم والوسم عنصرين منفصلين، كل واحد
+                                        // باتجاهه، بدل سلسلة مختلطة.
                                         label: track.translateTo != null
                                             ? track.title
                                             : track.label,
+                                        labelWidget: track.translateTo != null
+                                            ? null
+                                            : SubtitleTrackLabel(
+                                                track: track,
+                                                name: track.title,
+                                                style: TextStyle(
+                                                  fontSize: 14,
+                                                  fontWeight: subtitleChoice?.id == track.id
+                                                      ? FontWeight.w700
+                                                      : FontWeight.w500,
+                                                  color: subtitleChoice?.id == track.id
+                                                      ? SafiColors.gold
+                                                      : SafiColors.text
+                                                          .withValues(alpha: 0.85),
+                                                ),
+                                              ),
                                         sub: track.translateTo != null
                                             ? track.note
                                             : null,
@@ -862,26 +885,50 @@ Future<void> showFormatSheet({
                                         },
                                       ),
                                     // القايمة المصغّرة عربي + إنجليزي،
-                                    // والباقي ورا زرار واحد.
-                                    if (!subtitleAll && hasMoreTracks)
+                                    // والباقي ورا «المزيد».
+                                    if (subtitleChoice == null &&
+                                        !subtitleAll &&
+                                        hasMoreTracks)
                                       _SubtitleChoice(
-                                        label: 'إظهار باقي الترجمات',
+                                        label: 'المزيد',
                                         selected: false,
                                         expand: true,
                                         onTap: () => setSheetState(
                                           () => subtitleAll = true,
                                         ),
                                       ),
-                                    if (subtitleAll && hasMoreTracks)
+                                    if (subtitleChoice == null &&
+                                        subtitleAll &&
+                                        hasMoreTracks)
                                       _SubtitleChoice(
-                                        label: 'إخفاء باقي الترجمات',
+                                        label: 'أقل',
                                         selected: false,
                                         expand: true,
                                         onTap: () => setSheetState(
                                           () => subtitleAll = false,
                                         ),
                                       ),
-                                    const SizedBox(height: 6),
+                                    if (subtitleChoice != null) ...[
+                                      _SubtitleChoice(
+                                        label: subtitleChoice!.translateTo != null
+                                            ? subtitleChoice!.title
+                                            : subtitleChoice!.label,
+                                        sub: subtitleChoice!.translateTo != null
+                                            ? subtitleChoice!.note
+                                            : null,
+                                        selected: true,
+                                        onTap: () {},
+                                      ),
+                                      _SubtitleChoice(
+                                        label: 'تغيير اللغة',
+                                        selected: false,
+                                        expand: true,
+                                        onTap: () => setSheetState(
+                                          () => subtitleChoice = null,
+                                        ),
+                                      ),
+                                    ],
+                                    const SizedBox(height: 2),
                                     // مفتاحين: واحد للفيديو اللي في المعرض،
                                     // وواحد لملف النص. مفيش نص ثابت بيتكلم
                                     // عن الاتنين مع بعض.
@@ -889,15 +936,8 @@ Future<void> showFormatSheet({
                                     // الصوت مالوش صورة تظهر فيها الترجمة.
                                     if (subtitleChoice != null &&
                                         !audioMode) ...[
-                                      _SubtitleToggleBlock(
-                                        blockKey: const ValueKey<String>(
-                                          'subtitle-burn-block',
-                                        ),
-                                        title: 'إظهار الترجمة في المعرض',
-                                        caption: subtitleBurn
-                                            ? 'الترجمة تبقى جزء من الفيديو نفسه، وبياخد وقت أطول شوية.'
-                                            : 'الفيديو ينزل زي ما هو، والترجمة ملف جنبه.',
-                                        on: subtitleBurn,
+                                      _SubtitleModeBlock(
+                                        burn: subtitleBurn,
                                         onChanged: (value) => setSheetState(
                                           () => subtitleBurn = value,
                                         ),
@@ -914,23 +954,6 @@ Future<void> showFormatSheet({
                                             ),
                                           ),
                                         ),
-                                    ],
-                                    // ملف النص بيتعمل من التركة على أي وضع،
-                                    // فالمفتاح ده بيفضل على الصوت كمان.
-                                    if (subtitleChoice != null) ...[
-                                      _SubtitleToggleBlock(
-                                        blockKey: const ValueKey<String>(
-                                          'subtitle-transcript-block',
-                                        ),
-                                        title: 'ملف النص والترجمة',
-                                        caption: subtitleTranscript
-                                            ? 'ملف نص منظّم في Documents/Safi/الترجمات، من غير طوابع وقت.'
-                                            : 'مفيش ملف نص، والترجمة تفضل ملف .srt جنب الفيديو.',
-                                        on: subtitleTranscript,
-                                        onChanged: (value) => setSheetState(
-                                          () => subtitleTranscript = value,
-                                        ),
-                                      ),
                                     ],
                                   ],
                                 _ExpandRow(
@@ -1012,14 +1035,13 @@ Future<void> showFormatSheet({
                                     subtitleChoice,
                                     // الاختيار مش معروض دلوقتي، فالقيمة false
                                     // دايمًا. الكود اللي بيقراها زي ما هو.
-                                    embedSubtitle: false,
-                                    // المفتاحين بقوا بيد المستخدم: الفيديو
-                                    // في المعرض، وملف النص.
+                                    // الاختيار بقى واحد من اتنين: الحرق في
+                                    // الصورة، أو ملف جوّه الحاوية بسرعة.
+                                    embedSubtitle:
+                                        subtitleChoice != null && !subtitleBurn,
                                     hardSubtitle:
                                         subtitleChoice != null && subtitleBurn,
-                                    transcript:
-                                        subtitleChoice != null &&
-                                        subtitleTranscript,
+                                    transcript: subtitleChoice != null,
                                   );
                                 },
                         ),
@@ -1138,7 +1160,9 @@ class _ConfirmButton extends StatelessWidget {
     final enabled = onTap != null;
     final label = option == null
         ? 'تنزيل'
-        : 'تنزيل · ${option!.label}${option!.sizeBytes != null && option!.sizeBytes! > 0 ? ' · ${formatBytes(option!.sizeBytes!)}' : ''}';
+        // العزل (U+2066…U+2069) بيمنع ترتيب الاتجاه من إنه يفصل الوحدة عن
+        // الرقم ويحطها في آخر السطر: «85.8 م.ب · 1080p».
+        : 'تنزيل · ${option!.label}${option!.sizeBytes != null && option!.sizeBytes! > 0 ? ' · \u2066${formatBytes(option!.sizeBytes!)}\u2069' : ''}';
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(16),
@@ -1458,88 +1482,6 @@ class _SubtitleSwitchRow extends StatelessWidget {
   }
 }
 
-/// بلوك مفتاح واحد: عنوان، شرح تحته، ومفتاح على الشمال.
-class _SubtitleToggleBlock extends StatelessWidget {
-  const _SubtitleToggleBlock({
-    required this.blockKey,
-    required this.title,
-    required this.caption,
-    required this.on,
-    required this.onChanged,
-  });
-
-  final Key blockKey;
-  final String title;
-  final String caption;
-  final bool on;
-  final ValueChanged<bool> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(10, 8, 10, 9),
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: on ? 0.05 : 0.03),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: on
-                ? SafiColors.gold.withValues(alpha: 0.45)
-                : SafiColors.line,
-          ),
-        ),
-        // المفتاح جنب الكلام مش على الطرف التاني: الاتنين قطة واحدة،
-        // والسطر كله بيتدوس.
-        child: InkWell(
-          onTap: () => onChanged(!on),
-          borderRadius: BorderRadius.circular(10),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        title,
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800,
-                          color: on ? SafiColors.text : SafiColors.muted,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    SafiToggle(
-                      on: on,
-                      onChanged: onChanged,
-                      semanticKey: blockKey,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 5),
-                Text(
-                  caption,
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    height: 1.45,
-                    color: SafiColors.muted,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// اختيار ترجمة واحدة: صف هادي، المختار بس هو اللي دهب.
 class _SubtitleChoice extends StatelessWidget {
   const _SubtitleChoice({
     required this.label,
@@ -1547,7 +1489,12 @@ class _SubtitleChoice extends StatelessWidget {
     required this.onTap,
     this.sub,
     this.expand = false,
+    this.labelWidget,
   });
+
+  /// اسم التركة كعنصر جاهز (اسم + «تلقائية» منفصلين). لو موجود بيغلب
+  /// [label] النصي.
+  final Widget? labelWidget;
 
   /// صف الزرار (إظهار/إخفاء باقي الترجمات) مش تركة: شكل مختلف.
   final bool expand;
@@ -1565,7 +1512,7 @@ class _SubtitleChoice extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(8),
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
         child: Row(
           children: [
             Icon(
@@ -1585,18 +1532,19 @@ class _SubtitleChoice extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
-                  Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                      color: selected
-                          ? SafiColors.gold
-                          : SafiColors.text.withValues(alpha: 0.85),
-                    ),
-                  ),
+                  labelWidget ??
+                      Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                          color: selected
+                              ? SafiColors.gold
+                              : SafiColors.text.withValues(alpha: 0.85),
+                        ),
+                      ),
                   if (sub != null && sub!.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: 2),
@@ -1647,4 +1595,106 @@ bool _hasMoreTracks(List<SubtitleTrack> tracks) =>
 /// فيديو طويل: الإظهار بيعيد ترميز كل الصورة، فالتكلفة بتكبر مع المدة.
 bool _longVideo(MediaInfo media) {
   return media.durationSeconds >= 45 * 60;
+}
+
+/// اختيار مكان الترجمة: حرق في الصورة، أو ملف جوّه الفيديو بسرعة.
+///
+/// الاختيار الأول هو الافتراضي: الترجمة بتظهر في المعرض وواتساب، بس
+/// إعادة الترميز بتاخد وقت. التاني أسرع وبيبان في صافي وVLC بس.
+class _SubtitleModeBlock extends StatelessWidget {
+  const _SubtitleModeBlock({required this.burn, required this.onChanged});
+
+  final bool burn;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        const Padding(
+          padding: EdgeInsets.fromLTRB(4, 0, 4, 6),
+          child: Text('الترجمة في الفيديو', style: SafiText.section),
+        ),
+        _mode(
+          keyName: 'subtitle-mode-burn',
+          selected: burn,
+          title: 'في المعرض والتطبيقات (ثابتة)',
+          hint: 'تُدمج داخل الصورة وتظهر في أغلب تطبيقات المعرض والمحادثات، ولا يمكن إخفاؤها لاحقًا. تستغرق وقتًا أطول بسبب إعادة التجهيز.',
+          onTap: () => onChanged(true),
+        ),
+        const SizedBox(height: 6),
+        _mode(
+          keyName: 'subtitle-mode-side',
+          selected: !burn,
+          title: 'في صافي وVLC فقط (سريعة)',
+          hint: 'مسار نصي مدمج داخل الفيديو ويمكن تشغيله أو إيقافه (أسرع بكثير وبدون إعادة تشفير)، لكن أغلب تطبيقات المعرض لا تعرضه.',
+          onTap: () => onChanged(false),
+        ),
+      ],
+    );
+  }
+
+  Widget _mode({
+    required String keyName,
+    required bool selected,
+    required String title,
+    required String hint,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      key: ValueKey<String>(keyName),
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+        decoration: BoxDecoration(
+          color: selected
+              ? SafiColors.gold.withValues(alpha: 0.10)
+              : Colors.white.withValues(alpha: 0.03),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: selected ? SafiColors.gold : SafiColors.edge,
+            width: selected ? 1 : 0.8,
+          ),
+        ),
+        child: Row(
+          children: <Widget>[
+            Icon(
+              selected
+                  ? Icons.check_circle_rounded
+                  : Icons.radio_button_unchecked_rounded,
+              size: 18,
+              color: selected ? SafiColors.gold : SafiColors.muted,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: SafiColors.text,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    hint,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      height: 1.3,
+                      color: SafiColors.muted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

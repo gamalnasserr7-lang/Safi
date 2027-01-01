@@ -554,6 +554,35 @@ def elf_min_load_align(blob: bytes) -> int:
     return smallest
 
 
+def _dynstr_refs(blob: bytes) -> set[int]:
+    """كل الإزاحات اللي بتشاور على نص في .dynstr.
+
+    المصدر: مدخلات .dynamic اللي قيمتها إزاحة نص (DT_NEEDED، DT_SONAME،
+    DT_RPATH، DT_RUNPATH، وأي فلتر)، وst_name في .dynsym. الكتابة فوق نص
+    ممكن تخرّب نص تاني بيبدأ جوّه نفس المدى (جداول النصوص بتشارك اللواحق)،
+    فقبل أي تعديل لازم نعرف كل الإزاحات المستعملة.
+    """
+    refs: set[int] = set()
+    table = _strtab(blob)
+    if table is None:
+        return refs
+    _strtab_off, _size, entries = table
+    for tag, val, _entry_off in entries:
+        if tag in (1, 14, 15, 29):  # NEEDED, SONAME, RPATH, RUNPATH
+            refs.add(val)
+    for _name, kind, offset, size, link in _elf_sections(blob):
+        if kind != 11:  # SHT_DYNSYM
+            continue
+        cursor = offset
+        while cursor + 24 <= offset + size and cursor + 24 <= len(blob):
+            refs.add(int.from_bytes(blob[cursor:cursor + 4], "little"))
+            cursor += 24
+    return refs
+
+
+ORIGIN = b"$ORIGIN"
+
+
 def patch_names(blob: bytearray, mapping: dict[str, str]) -> bytearray:
     """بيستبدل أسماء المكتبات في DT_NEEDED/DT_SONAME في نفس المكان.
 
@@ -564,6 +593,31 @@ def patch_names(blob: bytearray, mapping: dict[str, str]) -> bytearray:
         return blob
     strtab_off, strtab_size, entries = table
     for tag, val, _entry_off in entries:
+        if tag in (15, 29):  # DT_RPATH, DT_RUNPATH
+            # مسار البحث لازم يتحلّ على الجهاز. الملفات دي جاية من بناء
+            # Termux، وRUNPATH بتاعها /data/data/com.termux/files/usr/lib —
+            # مسار مش موجود على أي موبايل. واللينكر بيحترم RUNPATH من الملف
+            # نفسه، لكنه بيفلتر LD_LIBRARY_PATH لعمليات exec على أندرويد ١٠+،
+            # فالتنفيذي كان بيرمي "library libavdevice61.so not found" وهو
+            # جنب مكتباته بالظبط. $ORIGIN معناها مجلد التنفيذي نفسه =
+            # nativeLibraryDir.
+            start = strtab_off + val
+            end = blob.index(b"\0", start)
+            if end - start < len(ORIGIN):
+                raise ValueError("مساحة RUNPATH أصغر من $ORIGIN")
+            # نص تاني بيبدأ جوّه المدى؟ الكتابة كانت هتخرّبه.
+            shared = sorted(
+                ref
+                for ref in _dynstr_refs(bytes(blob))
+                if val < ref < val + (end - start)
+            )
+            if shared:
+                raise ValueError(
+                    "RUNPATH بيتشارك نصه مع إزاحات تانية: "
+                    + ", ".join(str(ref) for ref in shared[:5])
+                )
+            blob[start:end] = ORIGIN + b"\0" * (end - start - len(ORIGIN))
+            continue
         if tag not in (1, 14):  # DT_NEEDED, DT_SONAME
             continue
         start = strtab_off + val

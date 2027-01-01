@@ -32,6 +32,7 @@ class DownloadRow extends StatelessWidget {
     this.onOverrideNetwork,
     this.onOpenSubtitle,
     this.onOpenTranscript,
+    this.onExportPdf,
   });
 
   final DownloadItem item;
@@ -57,6 +58,9 @@ class DownloadRow extends StatelessWidget {
   /// جلب ترجمة لملف نزل خلاص. بيظهر بس لما يكون فيه لغات متاحة ولسه
   /// مفيش ترجمة محفوظة مع الملف.
   final VoidCallback? onSubtitle;
+
+  /// حفظ الترجمة كملف PDF.
+  final VoidCallback? onExportPdf;
 
   /// «نزّل دلوقتي» على صف ممسوك «في انتظار Wi-Fi»: تجاوز بلمسة واحدة.
   final VoidCallback? onOverrideNetwork;
@@ -85,6 +89,12 @@ class DownloadRow extends StatelessWidget {
       DownloadPhase.failed => SafiColors.red,
       DownloadPhase.cancelled => SafiColors.muted,
     };
+
+    // الصف الخلصان له شكل تاني: صورة 16:9 + عنوان + سطر معلومات واحد.
+    // الحالات الشغالة بتفضل على الكارت اللي فيه الشريط والأزرار.
+    if (done) {
+      return _completedRow(context);
+    }
 
     return Container(
       margin: const EdgeInsets.fromLTRB(18, 10, 18, 0),
@@ -321,6 +331,163 @@ class DownloadRow extends StatelessWidget {
   }
 
   /// تأكيد الحذف من القائمة: خطوة واحدة، وبتقول الملف بيفضل على الجهاز.
+  /// صف «تم التنزيل»: صورة 16:9 بحجم 112×63، عنوان سطرين، وسطر معلومات
+  /// واحد (النوع، المدة، الحجم، الجودة)، وقائمة ⋮ على الشمال.
+  Widget _completedRow(BuildContext context) {
+    // الإظهار شغّال: السطر بيقول المرحلة، والزرار بيبطلها. الصف المنزّل
+    // مالوش «إيقاف مؤقت»، فالإلغاء هو الإجراء الوحيد اللي ينفع هنا.
+    final burning = item.postStage == PostStage.burn.name;
+    // الصورة المصغّرة: الرابط اللي اتحفظ مع العنصر وقت التنزيل. تحميلها
+    // شبكي ومش في سكة التنزيل: لو فشل، أو العنصر صوت، أيقونة النوع
+    // بترجع مكانها. مفيش مكان بيتوقف مستني صورة.
+    final String thumb =
+        item.isAudio ? '' : (item.thumbnailUrl ?? '').trim();
+    final size = item.savedPath == null ? null : formatBytes(item.expectedBytes);
+    // ترتيب السطر زي المرجع: الحجم الأول وبعده المدة، والجودة آخر حاجة.
+    final meta = <String>[
+      if (size != null) size,
+      if (item.durationSeconds != null && item.durationSeconds! > 0)
+        formatDuration(item.durationSeconds!),
+      if (item.label.trim().isNotEmpty) item.label.trim(),
+    ];
+    return Container(
+      margin: const EdgeInsets.fromLTRB(15, 0, 15, 0),
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: SafiColors.edge, width: 0.6)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          GestureDetector(
+            onTap: onOpen,
+            behavior: HitTestBehavior.opaque,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Container(
+                width: 104,
+                height: 58,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.05),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: SafiColors.edge, width: 0.8),
+                ),
+                child: thumb.isEmpty
+                    ? Icon(
+                        item.isAudio
+                            ? Icons.graphic_eq_rounded
+                            : Icons.play_circle_outline_rounded,
+                        size: 20,
+                        color: SafiColors.muted,
+                      )
+                    : Image.network(
+                        thumb,
+                        fit: BoxFit.cover,
+                        errorBuilder: (context, error, stack) => Icon(
+                          item.isAudio
+                              ? Icons.graphic_eq_rounded
+                              : Icons.play_circle_outline_rounded,
+                          size: 22,
+                          color: SafiColors.muted,
+                        ),
+                      ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 11),
+          Expanded(
+            child: GestureDetector(
+              onTap: onOpen,
+              behavior: HitTestBehavior.opaque,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    displayTitle(item.title),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      height: 1.3,
+                      fontWeight: FontWeight.w600,
+                      color: SafiColors.text,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  if (burning)
+                    Text(
+                      postStageLabel(PostStage.burn),
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: SafiColors.gold,
+                      ),
+                    )
+                  else
+                  Wrap(
+                    spacing: 5,
+                    runSpacing: 1,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: <Widget>[
+                      Icon(
+                        item.isAudio
+                            ? Icons.music_note_rounded
+                            : Icons.play_arrow_rounded,
+                        size: 12,
+                        color: SafiColors.muted,
+                      ),
+                      for (var i = 0; i < meta.length; i++) ...<Widget>[
+                        if (i > 0)
+                          const Text('·',
+                              style: TextStyle(fontSize: 11, color: SafiColors.muted)),
+                        // المدة والحجم والجودة بأرقام لاتينية: القاعدة إن
+                        // الأرقام اللي بتتقري ككود تفضل لاتينية، والعربي
+                        // بياخد الأرقام العربية في النص العادي بس.
+                        Text(
+                          meta[i],
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            color: SafiColors.muted,
+                            fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 4),
+          if (burning)
+            TextButton(
+              key: const ValueKey<String>('row-burn-cancel'),
+              onPressed: onCancel,
+              style: TextButton.styleFrom(
+                minimumSize: const Size(0, 30),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                foregroundColor: SafiColors.muted,
+              ),
+              child: const Text('إلغاء', style: TextStyle(fontSize: 12)),
+            )
+          else
+          _RowOverflow(
+            hasTranscript: (item.transcriptPath ?? '').isNotEmpty,
+            canFetchSubtitle: onSubtitle != null &&
+                !item.subtitleOnDisk &&
+                item.subtitleTracks.isNotEmpty,
+            onSubtitle: onSubtitle,
+            onTranscript: onOpenTranscript,
+            onExportPdf: onExportPdf,
+            onShare: onShare,
+            onFolder: onOpenFolder,
+            onRemove: () => _confirmRemove(context),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _confirmRemove(BuildContext context) async {
     if (onRemove == null) return;
     final ok = await showDialog<bool>(
@@ -621,6 +788,7 @@ class DownloadRow extends StatelessWidget {
                     item.subtitleTracks.isNotEmpty,
                 onSubtitle: onSubtitle,
                 onTranscript: onOpenTranscript,
+                onExportPdf: onExportPdf,
                 onShare: wide ? null : onShare,
                 onFolder: wide ? null : onOpenFolder,
                 onRemove: () => _confirmRemove(context),
@@ -952,6 +1120,7 @@ class _RowOverflow extends StatelessWidget {
   const _RowOverflow({
     required this.hasTranscript,
     required this.onRemove,
+    this.onExportPdf,
     this.canFetchSubtitle = false,
     this.onSubtitle,
     this.onTranscript,
@@ -963,6 +1132,9 @@ class _RowOverflow extends StatelessWidget {
   final bool canFetchSubtitle;
   final VoidCallback? onSubtitle;
   final VoidCallback? onTranscript;
+
+  /// حفظ الترجمة كملف PDF.
+  final VoidCallback? onExportPdf;
 
   /// في العرض الضيق بس: مشاركة والمجلد بيدخلوا القائمة بدل ما يتقصّوا.
   final VoidCallback? onShare;
@@ -976,10 +1148,12 @@ class _RowOverflow extends StatelessWidget {
       tooltip: 'المزيد',
       color: SafiColors.surface,
       icon: const Icon(Icons.more_vert_rounded, size: 18, color: SafiColors.muted),
-      onSelected: (value) {
+      onSelected: (value) async {
         switch (value) {
           case 'transcript':
             onTranscript?.call();
+          case 'export':
+            onExportPdf?.call();
           case 'subtitle':
             onSubtitle?.call();
           case 'share':
@@ -991,6 +1165,11 @@ class _RowOverflow extends StatelessWidget {
         }
       },
       itemBuilder: (context) => <PopupMenuEntry<String>>[
+        if (onExportPdf != null)
+          const PopupMenuItem<String>(
+            value: 'export',
+            child: Text('حفظ PDF', style: TextStyle(fontSize: 12.5)),
+          ),
         if (hasTranscript)
           const PopupMenuItem<String>(
             value: 'transcript',

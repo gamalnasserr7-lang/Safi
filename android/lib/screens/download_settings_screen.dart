@@ -69,6 +69,11 @@ class _DownloadSettingsScreenState extends State<DownloadSettingsScreen> {
               ),
               const SizedBox(height: 12),
               const Text(
+                'الافتراضي: تحميلان معًا لسرعة أفضل وتوازن مع الإنترنت.',
+                style: TextStyle(fontSize: 11.5, color: SafiColors.muted),
+              ),
+              const SizedBox(height: 6),
+              const Text(
                 'ملاحظة: قد يؤدي رفع هذا الرقم إلى إبطاء هاتفك.',
                 style: TextStyle(fontSize: 11.5, color: SafiColors.muted),
               ),

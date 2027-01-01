@@ -17,6 +17,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:safi_app/models/models.dart';
 import 'package:safi_app/screens/download_settings_screen.dart';
+import 'package:safi_app/screens/downloads_screen.dart';
 import 'package:safi_app/screens/player_screen.dart';
 import 'package:safi_app/screens/transcript_screen.dart';
 import 'package:safi_app/models/download_settings.dart';
@@ -125,8 +126,9 @@ Future<void> savePng(WidgetTester tester, String name) async {
   await tester.pump(const Duration(seconds: 1));
 }
 
-Future<void> shoot(WidgetTester tester, String name, Widget child) async {
-  tester.view.physicalSize = phone;
+Future<void> shoot(WidgetTester tester, String name, Widget child,
+    {Size size = phone, Future<void> Function(WidgetTester)? afterPump}) async {
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
@@ -155,12 +157,27 @@ Future<void> shoot(WidgetTester tester, String name, Widget child) async {
   await tester.pump(const Duration(milliseconds: 400));
   await tester.pump(const Duration(milliseconds: 300));
   await tester.pump(const Duration(milliseconds: 300));
+  if (afterPump != null) await afterPump(tester);
   final boundary =
       shotKey.currentContext!.findRenderObject()! as RenderRepaintBoundary;
   final image = await boundary.toImage(pixelRatio: 2.0);
   final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
   Directory(outDir).createSync(recursive: true);
   File('$outDir/$name.png').writeAsBytesSync(bytes!.buffer.asUint8List());
+}
+
+/// تصوير الشجرة الحالية من غير ما نعيد بناءها: للنوافذ اللي بتفتح فوق
+/// الشاشة (قائمة التصفية مثلًا) وهي جوّه نفس حدود الرسم.
+Future<void> captureNow(WidgetTester tester, String name) async {
+  final boundary =
+      shotKey.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+  await tester.runAsync(() async {
+    final image = await boundary.toImage(pixelRatio: 2.0);
+    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+    Directory(outDir).createSync(recursive: true);
+    File('$outDir/$name.png').writeAsBytesSync(bytes!.buffer.asUint8List());
+    image.dispose();
+  });
 }
 
 DownloadItem card(String id, String title, DownloadPhase phase,
@@ -592,6 +609,20 @@ void main() {
     await savePng(tester, '07_subtitle_sheet');
   });
 
+  testWidgets('format sheet - subtitle mode step', (tester) async {
+    await openSheet(tester);
+    await tester.tap(find.byKey(const ValueKey<String>('mode-card-video')));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byKey(const ValueKey<String>('subtitle-switch')));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.text('العربية').first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 400));
+    await savePng(tester, '08_subtitle_mode_step');
+  });
+
   testWidgets('format sheet - text only tab', (tester) async {
     await openSheet(tester);
     await tester.tap(find.byKey(const ValueKey<String>('mode-card-text')));
@@ -909,6 +940,325 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     await savePng(tester, '19_player_360_long_caption');
   });
+  // ---------- معاينات محتاجة موافقة قبل التنفيذ ----------
+
+  // الشاشة نفسها بتتحط جوّه Scaffold في التطبيق: من غيره مفيش Material
+  // لخانة البحث وقائمة ⋮، والهارنس بيرسم مستطيلات خطأ.
+  Widget downloadsWith(List<DownloadItem> items) => Scaffold(
+        backgroundColor: SafiColors.background,
+        body: DownloadsScreen(
+        folders: SaveFolders.fallback,
+        items: items,
+        onCancel: (_) {},
+        onRemove: (_) {},
+        onRetry: (_) {},
+        onOpen: (_) {},
+        onOpenSubtitle: (_) {},
+        onOpenTranscript: (_) {},
+        onExportPdf: (_) {},
+        onShare: (_) {},
+        onOpenFolder: (_) {},
+        onPause: (_) {},
+        onResume: (_) {},
+        onMoveUp: (_) {},
+        onMoveDown: (_) {},
+        onSubtitle: (_) {},
+        canMoveUp: (_) => false,
+        canMoveDown: (_) => false,
+      ));
+
+  DownloadItem done(String id, String title, String label, int seconds,
+          {bool audio = false, int mb = 96}) =>
+      DownloadItem(
+        id: id,
+        title: title,
+        label: label,
+        phase: DownloadPhase.done,
+        percent: 100,
+        durationSeconds: seconds,
+        isAudio: audio,
+        kind: audio ? FormatKind.audio : FormatKind.video,
+        expectedBytes: mb * 1024 * 1024,
+        savedPath: '/storage/emulated/0/Download/Safi/$id',
+      );
+
+  testWidgets('downloads screen 360', (tester) async {
+    await shoot(
+      tester,
+      '10_downloads_360',
+      downloadsWith(<DownloadItem>[
+        done('a', 'حلقة ١٢ — ازاي تذاكر صح', '1080p · MP4', 762, mb: 96),
+        done('b', 'مقطوعة موسيقية هادية', 'صوت · M4A', 214, audio: true, mb: 8),
+        done('c', 'ملخص المحاضرة — نص فقط', '720p · MP4', 431, mb: 41),
+        done('d', 'طريقة تحضير القهوة المقطرة', '1080p · MP4', 1311, mb: 210),
+        done('e', 'مراجعة سريعة للفصل التالت', '480p · MP4', 523, mb: 33),
+        done('f', 'بودكاست عن النوم', 'صوت · M4A', 2402, audio: true, mb: 24),
+      ]),
+      size: const Size(360, 640),
+    );
+  });
+
+  // قائمة التصفية مفتوحة: اختبار لوحده لأن الهارنس بيقفل بعد أول تصوير
+  // في العملية الواحدة.
+  testWidgets('downloads funnel 360', (tester) async {
+    await shoot(
+      tester,
+      '11_downloads_funnel_360',
+      downloadsWith(<DownloadItem>[
+        done('a', 'حلقة ١٢ — ازاي تذاكر صح', '1080p · MP4', 762, mb: 96),
+        done('b', 'مقطوعة موسيقية هادية', 'صوت · M4A', 214, audio: true, mb: 8),
+        done('c', 'ملخص المحاضرة — نص فقط', '720p · MP4', 431, mb: 41),
+        done('d', 'طريقة تحضير القهوة المقطرة', '1080p · MP4', 1311, mb: 210),
+        done('e', 'مراجعة سريعة للفصل التالت', '480p · MP4', 523, mb: 33),
+        done('f', 'بودكاست عن النوم', 'صوت · M4A', 2402, audio: true, mb: 24),
+      ]),
+      size: const Size(360, 640),
+      afterPump: (tester) async {
+        await tester.tap(
+            find.byKey(const ValueKey<String>('downloads-media-filter')));
+        await tester.pump(const Duration(milliseconds: 320));
+        await tester.pump(const Duration(milliseconds: 200));
+      },
+    );
+  });
+
+  /// مقترح: اختيار مكان الترجمة. النص ده لسه مش منفّذ.
+  Widget modeChooser() => Container(
+        color: const Color(0x99000000),
+        alignment: Alignment.bottomCenter,
+        child: Container(
+          decoration: const BoxDecoration(
+            color: SafiColors.surface,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+          ),
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              const Text('الترجمة في الفيديو', style: SafiText.section),
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                decoration: BoxDecoration(
+                  color: SafiColors.gold.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: SafiColors.gold, width: 1),
+                ),
+                child: Row(
+                  children: <Widget>[
+                    const Icon(Icons.check_circle_rounded, size: 18, color: SafiColors.gold),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: const <Widget>[
+                          Text('في المعرض والتطبيقات (ثابتة)',
+                              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: SafiColors.text)),
+                          SizedBox(height: 3),
+                          Text('جزء من الصورة، وبتاخد وقت أطول في التنزيل.',
+                              style: TextStyle(fontSize: 11.5, color: SafiColors.muted)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.03),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: SafiColors.edge, width: 0.8),
+                ),
+                child: Row(
+                  children: <Widget>[
+                    const Icon(Icons.radio_button_unchecked_rounded, size: 18, color: SafiColors.muted),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: const <Widget>[
+                          Text('في صافي وVLC فقط (سريعة)',
+                              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: SafiColors.text)),
+                          SizedBox(height: 3),
+                          Text('ملف جنب الفيديو، ومابيبانش في المعرض.',
+                              style: TextStyle(fontSize: 11.5, color: SafiColors.muted)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: () {},
+                style: FilledButton.styleFrom(
+                  backgroundColor: SafiColors.gold,
+                  foregroundColor: SafiColors.background,
+                  minimumSize: const Size.fromHeight(44),
+                ),
+                child: const Text('تنزيل'),
+              ),
+            ],
+          ),
+        ),
+      );
+
+  testWidgets('subtitle mode chooser 360', (tester) async {
+    await shoot(tester, '12_subtitle_mode_360', modeChooser(),
+        size: const Size(360, 640));
+  });
+
+  /// قائمة اختيار الترجمة: نفس شكل الشيت الموجود، بأسماء اللغات.
+  Widget pickerSheet({required bool empty}) => Container(
+        color: const Color(0x99000000),
+        alignment: Alignment.bottomCenter,
+        child: Container(
+          decoration: const BoxDecoration(
+            color: SafiColors.surface,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+          ),
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 16, 16, 6),
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: Text('اختار الترجمة', style: SafiText.section),
+                ),
+              ),
+              if (empty)
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(16, 6, 16, 18),
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: Text('لا توجد ترجمة متاحة لهذا الفيديو.', style: SafiText.meta),
+                  ),
+                ),
+              for (final label in <String>['العربية', 'English', 'Français', 'الإنجليزية · تلقائية'])
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+                  child: Row(
+                    children: <Widget>[
+                      const Icon(Icons.subtitles_outlined, size: 17, color: SafiColors.gold),
+                      const SizedBox(width: 9),
+                      Expanded(
+                        child: Text(label,
+                            style: const TextStyle(fontSize: 13, color: SafiColors.text)),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+
+  testWidgets('subtitle picker 360', (tester) async {
+    await shoot(tester, '13_subtitle_picker_360', pickerSheet(empty: false),
+        size: const Size(360, 640));
+  });
+
+  testWidgets('subtitle picker empty 360', (tester) async {
+    await shoot(tester, '14_subtitle_picker_empty_360', pickerSheet(empty: true),
+        size: const Size(360, 640));
+  });
+
+  // ---------- صفحة الـPDF: معاينة تخطيط، مش ملف الـPDF نفسه ----------
+
+  final sampleCues = <Cue>[
+    Cue(start: Duration.zero, end: const Duration(seconds: 2), text: 'النهارده هنتكلم عن حاجة'),
+    Cue(start: const Duration(seconds: 2), end: const Duration(seconds: 4), text: 'النهارده هنتكلم عن حاجة بنعملها كل يوم'),
+    Cue(start: const Duration(seconds: 4), end: const Duration(seconds: 7), text: 'النهارده هنتكلم عن حاجة بنعملها كل يوم من غير ما نفكر فيها.'),
+    Cue(start: const Duration(seconds: 7), end: const Duration(seconds: 10), text: 'بنقيس كمية البن، وبنضبط درجة الطحن،'),
+    Cue(start: const Duration(seconds: 10), end: const Duration(seconds: 13), text: 'وبنسيب المية توصل لدرجة الحرارة الصح قبل ما نصب.'),
+    Cue(start: const Duration(seconds: 13), end: const Duration(seconds: 16), text: 'الخطوة دي لوحدها بتفرق في الطعم أكتر من أي أداة غالية.'),
+    Cue(start: const Duration(seconds: 16), end: const Duration(seconds: 19), text: 'بعد كده بنصب على مرتين،'),
+    Cue(start: const Duration(seconds: 19), end: const Duration(seconds: 22), text: 'بعد كده بنصب على مرتين، عشان البن يتشرّب المية بالتساوي.'),
+    Cue(start: const Duration(seconds: 22), end: const Duration(seconds: 25), text: 'لو الطعم لسه مر، جرّب طحن أخشن شوية.'),
+    Cue(start: const Duration(seconds: 25), end: const Duration(seconds: 28), text: 'ولو الطعم حامض زيادة، ابقى اطحن أنعم.'),
+  ];
+
+  Widget pdfPage(List<String> paragraphs) => Container(
+        color: const Color(0xFF3A3A3A),
+        alignment: Alignment.topCenter,
+        child: Container(
+          width: 595,
+          height: 842,
+          color: Colors.white,
+          padding: const EdgeInsets.all(42),
+          child: Directionality(
+            textDirection: TextDirection.rtl,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                const Text('ازاي تعمل قهوة أحسن في البيت',
+                    textAlign: TextAlign.right,
+                    style: TextStyle(
+                        fontFamily: 'Noto Sans Arabic',
+                        fontSize: 17,
+                        height: 1.25,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF111111))),
+                const SizedBox(height: 8),
+                for (final line in <String>[
+                  'المدة: 12:42',
+                  'اللغة: العربية',
+                  'https://www.youtube.com/watch?v=example',
+                  '2027-01-01',
+                ])
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 3),
+                    child: Text(line,
+                        textAlign: TextAlign.right,
+                        style: const TextStyle(
+                            fontFamily: 'Noto Sans Arabic',
+                            fontSize: 10.5,
+                            height: 1.25,
+                            color: Color(0xFF555555))),
+                  ),
+                const SizedBox(height: 6),
+                for (final paragraph in paragraphs)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Text(paragraph,
+                        textAlign: TextAlign.right,
+                        style: const TextStyle(
+                            fontFamily: 'Noto Sans Arabic',
+                            fontSize: 12,
+                            height: 1.25,
+                            color: Color(0xFF111111))),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+  testWidgets('pdf page preview', (tester) async {
+    final paragraphs = narrativeParagraphs(sampleCues);
+    // النص الحقيقي من نفس الدالة اللي الـPDF بياخد منها: ملف نصي للمراجعة.
+    final text = StringBuffer()
+      ..writeln('ازاي تعمل قهوة أحسن في البيت')
+      ..writeln('المدة: 12:42')
+      ..writeln('اللغة: العربية')
+      ..writeln('https://www.youtube.com/watch?v=example')
+      ..writeln('2027-01-01')
+      ..writeln();
+    for (final paragraph in paragraphs) {
+      text.writeln(paragraph);
+      text.writeln();
+    }
+    Directory(outDir).createSync(recursive: true);
+    File('$outDir/sample_export.txt').writeAsStringSync(text.toString().trimRight() + '\n');
+    await shoot(tester, '15_pdf_page', pdfPage(paragraphs),
+        size: const Size(595, 842));
+  });
+
 }
 
 MediaInfo _media() => const MediaInfo(

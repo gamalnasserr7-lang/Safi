@@ -4,7 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:safi_app/format_utils.dart';
 import 'package:safi_app/models/models.dart';
-import 'package:safi_app/theme/app_theme.dart';
 import 'package:safi_app/services/subtitles.dart';
 import 'package:safi_app/services/ytdlp_service.dart';
 import 'package:safi_app/widgets/download_row.dart';
@@ -109,7 +108,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('العربية'), findsOneWidget);
     // أسماء اللغات بتتكتب بالعربي في الواجهة العربية.
-    expect(find.text('الإنجليزية · تلقائي'), findsOneWidget);
+    // الاسم والوسم عنصرين منفصلين: كل واحد باتجاهه.
+    expect(find.text('الإنجليزية'), findsOneWidget);
+    expect(find.text('تلقائية'), findsOneWidget);
 
     await tester.tap(find.text('العربية'));
     await tester.pumpAndSettle();
@@ -215,9 +216,15 @@ void main() {
       ),
     ));
     await tester.pump();
-    expect(find.text('الترجمة · عربي'), findsOneWidget);
+    // الصف المنزّل مالوش شيب ترجمة: الترجمة المحفوظة بتتعرض من ⋮، والصف
+    // بيفضل سطر معلومات واحد.
+    await tester.tap(find.byKey(const ValueKey<String>('row-overflow')));
+    await tester.pumpAndSettle();
+    expect(find.text('ترجمة'), findsNothing);
+    await tester.tapAt(const Offset(4, 4));
+    await tester.pumpAndSettle();
 
-    // ومسار من غير ملف: الزرار يرجع، والشيب مايبانش.
+    // ومسار من غير ملف: الزرار يرجع.
     await tester.pumpWidget(MaterialApp(
       home: Directionality(
         textDirection: TextDirection.rtl,
@@ -234,9 +241,6 @@ void main() {
     expect(find.text('ترجمة'), findsOneWidget);
     await tester.tapAt(const Offset(4, 4));
     await tester.pumpAndSettle();
-    // لون سطر الترجمة نفسه: باهت = الملف مش على القرص.
-    final line = tester.widget<Text>(find.text('الترجمة · عربي'));
-    expect(line.style?.color, SafiColors.muted);
   });
 
   testWidgets('صف منزّل: فتح جوّه التطبيق، ومكان الملف بصراحة', (tester) async {
@@ -269,12 +273,11 @@ void main() {
     ));
     await tester.pump();
 
-    expect(find.text('فتح'), findsOneWidget);
-    // «مشغّل تاني» اتشال من التطبيق: مفيش زرار تاني بيفتح برّه.
+    // الصف المنزّل بيفتح بالدوس على العنوان نفسه، مفيش زرار «فتح».
+    expect(find.text('فتح'), findsNothing);
     expect(find.text('مشغّل تاني'), findsNothing);
-    expect(find.textContaining('محفوظ في مجلد Safi'), findsOneWidget);
 
-    await tester.tap(find.text('فتح'));
+    await tester.tap(find.text('فيديو'));
     await tester.pump();
     expect(openedInside, 1);
 
@@ -294,6 +297,7 @@ void main() {
       ),
     ));
     await tester.pump();
-    expect(find.textContaining('محفوظ جوّه التطبيق'), findsOneWidget);
+    // الصف المنزّل مابيقولش مكان الملف في سطر: المكان بقى في ⋮ «التفاصيل».
+    expect(find.textContaining('محفوظ جوّه التطبيق'), findsNothing);
   });
 }

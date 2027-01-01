@@ -11,17 +11,19 @@ const List<int> speedLimitOptions = <int>[0, 500, 1024, 2048, 5120, 10240];
 
 class DownloadSettings {
   const DownloadSettings({
-    this.maxConcurrentWifi = 5,
-    this.maxConcurrentMobile = 1,
+    this.maxConcurrentWifi = 2,
+    this.maxConcurrentMobile = 2,
     this.speedLimitKbps = 0,
     this.mobileDataAllowed = true,
     this.folder = defaultDownloadFolder,
   });
 
-  /// أقصى عدد تنزيلات في نفس الوقت على Wi-Fi (١–٥).
+  /// أقصى عدد تنزيلات في نفس الوقت على Wi-Fi (١–٥). الافتراضي ٢: سرعة
+  /// أحسن من واحد، ومن غير ما يزاحم باقي استخدام النت.
   final int maxConcurrentWifi;
 
-  /// أقصى عدد على بيانات الهاتف (١–٥).
+  /// أقصى عدد على بيانات الهاتف (١–٥). الافتراضي ٢ كمان، والقيمة دي
+  /// بتتحفظ لو المستخدم غيّرها بنفسه.
   final int maxConcurrentMobile;
 
   /// حد السرعة بالكيلوبايت/ثانية. صفر = غير محدود.

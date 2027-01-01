@@ -76,15 +76,22 @@ internal class PlaybackService : Service() {
         super.onCreate()
         running = true
         createChannel()
-        registerReceiver(
-            receiver,
-            IntentFilter().apply {
-                addAction(ACTION_PLAY_PAUSE)
-                addAction(ACTION_NEXT)
-                addAction(ACTION_PREV)
-                addAction(ACTION_CLOSE)
-            },
-        )
+        // أندرويد ١٣+ (وtargetSdk 35) بيرفض registerReceiver من غير ما تقول
+        // إذا كان المستقبل مكشوف للتطبيقات التانية ولا لأ، وبيرمي
+        // SecurityException جوه onCreate — الخدمة كانت بتقع على الجهاز
+        // (OnePlus CPH2465، أندرويد 15). الأزرار دي بتيجي من إشعار نفس
+        // التطبيق، فمش مكشوفة لأي حد.
+        val filter = IntentFilter().apply {
+            addAction(ACTION_PLAY_PAUSE)
+            addAction(ACTION_NEXT)
+            addAction(ACTION_PREV)
+            addAction(ACTION_CLOSE)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(receiver, filter)
+        }
         requestFocus()
     }
 

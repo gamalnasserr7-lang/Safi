@@ -9,10 +9,20 @@ Widget _host(Widget child) => MaterialApp(theme: buildTheme(), home: child);
 
 void main() {
   group('الموديل', () {
-    test('الافتراضي: ٥ على Wi-Fi، واحدة على الموبايل، بلا حد سرعة، الموبايل مسموح', () {
+    test('الافتراضي تحميلان معًا', () {
       const settings = DownloadSettings();
-      expect(settings.maxConcurrentWifi, 5);
-      expect(settings.maxConcurrentMobile, 1);
+      expect(settings.maxConcurrentWifi, 2);
+      expect(settings.maxConcurrentMobile, 2);
+      // والقيمة اللي المستخدم حفظها بتفضل زي ما هي.
+      const custom = DownloadSettings(maxConcurrentWifi: 4, maxConcurrentMobile: 3);
+      expect(custom.maxConcurrentWifi, 4);
+      expect(custom.maxConcurrentMobile, 3);
+    });
+
+    test('الافتراضي: تحميلان على Wi-Fi، تحميلان على الموبايل، بلا حد سرعة', () {
+      const settings = DownloadSettings();
+      expect(settings.maxConcurrentWifi, 2);
+      expect(settings.maxConcurrentMobile, 2);
       expect(settings.speedLimitKbps, 0);
       expect(settings.mobileDataAllowed, isTrue);
       expect(settings.folder, defaultDownloadFolder);

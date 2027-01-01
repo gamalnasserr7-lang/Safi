@@ -6,7 +6,9 @@
 library;
 
 /// مدة الكولداون بعد 429. أطول بعد كل تكرار.
-const Duration subtitleCooldownBase = Duration(minutes: 3);
+/// أول قفل قصير: 429 واحدة مش سبب تقفل الترجمة ٣ دقايق. التصاعد بعد كده
+/// بيمنع ضرب السيرفر بلا داعي.
+const Duration subtitleCooldownBase = Duration(seconds: 45);
 const Duration subtitleCooldownMax = Duration(minutes: 30);
 
 /// رسالة المستخدم لما المصدر بيرفض مؤقتًا.
@@ -24,11 +26,19 @@ class SubtitleCooldown {
   final Map<String, int> _hits = <String, int>{};
 
   /// مفتاح من هوست الرابط وكود المسار: نفس اللغة على هوست تاني مش مقفولة.
-  static String keyFor({required String url, required String trackCode}) {
+  ///
+  /// [translated] بتفصل الطلب المترجَم (tlang=) عن المسار الأصلي: يوتيوب
+  /// بيرفض الترجمات المترجَمة بسرعة، والمسار الأصلي بيفضل شغّال. القفل
+  /// المشترك كان بيمنع الاتنين مع بعض.
+  static String keyFor({
+    required String url,
+    required String trackCode,
+    bool translated = false,
+  }) {
     final host = Uri.tryParse(url.trim())?.host.toLowerCase() ?? 'unknown';
     final code = trackCode.trim().toLowerCase().replaceAll('_', '-');
     final primary = code.isEmpty ? 'und' : code.split('-').first;
-    return '$host|$primary';
+    return '$host|$primary${translated ? '|tlang' : ''}';
   }
 
   /// لسه في الكولداون؟ بيرجّع الثواني الباقية (٠ = مسموح).

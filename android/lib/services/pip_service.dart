@@ -33,6 +33,54 @@ class PipService {
   /// المستخدم دوس زرار التشغيل جوه نافذة PiP.
   Stream<void> get toggles => _toggles.stream;
 
+  /// الصورة المصغّرة تتفتح لوحدها لما المستخدم يخرج من التطبيق.
+  ///
+  /// أندرويد ١٢+ بيدخل بنفسه (setAutoEnterEnabled)، والأقدم بيتنادى من
+  /// onUserLeaveHint في النشاط. النداء بيتكرر مع كل تغيير حالة تشغيل، لأن
+  /// الأزرار جوه النافذة بتتحدث معاه.
+  Future<void> autoEnter({
+    required bool on,
+    required int width,
+    required int height,
+    required bool playing,
+  }) async {
+    try {
+      await _channel.invokeMethod<bool>('autoEnter', <String, Object?>{
+        'on': on,
+        'width': width,
+        'height': height,
+        'playing': playing,
+      });
+    } catch (_) {
+      // مش مدعوم على الجهاز: الزرار العادي لسه شغال.
+    }
+  }
+
+  /// النافذة المصغّرة مفتوحة دلوقتي؟ الحقيقة من النظام، مش من آخر حدث.
+  Future<bool> isActive() async {
+    try {
+      final active = await _channel.invokeMethod<bool>('state');
+      return active ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// الشاشة تفضل صاحية طول ما الفيديو شغّال.
+  ///
+  /// من غير العلم ده الشاشة بتقفل وهي بتعرض، والجهاز بيوقف الفيديو معاها.
+  /// بيتشال مع خروج المشغّل، مش مع وقفة مؤقتة.
+  Future<void> keepScreenOn(bool on) async {
+    try {
+      await _channel.invokeMethod<void>(
+        'keepScreenOn',
+        <String, Object?>{'on': on},
+      );
+    } catch (_) {
+      // قناة مش موجودة: مفيش حاجة تتغير.
+    }
+  }
+
   /// الجهاز بيدعم PiP؟ (أندرويد ٨+ وفيه الميزة)
   Future<bool> supported() async {
     try {

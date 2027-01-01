@@ -12,13 +12,16 @@ SubtitleTrack track(
 
 void main() {
   group('اختيار الترجمة بره المشغّل', () {
-    test('بيرجّع التراكات اللي ليها رابط بس', () {
+    test('اللي ليها رابط الأول، واللي مالهاش رابط بتفضل في القايمة', () {
+      // **تغيير مقصود:** الفلتر القديم كان بيرجّع اللي ليها رابط بس، وده
+      // اللي خلّى ١١ لغة تبقى صف واحد (تراكات المحرك بلا رابط). المحرك
+      // بينزّل اللغة بكودها، فالصف شغّال.
       final out = pickerSubtitleTracks(<SubtitleTrack>[
         track('ar', name: 'العربية'),
         track('en', name: 'English', url: null),
         track('fr', name: 'Français', url: '  '),
       ]);
-      expect(out.map((t) => t.code), <String>['ar']);
+      expect(out.map((t) => t.code), <String>['ar', 'en', 'fr']);
     });
 
     test('دردشة البث المباشر مش ترجمة', () {

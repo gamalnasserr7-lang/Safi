@@ -5,6 +5,7 @@ import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -87,6 +88,13 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "delete" -> {
                     val path = call.argument<String>("path") ?: ""
+                    // عملية شغالة على الملف (قص، إظهار، نقل للخزنة، استخراج
+                    // صوت): المسح بيشيل الملف من تحت العملية والناتج بيضيع.
+                    val busy = ItemOps.busyWith(path)
+                    if (busy != null) {
+                        result.success("busy")
+                        return@setMethodCallHandler
+                    }
                     result.success(MediaDeleter.delete(this, path))
                 }
                 else -> result.notImplemented()
@@ -171,6 +179,13 @@ class MainActivity : FlutterActivity() {
             setMethodCallHandler { call, result ->
                 when (call.method) {
                     "start", "update" -> {
+                        // أندرويد ١٢+ بيرفض بدء خدمة أمامية من الخلفية.
+                        // "update" مش نداء بدء: لو الخدمة مش شغالة، بنرد
+                        // false بدل ما نرمي استثناء يختفي في catch.
+                        if (call.method == "update" && !PlaybackService.isRunning()) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
                         val intent = Intent(this@MainActivity, PlaybackService::class.java).apply {
                             action = if (call.method == "start") {
                                 PlaybackService.ACTION_START
@@ -179,6 +194,7 @@ class MainActivity : FlutterActivity() {
                             }
                             putExtra("title", call.argument<String>("title") ?: "")
                             putExtra("playing", call.argument<Boolean>("playing") ?: true)
+                            putExtra("secret", call.argument<Boolean>("secret") ?: false)
                         }
                         try {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -190,6 +206,11 @@ class MainActivity : FlutterActivity() {
                         } catch (t: Throwable) {
                             result.success(false)
                         }
+                    }
+                    "state" -> {
+                        // الحالة من الخدمة نفسها: قفل الاستيقاظ والتشغيل
+                        // والسرية، مش أرقام مكتوبة في الواجهة.
+                        result.success(PlaybackService.lastState)
                     }
                     "stop" -> {
                         try {
@@ -213,6 +234,7 @@ class MainActivity : FlutterActivity() {
             setMethodCallHandler { call, result ->
                 when (call.method) {
                     "supported" -> result.success(controller.supported())
+                    "state" -> result.success(controller.isActive())
                     "enter" -> {
                         val width = call.argument<Int>("width") ?: 16
                         val height = call.argument<Int>("height") ?: 9
@@ -223,6 +245,31 @@ class MainActivity : FlutterActivity() {
                         controller.update(call.argument<Boolean>("playing") ?: false)
                         result.success(null)
                     }
+                    // الصورة المصغّرة لوحدها لما المستخدم يخرج: أندرويد ١٢+
+                    // بيتصرف بنفسه، والأقدم بيتنادى من onUserLeaveHint.
+                    "autoEnter" -> {
+                        result.success(
+                            controller.setAutoEnter(
+                                call.argument<Boolean>("on") ?: false,
+                                call.argument<Int>("width") ?: 16,
+                                call.argument<Int>("height") ?: 9,
+                                call.argument<Boolean>("playing") ?: false,
+                            ),
+                        )
+                    }
+                    // الشاشة تفضل صاحية طول ما المشغّل مفتوح: من غير العلم
+                    // ده الجهاز بيقفل الشاشة وهو شغّال، وبيوقف الفيديو.
+                    "keepScreenOn" -> {
+                        val on = call.argument<Boolean>("on") ?: false
+                        runOnUiThread {
+                            if (on) {
+                                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                            } else {
+                                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                            }
+                        }
+                        result.success(true)
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -232,6 +279,16 @@ class MainActivity : FlutterActivity() {
         // فتح، وبيتبعت كل مرة (نفس الرقم = تحديث للمهمة مش تكرار).
         UpdateCheckJob.schedule(this)
         UpdateNotifications.ensureChannel(this)
+    }
+
+    /// المستخدم خرج من التطبيق (زرار الهوم): على أندرويد أقل من ١٢ إحنا
+    /// اللي بندخل PiP، لأن setAutoEnterEnabled مش موجود.
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        val controller = pip
+        if (controller != null && controller.wantsAutoEnter()) {
+            controller.enter(16, 9, true)
+        }
     }
 
     /// المستخدم رجع للتطبيق (مثلًا بعد ما سمح بتثبيت التطبيقات): لو فيه نسخة

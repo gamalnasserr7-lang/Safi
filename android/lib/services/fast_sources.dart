@@ -48,24 +48,24 @@ class FastSource {
     // صف واحد على الأقل دايمًا: الرابط المباشر نفسه. من غيره الشيت بيقول
     // «مفيش فيديو» وهو شايل فيديو جاهز.
     formats: <FormatOption>[
-      // كل جودة اتجابت بتتعرض: HD وSD لو الاتنين موجودين.
+      // كل جودة اتجابت بتتعرض، باسم يوصفها من غير اختصارات ولا أرقام
+      // مخترعة: الصفحة بتقول «HD/SD» من غير أبعاد حقيقية، والأبعاد اللي
+      // كنا بنحطها (720/360) كانت تخمين. الرقم الحقيقي بييجي من الفحص.
       if (hdUrl != null)
         FormatOption(
           id: '$kind-hd',
-          label: 'HD',
+          label: 'أعلى جودة',
           sub: 'MP4',
           kind: FormatKind.video,
-          height: 720,
           hasAudio: true,
           playUrl: hdUrl,
         ),
       if (sdUrl != null && sdUrl != hdUrl)
         FormatOption(
           id: '$kind-sd',
-          label: 'SD',
+          label: 'جودة أخف',
           sub: 'MP4',
           kind: FormatKind.video,
-          height: 360,
           hasAudio: true,
           playUrl: sdUrl,
         ),

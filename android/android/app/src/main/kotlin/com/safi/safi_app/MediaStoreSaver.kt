@@ -23,13 +23,21 @@ object MediaStoreSaver {
     /// والملف كان بيروح لمساحة التطبيق بدل ما يبان للمستخدم.
     /// مجلد الترجمات والنصوص. المستخدم طلبه بنفسه: مجلد عربي جوّه Documents
     /// عشان يلاقي النص من غير ما يدوّر في مجلد التنزيلات.
-    private const val TRANSCRIPTS_DIR = "Documents/Safi/الترجمات"
+    /// ملف النص والترجمة جانب ملف الـPDF في نفس المجلد: المستخدم بيدوّر
+    /// على «ملفات الفيديو اللي نزّلتها» في مكان واحد، مش في تلات مجلدات.
+    /// (الـ.srt بيفضل جنب الفيديو في مجلد الوسائط، والمشغّل بيلاقيه هناك.)
+    private const val TRANSCRIPTS_DIR = "Download/مجلد الترجمات"
 
     /// ملف الترجمة (.srt) بيفضل جنب الفيديو في مجلد الوسائط، مش في الترجمات.
     private const val SUBTITLE_DIR = "Download/Safi"
     private const val AUDIO_DIR = "Music/Safi"
 
-    fun publish(context: Context, source: File, isAudio: Boolean): String {
+    fun publish(
+        context: Context,
+        source: File,
+        isAudio: Boolean,
+        deleteSource: Boolean = true,
+    ): String {
         val relative = if (isAudio) AUDIO_DIR else VIDEO_DIR
         val mime = mimeFor(source)
         val displayName = safeDisplayName(source.name)
@@ -39,9 +47,11 @@ object MediaStoreSaver {
         // MediaStore بدل ما التنزيل يضيع.
         val chosen = SafiFolder.publish(context, source, mime, displayName)
         if (chosen != null) {
-            try {
-                source.delete()
-            } catch (_: Throwable) {
+            if (deleteSource) {
+                try {
+                    source.delete()
+                } catch (_: Throwable) {
+                }
             }
             return chosen
         }
@@ -80,7 +90,7 @@ object MediaStoreSaver {
                     // المحفوظ مش هيلاقي الملف لما المستخدم يدوس «فتح» أو
                     // «مشاركة».
                     val actualName = displayNameOf(resolver, uri) ?: displayName
-                    source.delete()
+                    if (deleteSource) source.delete()
                     // المسار المطلق مش النسبي: التطبيق بيشغّل الملف بنفسه،
                     // ومحتاج مسار يقدر يقراه زي ما هو.
                     val absolute = File(
@@ -114,7 +124,10 @@ object MediaStoreSaver {
         relativeDir: String = TRANSCRIPTS_DIR,
     ): String {
         val extension = source.extension.ifEmpty { "srt" }
-        val wanted = if (videoStem != null && videoStem.isNotBlank()) "$videoStem.$extension" else source.name
+        // الاسم الاحتياطي بيتنضّف من بادئة الأرقام: اسم الملف المؤقت بيبدأ
+        // بميكروثانية عشان يبقى فريد، ومكانش لازم يظهر في اسم المستخدم.
+        val fallback = source.name.replaceFirst(Regex("^\\d+-"), "")
+        val wanted = if (videoStem != null && videoStem.isNotBlank()) "$videoStem.$extension" else fallback
         val displayName = safeDisplayName(wanted)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {
@@ -141,6 +154,19 @@ object MediaStoreSaver {
                     }
                     val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
                     resolver.update(uri, done, null, null)
+                    // فهرس الوسائط بيتحدّث زي ملف الـPDF بالظبط: بعض
+                    // تطبيقات الملفات بتقرا فهرس قديم لحد ما المسح يمشي.
+                    try {
+                        val actual = displayNameOf(resolver, uri) ?: displayName
+                        android.media.MediaScannerConnection.scanFile(
+                            context,
+                            arrayOf(Environment.getExternalStorageDirectory().absolutePath + "/" + relativeDir + "/" + actual),
+                            null,
+                            null,
+                        )
+                    } catch (_: Throwable) {
+                        // المسح مش شرط للنجاح: الصف موجود والملف مكتوب.
+                    }
                     val actualName = displayNameOf(resolver, uri) ?: displayName
                     source.delete()
                     // المسار المطلق مش النسبي، زي ما بنعمل مع الفيديو بالظبط:
@@ -273,6 +299,11 @@ object MediaStoreSaver {
         val rawStem = if (dot > 0) name.substring(0, dot) else name
         val stem = rawStem
             .replace(Regex("[\\\\/\u0000-\u001F]"), " ")
+            // إيموجي وعلامات تزيين: الاسم بيتحفظ في MediaStore وبيرجع في
+            // مسار، وأجهزة كتير بتمسخ المحارف دي فيطلع ملف باسم مختلف عن
+            // اللي حفظناه في الصف (والفتح والمشاركة يفضلوا يفشلوا).
+            .replace(Regex("[\\p{So}\\p{Sk}\\uFE0F\\u200D]"), "")
+            .replace("#", " ")
             .replace("..", "_")
             .trim()
             .trimStart('.')

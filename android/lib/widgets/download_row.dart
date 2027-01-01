@@ -36,6 +36,7 @@ class DownloadRow extends StatelessWidget {
     this.onOpenSubtitle,
     this.onOpenTranscript,
     this.onExportPdf,
+    this.onDismissMissing,
   });
 
   final DownloadItem item;
@@ -68,6 +69,10 @@ class DownloadRow extends StatelessWidget {
 
   /// حفظ الترجمة كملف PDF.
   final VoidCallback? onExportPdf;
+
+  /// شيل علامة «الملف مش موجود على الجهاز» من الصف. المستخدم هو اللي
+  /// بيقرّر إن الملف راح، أو إن الفحص غلط والملف موجود في مكان تاني.
+  final VoidCallback? onDismissMissing;
 
   /// «نزّل دلوقتي» على صف ممسوك «في انتظار Wi-Fi»: تجاوز بلمسة واحدة.
   final VoidCallback? onOverrideNetwork;
@@ -144,14 +149,42 @@ class DownloadRow extends StatelessWidget {
               ),
               // نسبة فاضية (0%) وهي مش بتتحرك مش معلومة: بتتشال والصف
               // بيقول مرحلته في السطر اللي تحت بدلها.
-              if (active && !item.starting) ...[
+              // الصفر الثابت جنب شريط ماشي كذبة: بيقول «٠٪» والصف بيعمل
+              // حاجة. في حالة التجهيز الرقم بيتخفي والشريط بيتكلم.
+              if (active &&
+                  !item.starting &&
+                  item.prepStage.isEmpty &&
+                  item.percent > 0) ...[
                 const SizedBox(width: 8),
-                Text(
-                  '${item.percent.toStringAsFixed(0)}%',
-                  style: SafiText.percent,
+                // النسبة بتصغر بدل ما تزقّ سطر الحالة: على ٣٦٠dp بخط ١.٣
+                // كانت بتاخد نص العرض، وسطر السرعة يتقص.
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 62),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Text(
+                      '${item.percent.toStringAsFixed(0)}%',
+                      style: SafiText.percent,
+                    ),
+                  ),
                 ),
               ],
             ],
+          ),
+          // سطر الحالة سطر كامل بعرض الكارت، مش جوّه الهيدر: الشارة
+          // والنسبة كانوا بيسحبوا العرض منه، وعلى ٣٦٠dp بخط ١.٣ كان بيتقص.
+          const SizedBox(height: 4),
+          // سطر كامل بعرض الكارت، من غير أيقونة: الأيقونة كانت بتاكل عرض
+          // وارتفاع، والسطر نفسه هو المعلومة.
+          Text(
+            _statusLine(),
+            key: const ValueKey<String>('row-status'),
+            maxLines: _statusLines,
+            overflow: TextOverflow.ellipsis,
+            style: SafiText.meta.copyWith(
+              color: failed ? const Color(0xFFE8A0A0) : SafiColors.muted,
+            ),
           ),
           // ملف الترجمة اللي نزل مع الفيديو: سطر لوحده بيتقري بالدوس عليه.
           // الصف بيتبني من `subtitlePath` المحفوظ، فبيفضل ظاهر بعد إعادة
@@ -165,7 +198,13 @@ class DownloadRow extends StatelessWidget {
           // على شاشة واحدة.
           if (active || item.isPaused) ...[
             const SizedBox(height: 11),
-            if (item.merging && item.phase == DownloadPhase.running)
+            // قبل أول بايت (تجهيز/استخراج/تبديل مصدر) مفيش نسبة حقيقية:
+            // شريط بيمشي من غير رقم بدل شريط واقف عند ٠٪.
+            if ((item.merging && item.phase == DownloadPhase.running) ||
+                (item.phase == DownloadPhase.running &&
+                    (item.starting ||
+                        item.prepStage.isNotEmpty ||
+                        item.percent <= 0)))
               _indeterminateBar(accent)
             else
               _bar(accent, active || item.isPaused ? item.percent / 100 : 1),
@@ -251,17 +290,6 @@ class DownloadRow extends StatelessWidget {
                   fontSize: 9.5,
                   fontWeight: FontWeight.w700,
                   color: color,
-                ),
-              ),
-            ),
-            const SizedBox(width: 7),
-            Expanded(
-              child: Text(
-                _statusLine(),
-                maxLines: _statusLines,
-                overflow: TextOverflow.ellipsis,
-                style: SafiText.meta.copyWith(
-                  color: failed ? const Color(0xFFE8A0A0) : SafiColors.muted,
                 ),
               ),
             ),
@@ -498,6 +526,50 @@ class DownloadRow extends StatelessWidget {
                   // جملة «تم» اللي فيها حاجة تتقال (الترجمة مادخلتش
                   // الفيديو مثلًا): بتفضل على الصف بعد ما يخلص. السطر ده
                   // كان اتشال في ترميم الصف، والرسالة بقت بتضيع.
+                  // مكان الملفات: النص والـPDF بقوا في مجلد واحد، والترجمة
+                  // جنب الفيديو. السطر ده بيقولها للمستخدم بدل ما يدوّر في
+                  // تلات مجلدات.
+                  if ((item.transcriptPath ?? '').isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    const Text(
+                      'النص والـPDF في التنزيلات/مجلد الترجمات، والترجمة جنب الفيديو.',
+                      style: TextStyle(fontSize: 10.5, color: SafiColors.muted),
+                    ),
+                  ],
+                  if (item.missingOnDevice) ...[
+                    const SizedBox(height: 4),
+                    Row(
+                      children: <Widget>[
+                        const Icon(Icons.error_outline_rounded, size: 14, color: SafiColors.red),
+                        const SizedBox(width: 6),
+                        const Expanded(
+                          child: Text(
+                            'الملف مش موجود على الجهاز.',
+                            style: TextStyle(fontSize: 11, color: SafiColors.red),
+                          ),
+                        ),
+                        // العلامة دي استنتاج من فحص، والفحص ممكن يغلط (ملف
+                        // على كارت اتشال، أو مسار اتغيّر). المستخدم يشيلها
+                        // بنفسه بدل ما تفضل على الصف للأبد.
+                        if (onDismissMissing != null)
+                          GestureDetector(
+                            onTap: onDismissMissing,
+                            child: const Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 6),
+                              child: Text(
+                                'شيل العلامة',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: SafiColors.red,
+                                  fontWeight: FontWeight.w700,
+                                  decoration: TextDecoration.underline,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
                   if ((item.message ?? '').isNotEmpty) ...[
                     const SizedBox(height: 4),
                     _noteLine(),
@@ -885,6 +957,11 @@ class DownloadRow extends StatelessWidget {
     if (item.phase == DownloadPhase.done && item.lowerQuality) {
       return 2;
     }
+    // سطر السرعة والوقت بيطول مع الأرقام: سطرين بدل قص على ٣٦٠dp بخط
+    // كبير. الصف بيطول شوية، ومفيش معلومة بتضيع.
+    if (item.phase == DownloadPhase.running) {
+      return 3;
+    }
     if (item.phase == DownloadPhase.running &&
         (item.updatingEngine || item.merging)) {
       return 2;
@@ -930,14 +1007,24 @@ class DownloadRow extends StatelessWidget {
         }
         if (item.updatingEngine) return 'المحرك قديم - بحدّثه وأحاول تاني…';
         if (item.merging) return 'بيدمج الصورة والصوت…';
+        // الحجم النازل بيتشال لما تكون السرعة موجودة: النسبة فوق بتقول
+        // التقدّم، والسطر على ٣٦٠dp بخط كبير كان بيتقص. السرعة والوقت
+        // أهم معلومتين وهو مستني.
+        final hasSpeed = formatSpeed(item.speedBytesPerSecond) != '-';
         final parts = <String>[
-          if (item.downloadedBytes != null) formatBytes(item.downloadedBytes),
+          if (!hasSpeed && item.downloadedBytes != null)
+            formatBytes(item.downloadedBytes),
           formatSpeed(item.speedBytesPerSecond),
           formatEta(item.etaSeconds),
         ].where((part) => part != '-' && part.isNotEmpty).toList();
         if (item.isDemo) parts.add('عرض');
-        // نسبة بدأت والسرعة لسه ماجتش: بنقول إنه بيبدأ بدل سطر فاضي.
-        if (parts.isEmpty) return 'بيبدأ التحميل…';
+        // نسبة بدأت والسرعة لسه ماجتش: الكلمة من المرحلة الحقيقية اللي
+        // الكوتلن بعتها (بيدوّر على الرابط، بيجيب رابط الصوت…) بدل سطر
+        // عام مايقولش حاجة.
+        if (parts.isEmpty) {
+          if (item.prepStage.isNotEmpty) return prepStageLabel(item.prepStage);
+          return item.starting ? prepStageLabel('prepare') : 'بيبدأ التحميل…';
+        }
         return parts.join(' · ');
       case DownloadPhase.done:
         if (item.trimming) return 'بيقص الفيديو…';

@@ -18,6 +18,17 @@ stage = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(stage)
 
 
+def _dynamic_tag_offset(blob: bytes, tag: int) -> int | None:
+    """إزاحة الوسم المطلوب في جدول ELF الديناميكي، أو None."""
+    table = stage._strtab(blob)
+    if table is None:
+        return None
+    for found, _val, entry_off in table[2]:
+        if found == tag:
+            return entry_off
+    return None
+
+
 @unittest.skipUnless((STAGE / 'libwebp.so').is_file(), 'staged libs not present')
 class RunpathTest(unittest.TestCase):
     def test_every_staged_lib_is_origin(self):
@@ -34,6 +45,36 @@ class RunpathTest(unittest.TestCase):
                 '$ORIGIN',
                 f'{path.name} مش $ORIGIN في المجلد المتحضّر',
             )
+
+    def test_a_library_with_rpath_instead_of_runpath_fails(self):
+        """DT_RPATH (الوسم 15) مكان DT_RUNPATH: اللينكر بيدوّر في المكان الغلط.
+
+        الحالة الحقيقية على الجهاز: libwebpmux مالقاش libsharpyuv جنبه.
+        """
+        blob = bytearray((STAGE / 'libwebpmux.so').read_bytes())
+        tag_off = _dynamic_tag_offset(bytes(blob), 29)
+        self.assertIsNotNone(tag_off, 'مفيش DT_RUNPATH في المكتبة المرجعية')
+        blob[tag_off : tag_off + 8] = (15).to_bytes(8, 'little')
+        self.assertEqual(stage.rpath_of(bytes(blob)), '$ORIGIN')
+        self.assertIsNone(stage.runpath_of(bytes(blob)))
+        self.assertIsNotNone(stage.runpath_problem(bytes(blob)))
+
+    def test_a_library_with_no_path_tag_at_all_fails(self):
+        """«مفيش وسم مسار» كان بيعتبر نجاح، وهو بالظبط سبب فشل الأجهزة."""
+        blob = bytearray((STAGE / 'libwebpmux.so').read_bytes())
+        tag_off = _dynamic_tag_offset(bytes(blob), 29)
+        self.assertIsNotNone(tag_off, 'مفيش DT_RUNPATH في المكتبة المرجعية')
+        # 30 وسم غير مستخدم في ELF: المكتبة تبقى من غير أي مسار بحث.
+        blob[tag_off : tag_off + 8] = (30).to_bytes(8, 'little')
+        self.assertIsNone(stage.runpath_of(bytes(blob)))
+        self.assertIsNone(stage.rpath_of(bytes(blob)))
+        self.assertIsNotNone(stage.runpath_problem(bytes(blob)))
+
+    def test_a_patched_library_has_no_path_problem(self):
+        """المكتبة بعد patch_names (مسار Termux بقى $ORIGIN) عدّت الفحص."""
+        blob = bytearray((STAGE / 'libwebpmux.so').read_bytes())
+        stage.patch_names(blob, {})
+        self.assertIsNone(stage.runpath_problem(bytes(blob)))
 
     def test_patch_moves_every_staged_lib_to_origin(self):
         with tempfile.TemporaryDirectory() as tmp:

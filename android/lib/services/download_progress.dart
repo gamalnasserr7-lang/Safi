@@ -127,13 +127,21 @@ class SpeedMeter {
 }
 
 /// مراحل الشغل المحلي بعد النقل. النسبة ثابتة على ٩٩ والكلمة بتتغير.
-enum PostStage { none, merge, trim, burn, finalize }
+enum PostStage { none, mux, merge, trim, subtitle, burn, verify, finalize }
 
 /// كود المرحلة اللي بييجي من الكوتلن.
 PostStage postStageFromCode(String? code) {
   switch ((code ?? '').trim().toLowerCase()) {
+    case 'mux':
+    case 'fast_mux':
+      return PostStage.mux;
     case 'merge':
       return PostStage.merge;
+    case 'subtitle':
+    case 'embed':
+      return PostStage.subtitle;
+    case 'verify':
+      return PostStage.verify;
     case 'trim':
       return PostStage.trim;
     case 'burn':
@@ -147,11 +155,40 @@ PostStage postStageFromCode(String? code) {
   }
 }
 
+/// جملة مرحلة التجهيز: اللي بيحصل قبل أول بايت.
+///
+/// الشريط قبل أول بايت مش نسبة: الوقوف على ٠٪ مالوش معنى للمستخدم،
+/// والكلمة لازم تقول بيعمل إيه دلوقتي.
+String prepStageLabel(String code) {
+  switch (code.trim().toLowerCase()) {
+    case 'resolve':
+      return 'بيدوّر على الرابط…';
+    case 'fallback':
+      return 'بيجرّب مصدر تاني…';
+    case 'media_fetch':
+      return 'بيجيب رابط الصوت والصورة…';
+    case 'fast_done':
+      return 'جاهز، بيبدأ النقل…';
+    case 'extract':
+      return 'بيستخرج الصوت…';
+    case 'prepare':
+      return 'بيجهّز الفيديو…';
+    default:
+      return 'بيجهّز التحميل…';
+  }
+}
+
 /// الجملة اللي المستخدم بيقراها وهو مستني.
 String postStageLabel(PostStage stage) {
   switch (stage) {
+    case PostStage.mux:
+      return 'بيلزق الصوت على الصورة…';
     case PostStage.merge:
       return 'بيدمج الصوت والصورة…';
+    case PostStage.subtitle:
+      return 'بيحط الترجمة جوّه الفيديو…';
+    case PostStage.verify:
+      return 'بيتأكد إن الملف اتحفظ صح…';
     case PostStage.trim:
       return 'بيقص الفيديو…';
     case PostStage.burn:

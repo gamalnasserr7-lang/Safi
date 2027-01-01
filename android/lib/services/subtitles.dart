@@ -667,7 +667,7 @@ String cuesToVtt(List<Cue> cues) {
 String cuesToSrt(List<Cue> cues) {
   final buffer = StringBuffer();
   var index = 1;
-  for (final cue in cues) {
+  for (final cue in collapseRollingDuplicates(cues)) {
     buffer
       ..write(index++)
       ..write('\n')
@@ -679,6 +679,76 @@ String cuesToSrt(List<Cue> cues) {
       ..write('\n\n');
   }
   return buffer.toString();
+}
+
+/// بتشيل السطر اللي بيتكرر بين كيوين متتاليين في الترجمة المتدحرجة.
+///
+/// **المشكلة:** ترجمة يوتيوب العربية (ASR) بتتبعت متدحرجة: الكيو الجديد
+/// بيبدأ بآخر سطر اللي قبله، فالسطر الواحد بيتكتب مرتين في كيوين ورا بعض،
+/// والمشغّل بيعرضه مرتين فوق بعض (وميض + تكديس). عيّنة
+/// `test/fixtures/ar_rolling.vtt` هي الحالة دي بالحرف.
+///
+/// **القاعدة المتعمّدة إنها ضيقة:** التشابه بيتشال بس لما الكيوين متلاصقين
+/// زمنيًا (بداية الجديد عند نهاية القديم، بسماحية ٣٠٠ مللي) وآخر سطر/سطور
+/// القديم هي نفسها أول سطر/سطور الجديد. الترجمة العادية فيها فجوة بين
+/// الكيوين ومابتكررش سطر الحدود، فمابتتلمسش. ولو التشابه هو الكيو كله
+/// بنسيب سطر واحد على الأقل عشان مايطلعش كيو فاضي.
+List<Cue> collapseRollingDuplicates(List<Cue> cues) {
+  if (cues.length < 2) return cues;
+  const touch = Duration(milliseconds: 300);
+  final out = <Cue>[];
+  for (final cue in cues) {
+    if (out.isEmpty) {
+      out.add(cue);
+      continue;
+    }
+    final previous = out.last;
+    final contiguous = cue.start <= previous.end + touch;
+    if (!contiguous) {
+      out.add(cue);
+      continue;
+    }
+    final previousLines = previous.text
+        .split('\n')
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty)
+        .toList();
+    final lines = cue.text
+        .split('\n')
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty)
+        .toList();
+    var overlap = 0;
+    final most = lines.length - 1;
+    for (var k = most; k >= 1; k--) {
+      if (k > previousLines.length) continue;
+      final tail = previousLines.sublist(previousLines.length - k);
+      final head = lines.sublist(0, k);
+      var same = true;
+      for (var i = 0; i < k; i++) {
+        if (tail[i] != head[i]) {
+          same = false;
+          break;
+        }
+      }
+      if (same) {
+        overlap = k;
+        break;
+      }
+    }
+    if (overlap == 0) {
+      out.add(cue);
+      continue;
+    }
+    out.add(
+      Cue(
+        start: cue.start,
+        end: cue.end,
+        text: lines.sublist(overlap).join('\n'),
+      ),
+    );
+  }
+  return out;
 }
 
 String _srtStamp(Duration value) {
@@ -880,20 +950,46 @@ const Map<String, String> subtitleLanguageNames = <String, String>{
 /// [usableSubtitleTracks] بتفضل زي ما هي: المحرك بينزّل بالـ--sub-langs
 /// ومحتاج اللغة حتى لو رابطها ناقص.
 List<SubtitleTrack> pickerSubtitleTracks(List<SubtitleTrack> all) {
+  // الترتيب: المرفوعة القابلة للعرض، بعدها التلقائية القابلة للعرض، وأخيرًا
+  // اللي مالهاش رابط (المحرك بينزّلها بكود اللغة، فصفها لسه شغّال).
+  //
+  // **سبب الترتيب ده:** الفلتر كان `playable` بس، والتراكات اللي جاية من
+  // المحرك مابيكونش معاها `baseUrl` — فكانت بتتشال كلها من القايمة، ويفضل
+  // صف واحد (اللي جاي من InnerTube برابطه). الفيديو اللي عنده ١١ لغة كان
+  // بيعرض لغة واحدة. «مش قابلة للعرض في المشغّل» مش معناها «مش قابلة
+  // للتنزيل».
   final ordered = <SubtitleTrack>[
     ...all.where((track) => !track.auto && track.playable),
     ...all.where((track) => track.auto && track.playable),
+    ...all.where((track) => !track.playable),
   ];
   final out = <SubtitleTrack>[];
+  // المفتاح هو هوية التركة (كود + لغة الترجمة)، مش كود اللغة الأساسي:
+  // التطبيع لـ`ar` مخصص لاسم الملف والتقرير، ومابيصحّش يوحّد تركتين
+  // مختلفتين في صف واحد.
   final seen = <String>{};
   for (final track in ordered) {
     final code = track.code.toLowerCase();
     if (code.startsWith('live_chat')) continue;
-    final base = code.split(RegExp(r'[-_]')).first;
-    if (!seen.add(base)) continue;
+    if (!seen.add(track.id)) continue;
     out.add(track);
   }
   return out;
+}
+
+/// أرقام قايمة الترجمات زي ما هي قبل أي فلتر وبعده، لسطر التقرير.
+///
+/// من غيرها التقرير بيقول «لغة واحدة» ومابيقولش مين شال العشرة: الفلتر ولا
+/// الازدواج ولا الرد نفسه جه ناقص.
+Map<String, String> subtitleListTrace(List<SubtitleTrack> all) {
+  final shown = pickerSubtitleTracks(all);
+  return <String, String>{
+    'tracks': '${all.length}',
+    'playable': '${all.where((track) => track.playable).length}',
+    'shown': '${shown.length}',
+    'dropped_live': '${all.where((track) => track.code.toLowerCase().startsWith('live_chat')).length}',
+    'deduped': '${all.where((track) => !track.code.toLowerCase().startsWith('live_chat')).length - shown.length}',
+  };
 }
 
 /// الاسم اللي بيتعرض للتركة: لغة مفهومة، و«تلقائية» لوحدها لو كانت asr.

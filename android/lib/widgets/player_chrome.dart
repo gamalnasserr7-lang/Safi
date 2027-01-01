@@ -24,6 +24,7 @@ class PlayerChrome extends StatefulWidget {
     this.captionBottom = 40,
     this.tapSeek,
     this.onTapSeek,
+    this.pipActive = false,
     this.locked = false,
     this.onLocked,
     this.autoHide = true,
@@ -56,6 +57,9 @@ class PlayerChrome extends StatefulWidget {
   /// ثواني القفزة لما يدوس على جنب الفيديو. صفر/فاضي = الميزة مقفولة،
   /// واللمسة العادية بتظهر/تخفي الشريط زي الأول.
   final int? tapSeek;
+
+  /// جوه النافذة المصغّرة: مفيش واجهة من عندنا، النظام بيرسم أزراره.
+  final bool pipActive;
 
   /// بينفّذ القفزة: سالب لورا، موجب لقدام.
   final ValueChanged<int>? onTapSeek;
@@ -134,6 +138,29 @@ class _PlayerChromeState extends State<PlayerChrome> {
     _schedule();
   }
 
+  /// قفزة بدوسة مزدوجة، وبتتجمع لو الدوسات ورا بعض في نفس الاتجاه.
+  DateTime? _lastSeekAt;
+  int _seekStreak = 0;
+
+  void _seekBy(int seconds) {
+    if (seconds == 0) return;
+    final now = DateTime.now();
+    final sameDirection = (_seekStreak > 0 && seconds > 0) ||
+        (_seekStreak < 0 && seconds < 0);
+    final quick = _lastSeekAt != null &&
+        now.difference(_lastSeekAt!) < const Duration(milliseconds: 900);
+    if (quick && sameDirection) {
+      _seekStreak += seconds.sign.toInt();
+    } else {
+      _seekStreak = seconds.sign.toInt();
+    }
+    _lastSeekAt = now;
+    // السقف ١٠ دوسات: بعد كده بيبقى سكرول، مش دوسة.
+    final steps = _seekStreak.abs().clamp(1, 10);
+    widget.onTapSeek?.call(seconds.sign.toInt() * steps * seconds.abs());
+    _schedule();
+  }
+
   @override
   Widget build(BuildContext context) {
     // القاعدة: مقفول = مخفي. واقف = ظاهر. شغّال = حسب المؤقّت.
@@ -168,6 +195,10 @@ class _PlayerChromeState extends State<PlayerChrome> {
           ),
         // جنب الفيديو: قفزة لورا أو لقدام. فوق طبقة اللمسة العادية عشان
         // تاخد اللمسة قبلها، وتحت الأدوات عشان الزراير تفضل قابلة للدوس.
+        // لمسة واحدة = إظهار/إخفاء الأدوات، مش قفزة. القفزة على الدوسة
+        // المزدوجة بس: قبل كده أي لمسة في التلت اليمين أو الشمال كانت
+        // بتنقّل الفيديو، والمستخدم كان بيتفاجئ إنه اتقدّم وهو عايز يشوف
+        // الأدوات. الدوسات السريعة المتتالية بتتجمع.
         if ((widget.tapSeek ?? 0) > 0) ...[
           Positioned(
             left: 0,
@@ -178,9 +209,11 @@ class _PlayerChromeState extends State<PlayerChrome> {
               key: const ValueKey<String>('player-seek-back'),
               behavior: HitTestBehavior.translucent,
               onTap: () {
-                widget.onTapSeek?.call(-(widget.tapSeek ?? 0));
+                if (_locked) return;
+                setState(() => _visible = !_visible);
                 _schedule();
               },
+              onDoubleTap: () => _seekBy(-(widget.tapSeek ?? 0)),
             ),
           ),
           Positioned(
@@ -192,13 +225,16 @@ class _PlayerChromeState extends State<PlayerChrome> {
               key: const ValueKey<String>('player-seek-forward'),
               behavior: HitTestBehavior.translucent,
               onTap: () {
-                widget.onTapSeek?.call(widget.tapSeek ?? 0);
+                if (_locked) return;
+                setState(() => _visible = !_visible);
                 _schedule();
               },
+              onDoubleTap: () => _seekBy(widget.tapSeek ?? 0),
             ),
           ),
         ],
-        if (visible) widget.overlay(context, visible, _locked, _wake),
+        if (visible && !widget.pipActive)
+          widget.overlay(context, visible, _locked, _wake),
         // زرار القفل بيفضل ظاهر وهو مقفول، وإلا مفيش طريقة تفتحه تاني.
         Positioned(
           left: 6,

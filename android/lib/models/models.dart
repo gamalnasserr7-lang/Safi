@@ -239,6 +239,7 @@ class DownloadItem {
     this.subtitle,
     this.subtitlePath,
     this.transcriptPath,
+    this.pdfName,
     this.subtitleTracks = const <SubtitleTrack>[],
     this.thumbnailUrl,
     this.thumbPath,
@@ -299,6 +300,13 @@ class DownloadItem {
   /// أول حدث جه من المحرك (مللي من الدوسة). `null` يعني لسه.
   int? ackMs;
 
+  /// الفحص لقى إن ملف الخزنة مش موجود على الجهاز. الصف بيفضل، والعلم ده
+  /// هو اللي بيقول للمستخدم ليه مش قادر يفتحه.
+  bool missingOnDevice = false;
+
+  /// اتقال للمستخدم مرة إن الاستكمال فشل والتنزيل بدأ من الأول.
+  bool resumeResetNoted = false;
+
   /// اتسجل DOWNLOAD_START للعنصر ده مرة واحدة.
   bool firstEventLogged = false;
 
@@ -334,6 +342,10 @@ class DownloadItem {
   /// المرحلة المحلية بعد النقل (دمج/قص/إظهار/تجهيز نهائي): الشريط ثابت على
   /// ٩٩ والصف بيقول المرحلة بدل ما يبان واقف.
   String postStage = '';
+
+  /// مرحلة التجهيز قبل أول بايت: resolve / fallback / fast_done / extract.
+  /// الشريط بيمشي من غير نسبة والكلمة بتقول بيعمل إيه.
+  String prepStage = '';
 
   /// تقدّم المرحلة المحلية نفسها (٠..٩٩) لما يكون فيها شغل طويل (قص بإعادة
   /// ترميز). بيتعرض جنب اسم المرحلة، والشريط الأساسي بيفضل على ٩٩ — عشان
@@ -411,6 +423,10 @@ class DownloadItem {
   /// ملف النص الكامل (`.txt`) اللي اتحفظ في Documents/Safi: مساره أو
   /// الـcontent URI بتاعه. بيتحفظ مع التنزيل، فبيظهر بعد إعادة التشغيل.
   String? transcriptPath;
+
+  /// اسم آخر ملف PDF اتحفظ للعنصر ده (جوّه مجلد الترجمات). بيتستخدم
+  /// عشان زرار الـPDF يفتح المجلد اللي الملف فيه بدل ما يعمل ملف تاني.
+  String? pdfName;
 
   /// كل الترجمات اللي كانت متاحة للفيديو وقت التنزيل. بتتحفظ عشان تقدر
   /// تضيف ترجمة لملف نزل خلاص من غير ما تفحص الرابط تاني.
@@ -503,6 +519,7 @@ class DownloadItem {
         'embedSubtitle': embedSubtitle,
         'subtitlePath': subtitlePath,
         'transcriptPath': transcriptPath,
+        'pdfName': pdfName,
         'subtitleTracks': subtitleTracks
             .map((track) => <String, dynamic>{
                   'code': track.code,
@@ -603,6 +620,7 @@ class DownloadItem {
       subtitlePath: json['subtitlePath'] is String ? json['subtitlePath'] as String : null,
       transcriptPath:
           json['transcriptPath'] is String ? json['transcriptPath'] as String : null,
+      pdfName: json['pdfName'] is String ? json['pdfName'] as String : null,
       subtitleTracks: _tracksFromJson(json),
       stagingKey: json['stagingKey'] is String ? json['stagingKey'] as String : null,
       extras: json['extras'] is List
@@ -747,8 +765,11 @@ class AppSettings {
     this.wifiOnly = false,
     // مفتوح افتراضيًا: أول ما يرجع للتطبيق وفيه رابط منسوخ، البانر بيظهر لوحده.
     this.clipboardDetection = true,
-    // تخطي باللمس في المشغّل: صفر = مقفول. الرقم = ثواني القفزة.
-    this.tapSeekSeconds = 0,
+    // تخطي باللمس في المشغّل: الرقم = ثواني القفزة، وصفر = مقفول.
+    // الافتراضي ١٠ ثانية: القيمة صفر كانت بتخلّي الدوسة المزدوجة ماتعملش
+    // حاجة على تثبيت جديد، والميزة كانت موجودة ومش متاحة. «مقفول» لسه
+    // اختيار صريح في قايمة المشغّل، والقيمة المحفوظة ٠ بتفضل مقفولة.
+    this.tapSeekSeconds = 10,
     this.concurrency = 1,
     // لغة الترجمة المختارة مرة واحدة من الإعدادات: 'none' يعني بدون.
     this.revision = currentRevision,

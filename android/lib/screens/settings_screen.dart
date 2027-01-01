@@ -20,8 +20,8 @@ class SettingsScreen extends StatelessWidget {
     required this.onClipboardDetection,
     required this.onWifiOnly,
     this.onDownloadSettings,
+    this.onOpenTranscriptsFolder,
     this.onVault,
-    this.onSecuritySettings,
     required this.onDefaultQuality,
     required this.onClearHistory,
     required this.engine,
@@ -56,11 +56,12 @@ class SettingsScreen extends StatelessWidget {
   /// فتح شاشة «إعدادات التنزيل» (المسار، التزامن، السرعة، بيانات الهاتف).
   final VoidCallback? onDownloadSettings;
 
+  /// فتح مجلد الترجمات: ملفات النص والـPDF هناك، والـ.srt جنب الفيديو.
+  final VoidCallback? onOpenTranscriptsFolder;
+
   /// الخزنة: بيفتح كلمة المرور وبعدها مكتبة الخزنة.
   final VoidCallback? onVault;
 
-  /// «إعدادات الأمان»: كلمة مرور الخزنة وتغييرها.
-  final VoidCallback? onSecuritySettings;
   final ValueChanged<String> onDefaultQuality;
   final VoidCallback onClearHistory;
   final EngineStatus? engine;
@@ -197,17 +198,19 @@ class SettingsScreen extends StatelessWidget {
                 value: 'المسار، التزامن، السرعة، بيانات الهاتف',
                 onTap: onDownloadSettings!,
               ),
+            if (onOpenTranscriptsFolder != null)
+              _ValueRow(
+                label: 'مجلد الترجمات',
+                // السطر بيقول بيعمل إيه: مكان ملفات النص والـPDF. الترجمة
+                // (.srt) بتفضل جنب الفيديو، فمش مذكورة هنا.
+                value: 'بيفتح المجلد اللي فيه ملفات النص والـPDF',
+                onTap: onOpenTranscriptsFolder!,
+              ),
             if (onVault != null)
               _ValueRow(
                 label: 'الخزنة',
                 value: 'ملفات محمية بقفل الشاشة',
                 onTap: onVault!,
-              ),
-            if (onSecuritySettings != null)
-              _ValueRow(
-                label: 'إعدادات الأمان',
-                value: 'قفل الهاتف والبصمة',
-                onTap: onSecuritySettings!,
               ),
             _SwitchRow(
               label: 'كشف الروابط في الحافظة',

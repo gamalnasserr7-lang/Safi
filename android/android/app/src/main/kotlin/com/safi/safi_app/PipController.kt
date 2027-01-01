@@ -36,6 +36,16 @@ internal class PipController(
         }
     }
 
+    /// الحالة من النظام نفسه، مش من آخر حدث وصله للواجهة.
+    ///
+    /// أندرويد بيبعت «inactive» قبل ما يعلن إن النافذة المصغّرة فتحت، فالواجهة
+    /// كانت بتستنى ٤٥٠ مللي وتقرّر. السؤال هنا بيرجّع الحقيقة وقت السؤال،
+    /// والقرار بيبقى على حالة مقروءة مش على تخمين وقت.
+    fun isActive(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        return activity.isInPictureInPictureMode
+    }
+
     fun supported(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
         return activity.packageManager.hasSystemFeature(
@@ -55,6 +65,41 @@ internal class PipController(
             false
         }
     }
+
+    /// الصورة المصغّرة تتفتح لوحدها لما المستخدم يخرج من التطبيق وهو بيتفرج.
+    ///
+    /// من أندرويد ١٢ (API 31) ده بيتم بـsetAutoEnterEnabled على نفس
+    /// الـPictureInPictureParams، والنظام بيدخل بنفسه من غير أي كود في
+    /// onUserLeaveHint. على الأقدم بنحتفظ بالعلم، والـActivity بتسأل عنه في
+    /// onUserLeaveHint.
+    fun setAutoEnter(on: Boolean, width: Int, height: Int, isPlaying: Boolean): Boolean {
+        if (!supported()) return false
+        autoEnter = on
+        playing = isPlaying
+        if (width > 0 && height > 0) {
+            lastWidth = width
+            lastHeight = height
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return on
+        return try {
+            register()
+            val builder = builderFor(lastWidth, lastHeight, isPlaying).apply {
+                // الدخول التلقائي لما الجهاز يسيب التطبيق: لازم يكون مطلوب
+            // AND الفيديو شغّال. من غير الشرط التاني، الخروج والتطبيق واقف
+            // بيدخّل النافذة المصغّرة على فيديو متوقف.
+            setAutoEnterEnabled(on && isPlaying)
+            }
+            activity.setPictureInPictureParams(builder.build())
+            true
+        } catch (t: Throwable) {
+            false
+        }
+    }
+
+    /// هل المفروض ندخل PiP لما المستخدم يخرج؟ (أقل من أندرويد ١٢)
+    fun wantsAutoEnter(): Boolean = autoEnter && playing && supported()
+
+    private var autoEnter = false
 
     /// الزرار جوه النافذة بيتغير مع حالة التشغيل.
     fun update(isPlaying: Boolean) {
@@ -76,6 +121,14 @@ internal class PipController(
             lastWidth = width
             lastHeight = height
         }
+        return builderFor(lastWidth, lastHeight, isPlaying).build()
+    }
+
+    private fun builderFor(
+        width: Int,
+        height: Int,
+        isPlaying: Boolean,
+    ): PictureInPictureParams.Builder {
         val builder = PictureInPictureParams.Builder()
         if (lastWidth > 0 && lastHeight > 0) {
             // النسبة لازم تكون بين 0.418 و 2.39، وإلا النظام بيرفض بلا سبب واضح.
@@ -103,7 +156,7 @@ internal class PipController(
             )
             builder.setActions(listOf(action))
         }
-        return builder.build()
+        return builder
     }
 
     private fun register() {

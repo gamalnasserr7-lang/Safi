@@ -134,6 +134,11 @@ String mergedDownloadMessage(String? code) {
       return 'الرابط ده انتهى. افتح الفيديو تاني وجرّب.';
     case 'MERGE_FAILED':
       return 'التنزيل خلص بس الملف ماجمعش. جرّب تاني.';
+    case 'NO_AUDIO_STREAM':
+      // الفيديو ده نزل من غير صوت، ومش بنحفظه ناقص. الطريق العملي:
+      // جودة تانية، أو تنزيل الصوت لوحده.
+      return 'الفيديو نزل من غير صوت، فمش هنحفظه ناقص. جرّب جودة تانية، '
+          'أو نزّله كصوت.';
     case 'NO_SPACE':
       return 'مفيش مساحة كفاية على الجهاز.';
     case 'CANCELLED':
@@ -628,6 +633,34 @@ class YtdlpService {
       return ShareOutcome(ok: false, err: 'error', detail: error.code);
     } catch (error) {
       return ShareOutcome(ok: false, err: 'error', detail: '$error');
+    }
+  }
+
+  /// مسار الملف الحقيقي لمرجع content://، أو null لو مش متاح (SAF).
+  Future<String?> resolvePath(String path) async {
+    try {
+      return await _channel.invokeMethod<String>('resolvePath', {'path': path});
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// الملف موجود؟ بيتفهم content:// والمسار النسبي كمان، وبيرجّع null لو
+  /// الفحص نفسه مش قادر يتم.
+  Future<bool?> fileExists(String path) async {
+    try {
+      return await _channel.invokeMethod<bool>('fileExists', {'path': path});
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// صورة من الملف المحلي (أول فريم)، أو null.
+  Future<String?> videoThumbnail(String path) async {
+    try {
+      return await _channel.invokeMethod<String>('videoThumbnail', {'path': path});
+    } catch (_) {
+      return null;
     }
   }
 

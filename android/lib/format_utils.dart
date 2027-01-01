@@ -106,7 +106,10 @@ String subtitleFileName(String title, String code) {
   final stem = cleaned.isEmpty
       ? 'safi'
       : (cleaned.length > 80 ? cleaned.substring(0, 80).trim() : cleaned);
-  final lang = code.toLowerCase().replaceAll(RegExp(r'[^a-z0-9_-]'), '');
+  // اللغة بتتنضّف للأساس بس: الكود بييجي أحيانًا مركّب زي ar_AR أو pt-BR،
+  // وكان بيطلع في اسم الملف «ar_ar» و«pt_br» — كود مش لغة.
+  final base = code.toLowerCase().split(RegExp(r'[-_]')).first;
+  final lang = base.replaceAll(RegExp(r'[^a-z0-9]'), '');
   return lang.isEmpty ? '$stem.srt' : '$stem.$lang.srt';
 }
 

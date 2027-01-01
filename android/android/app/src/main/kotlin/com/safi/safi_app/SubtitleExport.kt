@@ -20,12 +20,12 @@ import java.io.File
 /// النص نفسه بيتقري ويُنسخ جوّه التطبيق (شاشة النص والترجمة)؛ الملف اللي
 /// بيتحفظ من هنا هو الـPDF بس.
 ///
-/// الملف بيتحفظ في Download/«صافي بي دي اف» عن طريق MediaStore، فبيبان في
+/// الملف بيتحفظ في Download/«مجلد الترجمات» عن طريق MediaStore، فبيبان في
 /// تطبيق الملفات من غير أي صلاحية خاصة. الرسم بالـPdfDocument والـStaticLayout
 /// (مكتبة أندرويد نفسها) عشان العربي يطلع متصل ومن اليمين للشمال، ومفيش أي
 /// اعتماد خارجي.
 internal object SubtitleExport {
-    private const val FOLDER = "صافي بي دي اف"
+    private const val FOLDER = "مجلد الترجمات"
     private const val PAGE_WIDTH = 595   // A4 عند 72 نقطة/بوصة
     private const val PAGE_HEIGHT = 842
     private const val MARGIN = 42

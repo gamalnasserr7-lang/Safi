@@ -20,7 +20,6 @@ class DownloadActionsSheet extends StatelessWidget {
     this.onDelete,
     this.onExportPdf,
     this.onTranscript,
-    this.onFolder,
     this.onSubtitle,
   });
 
@@ -36,7 +35,6 @@ class DownloadActionsSheet extends StatelessWidget {
   /// الأفعال اللي كانت في القايمة القديمة: النص والترجمة، المجلد، وجلب
   /// ترجمة. مكانها هنا بعد سطور الصورة، عشان ماتضيعش من غير بديل.
   final VoidCallback? onTranscript;
-  final VoidCallback? onFolder;
   final VoidCallback? onSubtitle;
 
   @override
@@ -135,13 +133,11 @@ class DownloadActionsSheet extends StatelessWidget {
             _ActionRow(
               icon: Icons.subtitles_outlined,
               label: 'ترجمة',
+              // سطر واحد تحت الاسم: الصف لوحده مكانش بيقول بيعمل إيه.
+              // الشيت قابل للسكرول، والسطر بيلف على أكتر من سطر لو النص
+              // كبير بدل ما يتقص.
+              note: 'بتنزّل ترجمة للفيديو اللي نزّلته من غيرها',
               onTap: onSubtitle,
-            ),
-          if (onFolder != null)
-            _ActionRow(
-              icon: Icons.folder_open_rounded,
-              label: 'المجلد',
-              onTap: onFolder,
             ),
           const SizedBox(height: 8),
         ],
@@ -201,12 +197,16 @@ class _ActionRow extends StatelessWidget {
     required this.label,
     required this.onTap,
     this.danger = false,
+    this.note,
   });
 
   final IconData icon;
   final String label;
   final VoidCallback? onTap;
   final bool danger;
+
+  /// سطر صغير تحت الاسم: شرح مختصر للفعل. اختياري.
+  final String? note;
 
   @override
   Widget build(BuildContext context) {
@@ -225,13 +225,30 @@ class _ActionRow extends StatelessWidget {
             Icon(icon, size: 19, color: danger ? SafiColors.red : SafiColors.muted),
             const SizedBox(width: 12),
             Expanded(
-              child: Text(
-                label,
-                style: TextStyle(
-                  fontSize: 13.5,
-                  color: color,
-                  fontWeight: FontWeight.w600,
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      color: color,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  if (note != null && note!.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      note!,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        height: 1.4,
+                        color: SafiColors.muted,
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
           ],

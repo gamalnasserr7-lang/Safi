@@ -81,6 +81,14 @@ void main() {
     expect(calls, 0);
   });
 
+  test('الصفوف اللي مش موجودة بتترجّع للتعليم، مش للحذف', () async {
+    // القرار: الصف بيفضل في السجل ويتعلّم، والحذف مش من صلاحية الفحص.
+    final items = <DownloadItem>[_item('gone', path: '/vault/gone.mp4')];
+    final gone = await missingVaultItems(items, exists: (path) async => false);
+    expect(gone.single.id, 'gone');
+    expect(items.length, 1, reason: 'السجل مايتلمسش');
+  });
+
   test('خليط: اللي اتمسح بيتشال واللي موجود بيفضل', () async {
     final items = <DownloadItem>[
       _item('a', path: '/vault/a.mp4'),

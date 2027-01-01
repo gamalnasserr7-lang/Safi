@@ -207,11 +207,11 @@ void main() {
     expect(trackLabel('الإنجليزية · تلقائية'), findsOneWidget);
   });
 
-  testWidgets('لغة من غير لينك مباشر مش بتتعرض في القايمة', (tester) async {
-    // القرار الحالي (subtitles.dart:875): القايمة فلتر عرض، والتركة اللي
-    // مالهاش لينك فعلي مش بتتعرض لأن الدوس عليها بيدّي ملف فاضي. المحرك
-    // لسه بينزّل اللغة بـ--sub-langs من المسار التاني، فاللغة مش ضايعة،
-    // بس مش معروضة كاختيار بيفشل.
+  testWidgets('لغة من غير لينك مباشر بتتعرض برضه، واللي ليها لينك الأول', (tester) async {
+    // **تغيير مقصود:** القاعدة القديمة كانت بتشيل التركة اللي مالهاش لينك
+    // من القايمة. المستخدم شاف النتيجة: فيديو عنده ١١ لغة عرض لغة واحدة،
+    // لأن تراكات المحرك مابيكونش معاها رابط. المحرك بينزّل اللغة بكودها
+    // (--sub-langs)، فاللغة قابلة للتنزيل وصفها مش ميت.
     await _openSheet(
       tester,
       _media(const <SubtitleTrack>[
@@ -222,10 +222,21 @@ void main() {
     );
     await _answer(tester);
 
-    expect(find.text('الفرنسية'), findsOneWidget);
-    expect(find.text('العربية'), findsNothing);
-    expect(find.text('الإنجليزية'), findsNothing);
+    // العربي والإنجليزي ظاهرين، والفرنسي ورا «المزيد» زي كل لغة تالتة.
+    expect(find.text('العربية'), findsOneWidget);
+    expect(find.text('الإنجليزية'), findsOneWidget);
+    expect(find.text('الفرنسية'), findsNothing);
     expect(find.text('مفيش ترجمة في الفيديو ده.'), findsNothing);
+    // والفرنسي موجود في القايمة الكاملة، مش ضايع.
+    final media = _media(const <SubtitleTrack>[
+      SubtitleTrack(code: 'ar', name: 'Arabic', auto: true),
+      SubtitleTrack(code: 'en', name: 'English', auto: true, url: ''),
+      SubtitleTrack(code: 'fr', name: 'French', url: 'https://example.com/fr.vtt'),
+    ]);
+    expect(
+      extraSubtitleTracks(media.subtitles).map((t) => t.code),
+      <String>['fr'],
+    );
   });
 
   testWidgets('فيديو من غير ترجمة أصلًا: بيقول كده بصراحة ومفيش لغات', (tester) async {

@@ -6,6 +6,8 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
+import 'play_trace.dart';
+
 class PlaybackServiceBridge {
   PlaybackServiceBridge({MethodChannel? channel})
       : _channel = channel ?? const MethodChannel('safi/playback') {
@@ -25,19 +27,58 @@ class PlaybackServiceBridge {
     }
   }
 
-  Future<void> start({required String title, required bool playing}) async {
-    await _invoke('start', <String, Object>{'title': title, 'playing': playing});
+  Future<void> start({
+    required String title,
+    required bool playing,
+    bool secret = false,
+  }) async {
+    await _invoke('start', <String, Object>{
+      'title': title,
+      'playing': playing,
+      'secret': secret,
+    });
   }
 
-  Future<void> update({required String title, required bool playing}) async {
-    await _invoke('update', <String, Object>{'title': title, 'playing': playing});
+  Future<void> update({
+    required String title,
+    required bool playing,
+    bool secret = false,
+  }) async {
+    await _invoke('update', <String, Object>{
+      'title': title,
+      'playing': playing,
+      'secret': secret,
+    });
   }
 
   Future<void> stop() => _invoke('stop', const <String, Object>{});
 
+  /// الحالة الحقيقية من الخدمة: wakelock و playing و secret.
+  Future<Map<String, String>> state() async {
+    try {
+      final raw = await _channel.invokeMapMethod<String, String>('state');
+      return raw ?? const <String, String>{};
+    } catch (_) {
+      return const <String, String>{};
+    }
+  }
+
   Future<void> _invoke(String method, Map<String, Object> args) async {
     try {
-      await _channel.invokeMethod<void>(method, args);
+      final ok = await _channel.invokeMethod<bool>(method, args);
+      // أندرويد ١٢+ بيرفض بدء خدمة أمامية من الخلفية
+      // (ForegroundServiceStartNotAllowedException). النداء بيرجع false
+      // بدل ما يختفي في catch، والسطر بيقول إن الخدمة ماشتغلتش.
+      if (ok == false) {
+        PlayTrace.instance.log(
+          'BG_AUDIO_SERVICE',
+          fields: <String, String>{
+            'started': '0',
+            'reason': 'start_refused',
+            'call': method,
+          },
+        );
+      }
     } catch (_) {
       // خدمة الخلفية مش أساسية للتشغيل: لو الجهاز رفضها، الفيديو بيكمّل
       // عادي في المقدمة.

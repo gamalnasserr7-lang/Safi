@@ -119,6 +119,7 @@ void main() {
             onShare: (_) {},
             onRestore: (_) {},
             onDelete: (_) {},
+            onSecuritySettings: () {},
           ),
         ),
       ),

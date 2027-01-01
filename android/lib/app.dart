@@ -34,6 +34,7 @@ import 'services/browser_policy.dart';
 import 'services/search_window.dart';
 import 'services/browser_sites.dart';
 import 'services/download_options.dart';
+import 'services/audio_export_message.dart';
 import 'services/download_progress.dart';
 import 'services/share_result.dart';
 import 'services/error_mapper.dart';
@@ -752,6 +753,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         'mode': mode,
         'ms': '${DateTime.now().difference(started).inMilliseconds}',
         'err': err,
+        'replaced': result?['replaced'] ?? '-',
         'detail': _redact(detail),
       },
     );
@@ -763,11 +765,34 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       _persistHistory();
       // المدة بعد القص هي مدة المقطع. الرقم القديم كان بيفضل مدة الفيديو
       // الكامل، فالصف بيقول رقم مش بتاعه.
+      // الحجم كمان بيتغير مع القص، والصف كان بيفضل يقول حجم الفيديو
+      // الكامل. المدة والحجم من الملف الجديد نفسه.
+      // الحقيقة على الشاشة: المقطع بقى هو الفيديو، والأصل اتشال ولا لسه.
+      final replaced = result?['replaced'] == '1';
+      _snack(
+        replaced
+            ? 'اتقص الفيديو، والملف الكامل اتشال.'
+            : 'اتقص الفيديو، بس الملف الكامل لسه موجود — شيله بنفسك لو مش محتاجه.',
+      );
+      // الصورة من الملف الجديد: الصف كان بيوري أول فريم الفيديو الكامل.
+      unawaited(_service.videoThumbnail(newPath).then((thumb) {
+        if (!mounted || thumb == null || thumb.isEmpty) return;
+        setState(() => item.thumbPath = thumb);
+        _persistHistory();
+      }));
       unawaited(_service.fileDurationSeconds(newPath).then((seconds) {
-        if (seconds != null && seconds > 0 && mounted) {
-          setState(() => item.durationSeconds = seconds);
-          _persistHistory();
+        if (!mounted) return;
+        var size = item.expectedBytes;
+        try {
+          size = File(newPath).lengthSync();
+        } catch (_) {
+          // الملف اتقري خلاص فوق: فشل قراءة الحجم مش فشل للقص.
         }
+        setState(() {
+          if (seconds != null && seconds > 0) item.durationSeconds = seconds;
+          item.expectedBytes = size;
+        });
+        _persistHistory();
       }));
       return;
     }
@@ -781,7 +806,17 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// المصدر ملف الترجمة المحفوظ مع العنصر. لو مفيش ملف، مفيش محاولة ومفيش
   /// رسالة عامة: السطر بيقول إن مفيش ترجمة محفوظة. النص العادي مش ملف:
   /// بيتقري ويتنسخ من شاشة النص والترجمة.
-  Future<void> _exportSubtitlePdf(DownloadItem item) async {
+  Future<void> _exportSubtitlePdf(DownloadItem item, {bool openFolder = false}) async {
+    // الملف موجود من مرة قبل كده؟ بنفتح مجلده على طول. مفيش إعادة كتابة
+    // ملف هو موجود أصلًا، ومفيش رسالة «اتحفظ» على حاجة اتحفظت من زمان.
+    final known = (item.pdfName ?? '').trim();
+    if (openFolder && known.isNotEmpty) {
+      final there = await _service.fileExists('Download/مجلد الترجمات/$known');
+      if (there == true) {
+        await _openTranscriptsFolder();
+        return;
+      }
+    }
     final title = displayTitle(item.title);
     final baseMeta = exportMetaLines(
       duration: (item.durationSeconds ?? 0) > 0
@@ -815,6 +850,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       return;
     }
     var saved = 0;
+    var lastName = '';
     if (original.isNotEmpty) {
       final result = await exportSubtitleDocument(
         title: title,
@@ -824,7 +860,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
           if (originalLabel.trim().isNotEmpty) originalLabel.trim(),
         ],
       );
-      if (result.ok) saved++;
+      if (result.ok) {
+        saved++;
+        lastName = result.name;
+      }
     }
     // الترجمة لو موجودة: ملف تاني بلغتها، مش نفس الملف بعنوانين.
     if (translated.isNotEmpty && translated.length != original.length) {
@@ -840,11 +879,19 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       _snack('تعذّر حفظ الملف.');
       return;
     }
+    // اسم الملف بيتحفظ على العنصر: المرة الجاية الزرار بيفتح المجلد بدل ما
+    // يعمل نسخة تانية.
+    if (lastName.isNotEmpty) {
+      item.pdfName = lastName;
+      _persistHistory();
+    }
     _snack(
       saved == 1
-          ? 'تم حفظ ملف PDF في: الملفات ← التنزيلات ← صافي بي دي اف'
-          : 'تم حفظ ملفين PDF (الأصلي والمترجم) في: الملفات ← التنزيلات ← صافي بي دي اف',
+          ? 'تم حفظ ملف PDF في: الملفات ← التنزيلات ← مجلد الترجمات'
+          : 'تم حفظ ملفين PDF (الأصلي والمترجم) في: الملفات ← التنزيلات ← مجلد الترجمات',
     );
+    // الرسالة تبقى تأكيد ثانوي: الشغل الأساسي إن المجلد يتفتح قدامه.
+    if (openFolder) await _openTranscriptsFolder();
   }
 
   /// تحويل فيديو نزل خلاص لملف صوت.
@@ -869,7 +916,17 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     if (!mounted) return;
     if (result == null || result['ok'] != '1' || (result['path'] ?? '').isEmpty) {
       final detail = (result?['err'] ?? '').trim();
-      _snack(detail.isEmpty ? 'تعذّر تحويل الصوت.' : 'تعذّر تحويل الصوت: $detail');
+      // الفشل بيتسجل كمان: قبل كده كان AUDIO_EXPORT بيتكتب على النجاح بس،
+      // فالتقرير كان بيوري ok=1 مرة ويسكت عن كل مرة فشلت.
+      PlayTrace.instance.log(
+        'AUDIO_EXPORT',
+        fields: <String, String>{
+          'ok': '0',
+          'from': 'video',
+          'err': _redact(detail.isEmpty ? 'no_result' : detail),
+        },
+      );
+      _snack(audioExportMessage(detail, (result?['detail'] ?? '').trim()));
       return;
     }
     PlayTrace.instance.log(
@@ -916,26 +973,43 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// التنضيف بيتخطى الجولة دي.
   Future<void> _pruneMissingVaultItems() async {
     if (_restoring) return;
+    // الفحص عبر الجانب الأصلي: File(path).exists() بيرجّع false لـ
+    // content:// وللمسار النسبي، فملف خزنة سليم كان بيتعلّم «مش موجود».
+    // والفحص اللي مش قادر يتأكد بيرجّع true، فالصف بيفضل.
     final gone = await missingVaultItems(
       _downloads,
-      exists: (path) => File(path).exists(),
+      exists: (path) async {
+        final there = await _service.fileExists(path);
+        return there ?? true;
+      },
     );
     // رجوع بدأ وإحنا بنفحص: بنسيب الجولة دي كلها.
     if (_restoring || !mounted || gone.isEmpty) return;
-    final removed = <String>{for (final item in gone) item.id};
+    // مش بنحذف من السجل: بنعلّم الصف إن ملفه مش موجود. الحذف كان بيمسح
+    // أثر ملف حقيقي لو الفحص غلط، والمستخدم هو اللي يقرر.
     setState(() {
-      _downloads.removeWhere((item) => removed.contains(item.id));
+      for (final item in gone) {
+        item.missingOnDevice = true;
+      }
     });
     _persistHistory();
-    PlayTrace.instance.log(
-      'VAULT_PRUNE',
-      fields: <String, String>{'removed': '${gone.length}'},
-    );
+    for (final item in gone) {
+      PlayTrace.instance.log(
+        'VAULT_PRUNE',
+        fields: <String, String>{
+          'action': 'mark_missing',
+          'id': item.id,
+          // المسار اللي اتحقق منه بالحرف: من غيره التقرير مش بيقول إحنا
+          // دورنا فين.
+          'path': _redact(item.savedPath ?? '-'),
+        },
+      );
+    }
     _snack(
       gone.length == 1
-          ? 'ملف كان في الخزنة اتمسح من الجهاز، واتشال من القائمة.'
-          : '${gone.length} ملفات كانوا في الخزنة اتمسحوا من الجهاز، واتشالوا '
-              'من القائمة.',
+          ? 'ملف في الخزنة مش موجود على الجهاز. الصف فضل مكانه ومعلّم.'
+          : '${gone.length} ملفات في الخزنة مش موجودة على الجهاز. الصفوف فضلت '
+              'مكانها ومعلّمة.',
     );
   }
 
@@ -961,7 +1035,12 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
           onShare: _shareItem,
           onRestore: (item) => unawaited(_restoreFromVault(item)),
           onDelete: (item) => unawaited(_deleteFromVault(item)),
-        ),
+          // إعدادات الأمان بتتفتح من هنا بس: الشاشة دي مش بتظهر غير بعد
+          // ما قفل الخزنة يتفتح.
+          onSecuritySettings: () => unawaited(_openSecuritySettings()),
+          // إعدادات الأمان بتتفتح من هنا بس، والشاشة دي مش بتظهر غير بعد
+          // ما قفل الخزنة يتفتح.
+          ),
       ),
     );
     if (mounted) setState(() {});
@@ -988,6 +1067,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     if (!mounted) return;
     if (result == null || result['ok'] != '1') {
       final why = (result?['err'] ?? '').trim();
+      if (why == 'busy_trim') {
+        _snack('الملف بيتقص دلوقتي. استنى القص يخلص وبعدين انقله للخزنة.');
+        return;
+      }
       _snack(why.isEmpty ? 'تعذّر نقل الملف للخزنة.' : 'تعذّر نقل الملف للخزنة: $why');
       return;
     }
@@ -1019,7 +1102,14 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     }
     if (!mounted) return;
     if (result == null || result['ok'] != '1' || (result['path'] ?? '').isEmpty) {
-      _snack('تعذّر رجوع الملف للمكتبة.');
+      final why = (result?['err'] ?? '').trim();
+      // الملف بيفضل في الخزنة لو النشر مارجّعش مرجع مقروء: بنقول السبب
+      // بدل «تعذّر» العامة، والمستخدم يعرف إن حاجته لسه مكانها.
+      _snack(
+        why == 'unverified_restore'
+            ? 'الملف اتنشر بس مش مقروء. سايبه في الخزنة لحد ما نحل السبب.'
+            : 'تعذّر رجوع الملف للمكتبة.',
+      );
       return;
     }
     setState(() {
@@ -2063,7 +2153,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
 
   /// كود ISO 639-2 لسطر الأثر (نفس اللي بيتكتب في الميتاداتا).
   String _iso3(String code) {
-    switch (code.toLowerCase().split('-').first) {
+    // الكود بيوصل بصيغتين: ar و ar-SA و ar_AR. القسمة على '-' بس كانت
+    // بتخلّي ar_AR يطلع und في التقرير.
+    switch (code.toLowerCase().split(RegExp(r'[-_]')).first) {
       case 'ar':
         return 'ara';
       case 'en':
@@ -2282,7 +2374,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     // اسم فريد لكل عملية: تنزيلين لنفس العنوان في نفس الوقت كانوا بيكتبوا
     // على نفس الملف المؤقت.
     final saveStart = DateTime.now();
-    final unique = '${DateTime.now().microsecondsSinceEpoch}-${item.id}';
+    // الاسم المؤقت مابيشيلش رقم الصف: صفوف التنزيل اللي لسه شغالة اسمها
+    // «pending-...»، وكانت بتطلع في اسم الترجمة المنشورة. الميكروثانية
+    // لوحدها كافية للتفريق بين عمليتين متزامنتين.
+    final unique = '${DateTime.now().microsecondsSinceEpoch}';
     // اسم الملف بلغة الترجمة المطلوبة، مش لغة المصدر: المشغل بيدوّر على
     // «اسم الفيديو.en.srt»، ولو سمّيناه بلغة المصدر مش هيلاقيه.
     final wantedCode = (track.translateTo ?? '').trim().isNotEmpty
@@ -2456,7 +2551,11 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         'caller': caller,
         'track': (track.translateTo ?? track.code),
         'url': url == null ? 'missing' : 'present',
-        'fmt': 'vtt',
+        // اللي بيتكتب فعلًا ملف SRT (cuesToSrt)، والمصدر اللي اتجاب vtt.
+        // الحقل كان بيقول vtt دايمًا، فالتقرير كان بيوهم إن VTT اتكتب
+        // باسم .srt.
+        'fmt': 'srt',
+        'src': 'vtt',
         'http': '${diag['http'] ?? 0}',
         'bytes': '${diag['bytes'] ?? 0}',
         'dest': dest == null || dest.isEmpty ? '-' : dest,
@@ -2934,6 +3033,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// والمختارة بتتحفظ جنب الفيديو بنفس مسار التنزيل.
   Future<void> _pickSubtitleFor(DownloadItem item) async {
     final tracks = pickerSubtitleTracks(item.subtitleTracks);
+    PlayTrace.instance.log('SUBTITLE_LIST', fields: subtitleListTrace(item.subtitleTracks));
     if (item.subtitlePath != null) return;
     final picked = await showModalBottomSheet<SubtitleTrack>(
       context: context,
@@ -3146,6 +3246,12 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     final line = event['message'] as String?;
     if (line != null && line.trim().isNotEmpty) {
       item.lastLine = redactText(line.trim(), limit: 160);
+      // الاستكمال اللي فشل: بنقولها للمستخدم مرة واحدة. من غير السطر ده
+      // البايتات بترجع صفر والصف يبان واقف من غير سبب.
+      if (line.contains('بننزّل من الأول') && !item.resumeResetNoted) {
+        item.resumeResetNoted = true;
+        _snack('الاستكمال ماقدرش يكمّل، بننزّل من الأول.');
+      }
     }
     // أول حدث من المحرك (حتى لو 0%): بنسجله، لكن الصف مابيخرجش من «بيبدأ»
     // غير لما البايتات تتحرك فعلًا. قبل كده أول حدث 0% كان بيحوّله لـ«بينزل»
@@ -3175,6 +3281,12 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         item.speedBytesPerSecond != null;
     if (item.starting && moving) {
       item.starting = false;
+    }
+    // أي تقدّم حقيقي (نسبة أو سرعة) معناه إن المرحلة خلصت: الشريط بقى
+    // نسبة والشريط اللانهائي لازم يقف. قبل كده كان بيتشال مع starting
+    // بس، فلو starting اتشال من مسار تاني الشريط يفضل «بيدوّر على الرابط».
+    if (moving) {
+      item.prepStage = '';
       PlayTrace.instance.log(
         'DOWNLOAD_BYTES',
         fields: <String, String>{
@@ -3192,6 +3304,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       final path = (event['path'] as String?) ?? '';
       if (path.isNotEmpty) item.transport = path;
       final prepStage = (event['stage'] as String?) ?? '';
+      // المرحلة بتتحفظ على الصف: الشريط بيمشي من غير نسبة والكلمة بتقول
+      // بيعمل إيه، لحد أول بايت.
+      if (prepStage.isNotEmpty) item.prepStage = prepStage;
       if (prepStage == 'resolve' ||
           prepStage == 'fallback' ||
           prepStage == 'fast_done') {
@@ -5336,9 +5451,11 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       return;
     }
     setState(() {
-      item.id = 'pending-${DateTime.now().microsecondsSinceEpoch}';
+      // المعرّف بيفضل زي ما هو: مجلد المحاولة اسمه نفس المعرّف
+      // (cacheDir/merged/<id>)، والمحرك بيستكمل بـ--continue من نفس
+      // الملف. تغيير المعرّف هنا كان معناه مجلد جديد و«من الأول» —
+      // وده اللي حصل لما النت فصل عند ٥٠٪.
       item.phase = DownloadPhase.queued;
-      item.percent = 0;
       item.message = null;
       item.savedPath = null;
       item.speedBytesPerSecond = null;
@@ -5363,13 +5480,21 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       _snack('مسار الملف مش معروف.');
       return;
     }
-    if (!path.startsWith('/')) {
-      // مسار نسبي من نسخة قديمة: بنسأل أندرويد يفتحه زي الأول.
-      final opened = await _service.openFile(path, isAudio: item.isAudio);
-      if (!opened.ok) _snack(openFailureMessage(opened));
-      return;
+    // content:// (ملف رجع من الخزنة عن طريق مجلد اختاره المستخدم) أو مسار
+    // نسبي من نسخة قديمة: بنجرّب نحوّله لمسار حقيقي الأول عشان المشغّل
+    // يفتحه جوه التطبيق. لو العمود _data مش متاح (SAF) بنفتح المرجع في
+    // تطبيق تاني بدل ما الدوسة تفشل.
+    var resolved = path;
+    if (!resolved.startsWith('/')) {
+      final local = await _service.resolvePath(resolved);
+      if (local == null || !local.startsWith('/')) {
+        final opened = await _service.openFile(resolved, isAudio: item.isAudio);
+        if (!opened.ok) _snack(openFailureMessage(opened));
+        return;
+      }
+      resolved = local;
     }
-    final file = File(path);
+    final file = File(resolved);
     if (!await file.exists()) {
       _snack('الملف مش موجود على الجهاز، يمكن اتمسح.');
       return;
@@ -5399,6 +5524,14 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
           url: path,
           quality: item.label,
           isLocal: true,
+          // فيديو من الخزنة: إشعار التشغيل مايكشفش عنوانه على شاشة القفل.
+          vaulted: fromVault || item.inVault,
+          // الملف المحلي لو فشل يفتح جوه التطبيق: زرار يفتحه بمشغّل تاني،
+          // بدوسة من المستخدم. مفيش فتح تلقائي لتطبيق برّه.
+          onOpenExternal: () async {
+            final opened = await _service.openFile(path, isAudio: item.isAudio);
+            if (!opened.ok && mounted) _snack(openFailureMessage(opened));
+          },
           visitorData: _innerTube.visitorData,
           subtitles: sidecar == null
               ? const <SubtitleTrack>[]
@@ -6145,7 +6278,25 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
           onOpenSubtitle: _openSubtitleFile,
           onOverrideNetwork: _overrideMobileFor,
           onOpenTranscript: (item) => unawaited(_openTranscript(item)),
-          onExportPdf: (item) => unawaited(_exportSubtitlePdf(item)),
+          onDismissMissing: (item) {
+            // العلامة بتتشال بالكامل (مش بتتحول لـfalse بس): الفحص هيعيدها
+            // لو الملف لسه مش موجود، والمستخدم شافها مرة وقال «شيلها».
+            setState(() => item.missingOnDevice = false);
+            _persistHistory();
+            PlayTrace.instance.log(
+              'VAULT_PRUNE',
+              fields: <String, String>{
+                'action': 'dismiss_missing',
+                'id': item.id,
+                'path': (item.savedPath ?? '').length > 60
+                    ? '…${(item.savedPath ?? '').substring((item.savedPath ?? '').length - 60)}'
+                    : (item.savedPath ?? ''),
+              },
+            );
+          },
+          // زرار الـPDF بيفتح المجلد اللي الملف فيه، مش رسالة وبس.
+          onExportPdf: (item) =>
+              unawaited(_exportSubtitlePdf(item, openFolder: true)),
           onShare: _shareItem,
           onOpenFolder: _openFolder,
           onPause: _pauseDownload,
@@ -6164,8 +6315,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         wifiOnly: _wifiOnly,
         defaultQuality: _defaultQuality,
         onDownloadSettings: () => _openDownloadSettings(),
+        onOpenTranscriptsFolder: () => unawaited(_openTranscriptsFolder()),
         onVault: () => unawaited(_openVault()),
-        onSecuritySettings: () => unawaited(_openSecuritySettings()),
         onWifiOnly: (value) {
           setState(() => _wifiOnly = value);
           _persistSettings();

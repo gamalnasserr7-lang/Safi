@@ -21,6 +21,7 @@ class VaultScreen extends StatefulWidget {
     required this.onShare,
     required this.onRestore,
     required this.onDelete,
+    required this.onSecuritySettings,
   });
 
   /// قفل الشاشة: منع لقط الشاشة وهو جوّه الخزنة.
@@ -35,6 +36,10 @@ class VaultScreen extends StatefulWidget {
 
   /// حذف نهائي من الجهاز.
   final void Function(DownloadItem item) onDelete;
+
+  /// إعدادات الأمان (قفل الهاتف والبصمة). الباب الوحيد ليها: من جوّه
+  /// الخزنة بعد ما القفل يتفتح، فمفيش طريقة توصلها من غير ما تفتح الأول.
+  final VoidCallback onSecuritySettings;
 
   @override
   State<VaultScreen> createState() => _VaultScreenState();
@@ -107,6 +112,13 @@ class _VaultScreenState extends State<VaultScreen> {
                         ),
                       ),
                       const Spacer(),
+                      IconButton(
+                        key: const ValueKey<String>('vault-security'),
+                        tooltip: 'إعدادات الأمان',
+                        onPressed: widget.onSecuritySettings,
+                        icon: const Icon(Icons.lock_outline_rounded, size: 20),
+                        color: SafiColors.muted,
+                      ),
                     ],
                   ),
                 ),

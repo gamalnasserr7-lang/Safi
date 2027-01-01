@@ -33,7 +33,11 @@ ROOTS = (
 )
 
 
-def elf64(needed: tuple[str, ...] = (), soname: str | None = None) -> bytes:
+def elf64(
+    needed: tuple[str, ...] = (),
+    soname: str | None = None,
+    runpath: str | None = None,
+) -> bytes:
     """ملف ELF64 ARM64 صغير: هيدر + PT_LOAD + PT_DYNAMIC + جدول نصوص."""
     strings = bytearray(b"\0")
     offsets: dict[str, int] = {}
@@ -49,6 +53,8 @@ def elf64(needed: tuple[str, ...] = (), soname: str | None = None) -> bytes:
     entries: list[tuple[int, int]] = [(1, add(name)) for name in needed]
     if soname:
         entries.append((14, add(soname)))
+    if runpath:
+        entries.append((29, add(runpath)))  # DT_RUNPATH
     entries.append((5, 0))  # DT_STRTAB — بيتظبط تحت
     entries.append((10, len(strings)))  # DT_STRSZ
     entries.append((0, 0))
@@ -97,6 +103,17 @@ def elf64(needed: tuple[str, ...] = (), soname: str | None = None) -> bytes:
     return bytes(body)
 
 
+def zip_payload(*blobs: bytes) -> bytes:
+    """حمولة الـAAR: ZIP بامتداد .so فيه مكتبات."""
+    import io as _io
+
+    buffer = _io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for index, blob in enumerate(blobs):
+            archive.writestr(f"usr/lib/libpart{index}.so", blob)
+    return buffer.getvalue()
+
+
 def make_apk(path: Path, entries: dict[str, bytes]) -> None:
     with zipfile.ZipFile(path, "w") as archive:
         for name, blob in entries.items():
@@ -107,8 +124,12 @@ def make_stage(path: Path, entries: dict[str, bytes]) -> Path:
     abi = path / ABI
     abi.mkdir(parents=True, exist_ok=True)
     for name, blob in entries.items():
+        # الحمولات المضغوطة مش من التحضير: بتيجي من الـAAR زي ما هي.
+        if name.endswith(".zip.so"):
+            continue
         (abi / name).write_bytes(blob)
-    (path / "manifest.txt").write_text("\n".join(sorted(entries)) + "\n", encoding="utf-8")
+    staged = [name for name in entries if not name.endswith(".zip.so")]
+    (path / "manifest.txt").write_text("\n".join(sorted(staged)) + "\n", encoding="utf-8")
     return path
 
 
@@ -129,7 +150,13 @@ class CheckApkTests(unittest.TestCase):
         self._tmp.cleanup()
 
     def base(self) -> dict[str, bytes]:
-        return {name: elf64(soname=name) for name in ROOTS}
+        entries = {name: elf64(soname=name) for name in ROOTS}
+        # الحمولتين اللي الـAAR بيشحنهما بامتداد .so: الفحص بيفتحهم، فلازم
+        # يكونوا في الحزمة السليمة وإلا الفحص بيفشل على غيابهم.
+        payload = zip_payload(elf64(soname="libavcodec61.so"))
+        entries["libffmpeg.zip.so"] = payload
+        entries["libpython.zip.so"] = payload
+        return entries
 
     def test_clean_apk_passes(self) -> None:
         apk = self.tmp / "app.apk"
@@ -138,6 +165,38 @@ class CheckApkTests(unittest.TestCase):
         stage = make_stage(self.tmp / "stage", entries)
         done = run_check(apk, stage)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_payload_with_termux_path_fails(self) -> None:
+        entries = self.base()
+        termux = elf64(soname="libavcodec61.so", runpath="/data/data/com.termux/files/usr/lib")
+        entries["libffmpeg.zip.so"] = zip_payload(termux)
+        apk = self.tmp / "app.apk"
+        make_apk(apk, entries)
+        stage = make_stage(self.tmp / "stage", entries)
+        done = run_check(apk, stage)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("مسار Termux", done.stdout)
+
+    def test_payload_with_unresolved_needed_fails(self) -> None:
+        entries = self.base()
+        orphan = elf64(needed=("libghost.so.9",), soname="libavcodec61.so")
+        entries["libffmpeg.zip.so"] = zip_payload(orphan)
+        apk = self.tmp / "app.apk"
+        make_apk(apk, entries)
+        stage = make_stage(self.tmp / "stage", entries)
+        done = run_check(apk, stage)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("libghost.so.9", done.stdout)
+
+    def test_payload_library_without_elf_fails(self) -> None:
+        entries = self.base()
+        entries["libffmpeg.zip.so"] = zip_payload(b"not an elf at all")
+        apk = self.tmp / "app.apk"
+        make_apk(apk, entries)
+        stage = make_stage(self.tmp / "stage", entries)
+        done = run_check(apk, stage)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("مفيش مكتبة ELF", done.stdout)
 
     def test_missing_staged_library_fails(self) -> None:
         entries = self.base()
@@ -163,12 +222,15 @@ class CheckApkTests(unittest.TestCase):
     def test_non_elf_outside_manifest_is_skipped(self) -> None:
         entries = self.base()
         apk = self.tmp / "app.apk"
-        make_apk(apk, {**entries, "libffmpeg.zip.so": b"PK\x03\x04payload"})
+        # مدخل غير ELF جاي من الـAAR باسم .so عادي: بيتخطى. الحمولتين
+        # المضغوطتين (libffmpeg.zip.so/libpython.zip.so) بقى لهم فحص خاص
+        # بيفتحهم، فمش بيستخدموا المسار ده.
+        make_apk(apk, {**entries, "libqjs.so": b"not an elf"})
         stage = make_stage(self.tmp / "stage", entries)
         done = run_check(apk, stage)
         self.assertEqual(done.returncode, 0, done.stdout)
-        self.assertIn("libffmpeg.zip.so: ZIP جوّه .so", done.stdout)
-        self.assertNotIn("خطأ: libffmpeg.zip.so", done.stdout)
+        self.assertIn("libqjs.so: مش ELF جوّه .so — بيتخطى", done.stdout)
+        self.assertNotIn("خطأ: libqjs.so", done.stdout)
 
     def test_broken_dt_needed_fails(self) -> None:
         # libexpat.so.1 مطلوب والموجود libexpat1.so: ده بالظبط اللي وقف الـrun.

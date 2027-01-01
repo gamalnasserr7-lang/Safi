@@ -108,6 +108,17 @@ SRC="$WORK/libwebp-$VERSION"
 [ -d "$SRC" ] || { echo "خطأ: المصدر مش موجود بعد فك الضغط" >&2; exit 1; }
 
 # 16 ك.ب للصفحة، وكل المكتبات مشتركة. بدون أدوات سطر الأوامر ولا أمثلة.
+#
+# -Wl,-rpath,$ORIGIN مش تجميل: النسخ المبنية هنا كانت بتطلع من غير أي وسم
+# مسار (لا DT_RUNPATH ولا DT_RPATH)، والنسخة القديمة من AAR كانت شايلة مسار
+# Termux. على جهاز حقيقي، libwebpmux مالقاش libsharpyuv جنبه وقال
+# "library libsharpyuv.so not found" والملف في نفس المجلد. علامة $ORIGIN
+# مكتوبة بين علامتي اقتباس مفردة جوّه الاقتباس المزدوج عشان توصل للّينكر
+# كنص، ماتتمسحش كمتغيّر شل (تبقى فاضية).
+#
+# وكل مكتبة في المخرَج لازم تخرج بنفس الوسم ده: الفحص في
+# stage_ffmpeg_jnilibs.py بيفشل البناء لو أي مكتبة مالهاش مسار أو مسارها
+# مش $ORIGIN.
 # WEBP_BUILD_LIBWEBPMUX هي مكتبة الـmux (محتاجينها)، وWEBP_BUILD_WEBPMUX هي
 # أداة سطر الأوامر (مش محتاجينها) — الاسمين قريبين وخلطهم بيسيب مكتبة ناقصة.
 cmake -S "$SRC" -B "$WORK/build" \
@@ -127,9 +138,9 @@ cmake -S "$SRC" -B "$WORK/build" \
   -DWEBP_BUILD_WEBPINFO=OFF \
   -DWEBP_BUILD_WEBPMUX=OFF \
   -DWEBP_BUILD_EXTRAS=OFF \
-  -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384" \
-  -DCMAKE_MODULE_LINKER_FLAGS="-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384" \
-  -DCMAKE_EXE_LINKER_FLAGS="-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384"
+  -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 -Wl,-rpath,\$ORIGIN" \
+  -DCMAKE_MODULE_LINKER_FLAGS="-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 -Wl,-rpath,\$ORIGIN" \
+  -DCMAKE_EXE_LINKER_FLAGS="-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 -Wl,-rpath,\$ORIGIN"
 
 # `libwebpmux` مش `webpmux`: التاني أداة سطر الأوامر ومابيتولدش مع
 # WEBP_BUILD_WEBPMUX=OFF، فطلب تارجت مش موجود بيفشل البناء كله.

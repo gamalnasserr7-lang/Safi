@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import re
 import shutil
 import subprocess
@@ -207,6 +208,134 @@ def manifest_attribute_problems(apk: Path, aapt2: str) -> list[str]:
     if value in ("true", "0xffffffff"):
         return []
     return ["extractNativeLibs=" + value + " في مانيفست الحزمة (المطلوب true)"]
+
+
+PAYLOAD_ENTRIES = ("libffmpeg.zip.so", "libpython.zip.so")
+
+
+def payload_problems(
+    apk: Path,
+    present: set[str],
+    problems: list[str],
+) -> None:
+    """حمولة الـAAR المضغوطة جوّه الحزمة.
+
+    الحزمة فيها `libffmpeg.zip.so` و`libpython.zip.so`: ملفات ZIP بامتداد
+    `.so`. المكتبات اللي جوّاهم هي اللي التطبيق بيفكّها وقت التشغيل وبيحمّل
+    منها ffmpeg، وفحص سطح الحزمة كان بيتخطاها كأنها «مش ELF» — يعني أهم
+    مكتبات في التطبيق مكانتش بتتفحص خالص، و16 ك.ب مشكلة كانت بتظهر على
+    الجهاز بس.
+
+    بنفتح كل واحدة، وبنطبّق نفس القواعد على كل مكتبة جوّاها: p_align >=
+    0x4000، ممنوع RPATH، ممنوع أي مسار بحث غير $ORIGIN، ممنوع مسار Termux،
+    وكل DT_NEEDED لازم يتحل إما من نفس الحمولة أو من الحزمة أو من مكتبات
+    النظام.
+
+    قواعد الفشل بالظبط: محاذاة أقل من 0x4000 لمكتبة في الحمولة **مالهاش
+    نسخة بنفس الاسم في lib/** (يعني هي اللي بتتحمّل)، أي RPATH، أي مسار
+    بحث غير $ORIGIN، أي مسار Termux، وأي DT_NEEDED مش متحل. غياب RUNPATH
+    بالكامل بيتطبع للمعلومة مش خطأ: اللينكر بيرجع لمسار العملية، والمكتبات
+    دي بتتحمّل من مجلد التطبيق. ومكتبة في الحمولة ليها نسخة في lib/ بتتطبع
+    للمعلومة لأن اللي بيتحمّل هو نسخة lib/.
+    """
+    with zipfile.ZipFile(apk) as archive:
+        entries = {
+            entry.rsplit("/", 1)[-1]: entry
+            for entry in archive.namelist()
+            if entry.startswith(f"lib/{ABI}/") and entry.rsplit("/", 1)[-1] in PAYLOAD_ENTRIES
+        }
+        if not entries:
+            # حزمة اختبار أو بناء من غير الـAAR: مفيش حمولة، ومفيش حاجة
+            # تتفحص. لكن لو مكتبات الـAAR نفسها موجودة والحمولة مش موجودة،
+            # ده بناء ناقص ولازم يفشل.
+            aar_present = sorted(
+                name for name in present if name in ("libffmpeg.so", "libpython.so")
+            )
+            if aar_present:
+                problems.append(
+                    "مكتبات الـAAR موجودة (" + ", ".join(aar_present) + ") "
+                    "والحمولة المضغوطة مش موجودة"
+                )
+            else:
+                print("  للمعلومة: مفيش حمولة مضغوطة في الحزمة (ومفيش مكتبات AAR)")
+            return
+        for name in sorted(entries):
+            raw = archive.read(entries[name])
+            if raw[:2] != b"PK":
+                problems.append(f"{name}: متوقع ZIP جوّه .so ومش ZIP")
+                continue
+            try:
+                inner = zipfile.ZipFile(io.BytesIO(raw))
+            except Exception as error:  # noqa: BLE001
+                problems.append(f"{name}: مش قادر أفتحه كـZIP ({error})")
+                continue
+            members = {
+                member.rsplit("/", 1)[-1]: inner.read(member)
+                for member in inner.namelist()
+                if not member.endswith("/")
+            }
+            libraries = {
+                member: blob
+                for member, blob in members.items()
+                if blob[:4] == ELF_MAGIC
+            }
+            print(
+                f"  {name}: {len(members)} مدخل، {len(libraries)} مكتبة ELF"
+                f" ({len(raw):,} بايت مضغوط)"
+            )
+            if not libraries:
+                problems.append(f"{name}: مفيش مكتبة ELF جوّاه")
+                continue
+            resolvable = set(libraries) | present | set(SYSTEM_LIBS) | PLATFORM_ALLOWLIST
+            # محاذاة 16 ك.ب: لو نفس المكتبة موجودة كمان في lib/ (اللي
+            # التطبيق بيحمّل منها فعلًا، والمصحّحة)، فنسخة الحمولة مش هي اللي
+            # بتتحمّل، وبنطبعها للمعلومة. لو مش موجودة في lib/، الحمولة هي
+            # اللي بتتحمّل وساعتها المحاذاة خطأ بيفشل البناء.
+            superseded = 0
+            for member in sorted(libraries):
+                blob = libraries[member]
+                shipped = member in present
+                layout: list[str] = []
+                align = elf_min_load_align(blob)
+                if align is not None and align < 0x4000:
+                    layout.append(f"p_align=0x{align:x} (المطلوب 0x4000)")
+                layout.extend(elf_layout_problems(blob))
+                for problem in layout:
+                    if shipped:
+                        superseded += 1
+                        print(f"    للمعلومة: {name}!{member}: {problem} — وفي lib/ نسخة بنفس الاسم")
+                    else:
+                        problems.append(f"{name}!{member}: {problem}")
+                paths = elf_search_paths(blob)
+                if "RPATH" in paths:
+                    problems.append(f"{name}!{member}: RPATH ممنوع")
+                for tag, values in paths.items():
+                    for value in values:
+                        if value.strip() != "$ORIGIN":
+                            problems.append(
+                                f"{name}!{member}: مسار بحث مش $ORIGIN (tag {tag}): {value}"
+                            )
+                        if "com.termux" in value:
+                            problems.append(
+                                f"{name}!{member}: مسار Termux في {tag}: {value}"
+                            )
+                # DT_NEEDED بيتحل مهما كان حال مسار البحث: مكتبة جوه
+                # الحمولة بتطلب مكتبة مش موجودة = فشل تحميل عند التشغيل.
+                for needed in elf_needed(blob):
+                    if needed not in resolvable:
+                        problems.append(
+                            f"{name}!{member}: DT_NEEDED {needed} مش موجود في الحمولة ولا في الحزمة"
+                        )
+            no_runpath = sum(
+                1
+                for blob in libraries.values()
+                if not {"RPATH", "RUNPATH"} & set(elf_search_paths(blob))
+            )
+            if no_runpath:
+                print(
+                    f"    للمعلومة: {no_runpath} مكتبة من {len(libraries)}"
+                    " من غير RUNPATH (اللينكر بيرجع لمسار العملية)"
+                )
 
 
 def main() -> int:
@@ -417,6 +546,10 @@ def main() -> int:
         compare_with_dir(blobs, integrity_names, args.merged_dir, "merged_native_libs", problems)
     if not args.stripped_dir and not args.merged_dir:
         print("  للمعلومة: مفيش مجلد مقارنة بايتات (--stripped-dir/--merged-dir)")
+
+    # ---- الحمولات المضغوطة: أهم مكتبات التطبيق جوّاها، وفحص سطح الحزمة
+    # كان بيتخطاها.
+    payload_problems(apk, present, problems)
 
     # ---- مانيفست الحزمة: extractNativeLibs=true شرط تشغيل ffmpeg من
     # nativeLibraryDir بعد التثبيت.

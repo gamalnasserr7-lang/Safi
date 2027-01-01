@@ -1,3 +1,5 @@
+import 'dart:ui' show FontFeature;
+
 import 'package:flutter/material.dart';
 
 /// ألوان صافي: ذهبي دافي على فحمي، بلمسة زجاج.
@@ -50,7 +52,8 @@ class SafiText {
     height: 1.35,
   );
   static const meta = TextStyle(
-    fontSize: 12.5,
+    fontSize: 12,
+    fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
     fontWeight: FontWeight.w500,
     color: SafiColors.muted,
     height: 1.5,
@@ -61,10 +64,13 @@ class SafiText {
     color: SafiColors.muted,
   );
   static const percent = TextStyle(
-    fontSize: 20,
+    fontSize: 18,
     fontWeight: FontWeight.w800,
     color: SafiColors.gold,
     height: 1.1,
+    // أرقام بعرض واحد: النسبة بتتغيّر كل ثانية، والعرض الثابت بيمنع
+    // الاهتزاز وبيوفّر مساحة على ٣٦٠dp.
+    fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
   );
 }
 

@@ -6,6 +6,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!-- التنزيل بيكمّل والشاشة مقفولة: خدمة أمامية من نوع dataSync. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <!-- قفل استيقاظ جزئي للخدمة: من غير الصلاحية acquire بيرمي
+         SecurityException ويقع في الـcatch، والصوت يقطع مع قفل الشاشة. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
     <!-- صوت في الخلفية: خدمة أمامية من نوع mediaPlayback (أندرويد 14+ بيفرض
          نوع صريح لكل خدمة أمامية). -->

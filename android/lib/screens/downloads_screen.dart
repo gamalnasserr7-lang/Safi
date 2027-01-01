@@ -22,6 +22,7 @@ class DownloadsScreen extends StatefulWidget {
     required this.onOpenSubtitle,
     this.onOverrideNetwork,
     required this.onOpenTranscript,
+    this.onDismissMissing,
     this.onExportPdf,
     required this.onShare,
     required this.onOpenFolder,
@@ -51,6 +52,7 @@ class DownloadsScreen extends StatefulWidget {
 
   /// فتح النص الكامل (الترجمة + الأصل) في شاشة قراءة.
   final ValueChanged<DownloadItem> onOpenTranscript;
+  final ValueChanged<DownloadItem>? onDismissMissing;
 
   /// حفظ الترجمة كملف PDF من قائمة الصف.
   final ValueChanged<DownloadItem>? onExportPdf;
@@ -147,10 +149,16 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
         _snack('الملف مش موجود على الجهاز أصلًا، شيلته من القائمة.');
       case 'denied':
         _snack('مش قادر أمسح الملف: الصلاحية مرفوضة.');
+      case 'busy':
+        _snack('فيه عملية شغالة على الملف ده دلوقتي (قص أو نقل أو استخراج صوت). استنى تخلص وبعدين امسحه.');
       default:
         _snack('تعذّر حذف الملف. جرّب من مدير الملفات.');
     }
   }
+
+  /// فيه ترجمة محفوظة على العنصر؟ (ملف جنب الفيديو أو نص منشور.)
+  bool _hasSubtitleFile(DownloadItem item) =>
+      item.subtitleOnDisk || (item.transcriptPath ?? '').isNotEmpty;
 
   /// فلتر واحد لكل تاب، عشان العدّاد والقائمة يستخدموا نفس الشرط بالظبط.
   /// نفس تصنيف العدّاد بالحرف (bucketOf)، فالصف بيظهر في تاب واحد بس
@@ -576,6 +584,10 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                               ? null
                               : () => widget.onOverrideNetwork!(item),
                           onOpenTranscript: () => widget.onOpenTranscript(item),
+                          onDismissMissing: item.missingOnDevice &&
+                                  widget.onDismissMissing != null
+                              ? () => widget.onDismissMissing!(item)
+                              : null,
                           onExportPdf: widget.onExportPdf == null
                               ? null
                               : () => widget.onExportPdf!(item),
@@ -633,16 +645,19 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
             ? () => widget.onShare(item)
             : null,
         onDelete: item.phase == DownloadPhase.done ? () => _deleteFile(item) : null,
-        onExportPdf: widget.onExportPdf != null && item.subtitleOnDisk
+        // في ترجمة على العنصر (ملف جنب الفيديو أو نص محفوظ)؟ الاتنين
+        // متاحين في القايمة. قبل كده الـPDF كان بيتقفل لو الترجمة مش
+        // جوّه الفيديو، والنص بيتقفل لو الملف لسه ماتحفظش.
+        onExportPdf: widget.onExportPdf != null && _hasSubtitleFile(item)
             ? () => widget.onExportPdf!(item)
             : null,
-        onTranscript: (item.transcriptPath ?? '').isNotEmpty
+        onTranscript: (item.transcriptPath ?? '').isNotEmpty ||
+                _hasSubtitleFile(item)
             ? () => widget.onOpenTranscript(item)
             : null,
         onSubtitle: !item.subtitleOnDisk && item.subtitleTracks.isNotEmpty
             ? () => widget.onSubtitle(item)
             : null,
-        onFolder: () => widget.onOpenFolder(item),
       ),
     );
   }

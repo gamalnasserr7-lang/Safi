@@ -597,6 +597,45 @@ def runpath_of(blob: bytes) -> str | None:
     return None
 
 
+def rpath_of(blob: bytes) -> str | None:
+    """قيمة DT_RPATH (الوسم القديم، 15) في الملف، أو None لو مفيش."""
+    table = _strtab(blob)
+    if table is None:
+        return None
+    strtab_off, _size, entries = table
+    for tag, val, _entry_off in entries:
+        if tag == 15:  # DT_RPATH
+            start = strtab_off + val
+            end = blob.index(b"\0", start)
+            return blob[start:end].decode("utf-8", "replace")
+    return None
+
+
+def runpath_problem(blob: bytes) -> str | None:
+    """مشكلة مسار البحث في مكتبة واحدة، أو None لو سليمة.
+
+    الشرط اللي على الجهاز: كل مكتبة بتلاقي جيرانها في نفس المجلد. يعني
+    DT_RUNPATH = $ORIGIN ومفيش DT_RPATH بيوَدّي مكان تاني.
+
+    الحالة اللي كسرت التطبيق على جهاز حقيقي: مكتبات WebP المبنية عندنا
+    بـ16 ك.ب مالهاش أي وسم مسار (لا 15 ولا 29)، فاللينكر مايدوّرش جنبها
+    خالص ويقول "library libsharpyuv.so not found" والملف في نفس المجلد.
+    الفحص القديم كان بيعتبر «مفيش وسم» = سليم، وده اللي عدّى الملفات دي.
+    """
+    runpath = runpath_of(blob)
+    rpath = rpath_of(blob)
+    # أي DT_RPATH مرفوض، حتى لو $ORIGIN: الوسم ده قديم، وجوده معناه إن
+    # المكتبة اتلينكت بـ--disable-new-dtags، وساعتها RPATH بيسبق
+    # LD_LIBRARY_PATH في البحث ويلغي ترتيب البحث اللي بنعتمد عليه.
+    if rpath is not None:
+        return "DT_RPATH = " + rpath + " (مرفوض: المفروض DT_RUNPATH = $ORIGIN ومفيش RPATH)"
+    if runpath is None:
+        return "مفيش DT_RUNPATH ولا DT_RPATH: المكتبة مالهاش مسار تدوّر فيه على اللي جنبها"
+    if runpath is not None and runpath != "$ORIGIN":
+        return "DT_RUNPATH = " + runpath + " (المفروض $ORIGIN)"
+    return None
+
+
 def patch_names(blob: bytearray, mapping: dict[str, str]) -> bytearray:
     """بيستبدل أسماء المكتبات في DT_NEEDED/DT_SONAME في نفس المكان.
 
@@ -859,18 +898,18 @@ def stage(check_only: bool) -> int:
     staged_names = sorted(p.name for p in OUT_DIR.iterdir() if p.name.endswith(".so"))
     magic = b"\x7fELF"
 
-    # شرط نهائي: كل مكتبة في المجلد لازم RUNPATH بتاعها $ORIGIN. أي واحدة
-    # بتفلت (زي نسخ WebP اللي كانت بتتحط بعد التصحيح) بتفشل على الجهاز
-    # برسالة "library X not found" والملف جنبها.
-    wrong_runpath = [
-        (name, path)
-        for name in staged_names
-        for path in [runpath_of((OUT_DIR / name).read_bytes())]
-        if path is not None and path != "$ORIGIN"
-    ]
-    if wrong_runpath:
-        for name, path in wrong_runpath:
-            print(f"  خطأ: {name} RUNPATH = {path} (المفروض $ORIGIN)")
+    # شرط نهائي: كل مكتبة في المجلد لازم RUNPATH بتاعها $ORIGIN، ومفيش
+    # RPATH بيوَدّي مكان تاني. أي واحدة بتفلت (زي نسخ WebP اللي كانت بتتحط
+    # بعد التصحيح) بتفشل على الجهاز برسالة "library X not found" والملف
+    # جنبها. «مفيش وسم مسار خالص» فشل كمان، مش نجاح.
+    path_problems: list[str] = []
+    for name in staged_names:
+        problem = runpath_problem((OUT_DIR / name).read_bytes())
+        if problem is not None:
+            path_problems.append(name + ": " + problem)
+    if path_problems:
+        for problem in path_problems:
+            print("  خطأ: " + problem)
         return 1
 
     manifest = OUT_DIR.parent / "manifest.txt"

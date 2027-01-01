@@ -103,11 +103,21 @@ class PlayerScreen extends StatefulWidget {
     this.queue = const <PlayerQueueItem>[],
     this.queueIndex = 0,
     this.backgroundAudio = false,
+    this.vaulted = false,
+    this.onOpenExternal,
   });
+
+  /// فتح الملف بمشغّل تاني. بيتعرض بس لما الملف المحلي يفشل يفتح هنا،
+  /// وبيتنادى بدوسة من المستخدم — مفيش فتح تلقائي لمشغّل برّه.
+  final Future<void> Function()? onOpenExternal;
 
   /// «صوت في الخلفية» من إعدادات التنزيل (P7): بيفتح الخدمة الأمامية عشان
   /// الصوت يكمّل والشاشة مقفولة.
   final bool backgroundAudio;
+
+  /// الفيديو من الخزنة: إشعار التشغيل بيبقى مخفي على شاشة القفل، وعنوانه
+  /// عام. عنوان فيديو في الخزنة على شاشة قفل مقفولة هو تسريب.
+  final bool vaulted;
 
   /// القايمة اللي بيتنقّل فيها المشغّل (المكتبة أو الطابور). فاضية = فيديو
   /// واحد، وأزرار التالي/السابق بتتقفل.
@@ -169,6 +179,20 @@ class _PlayerScreenState extends State<PlayerScreen>
   StreamSubscription<void>? _pipToggles;
   bool _pipSupported = false;
   bool _pipActive = false;
+
+  /// المشغّل بيتصرف بنفسه مع الخلفية، والقرار كله في
+  /// didChangeAppLifecycleState. من غير الخيار ده الإضافة بتوقف الفيديو
+  /// بنفسها لما الشاشة تقفل، فالصوت يقطع مهما عملنا في الخدمة.
+  final VideoPlayerOptions _videoOptions = VideoPlayerOptions(
+    allowBackgroundPlayback: true,
+    mixWithOthers: false,
+  );
+
+  /// آخر حالة مشغّل مسجّلة: playing/completed/error.
+  String _lastStateKey = '';
+
+  /// كام مرة اتسجل نهاية للمقطع في نفس الفتح.
+  int _endedCount = 0;
 
   /// «صوت في الخلفية»: مفتاح من إعدادات التنزيل (P7). لسه مقفول افتراضيًا
   /// لحد ما الشاشة دي تتوصّل بالمفتاح الحقيقي.
@@ -249,6 +273,8 @@ class _PlayerScreenState extends State<PlayerScreen>
   @override
   void initState() {
     super.initState();
+    // الشاشة تفضل صاحية والمشغّل مفتوح: القفل التلقائي بيوقف الفيديو.
+    unawaited(_pip.keepScreenOn(true));
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     SystemChrome.setPreferredOrientations([
       DeviceOrientation.landscapeLeft,
@@ -259,11 +285,15 @@ class _PlayerScreenState extends State<PlayerScreen>
     _reconnector = ReconnectRunner(
       factory: () => _VideoHandle(
         _playIsLocal
-            ? VideoPlayerController.file(File(_playUrl))
+            ? VideoPlayerController.file(
+                File(_playUrl),
+                videoPlayerOptions: _videoOptions,
+              )
             : VideoPlayerController.networkUrl(
             Uri.parse(_playUrl),
             httpHeaders: _httpHeaders,
             formatHint: _playIsDash ? VideoFormat.dash : null,
+            videoPlayerOptions: _videoOptions,
           ),
       ),
       // رابط جديد لنفس الفيديو، ومشغّل جديد عليه. الرابط الموقّع عمره قصير،
@@ -280,7 +310,8 @@ class _PlayerScreenState extends State<PlayerScreen>
           () => _VideoHandle(VideoPlayerController.networkUrl(
           Uri.parse(url),
           httpHeaders: _httpHeaders,
-            formatHint: _playIsDash ? VideoFormat.dash : null,
+          formatHint: _playIsDash ? VideoFormat.dash : null,
+          videoPlayerOptions: _videoOptions,
         )),
       current: () => _handle,
       adopt: _adopt,
@@ -301,9 +332,10 @@ class _PlayerScreenState extends State<PlayerScreen>
       _pipActive = active;
       if (mounted) setState(() {});
       if (active) return;
-      if (shouldPauseOnBackground(backgroundAudio: false, pipActive: false)) {
-        unawaited(_controller?.pause() ?? Future<void>.value());
-      }
+      // أندرويد بيبعت inactive قبل ما يعلن إن النافذة المصغّرة فتحت، فالقرار
+      // كان بيتاخد على الحالة القديمة والفيديو يقف جوه النافذة. بنستنى
+      // لحظة، ولو النافذة بقت مفتوحة بنكمل من غير وقف.
+      unawaited(_pauseIfPipReallyClosed());
     });
     _pipToggles = _pip.toggles.listen((_) => unawaited(_toggleFromPip()));
     _playbackActions = _playback.actions.listen((action) async {
@@ -418,11 +450,15 @@ class _PlayerScreenState extends State<PlayerScreen>
       fields: <String, String>{'local': _playIsLocal ? '1' : '0'},
     );
     final controller = _playIsLocal
-        ? VideoPlayerController.file(File(_playUrl))
+        ? VideoPlayerController.file(
+            File(_playUrl),
+            videoPlayerOptions: _videoOptions,
+          )
         : VideoPlayerController.networkUrl(
             Uri.parse(_playUrl),
             httpHeaders: _httpHeaders,
             formatHint: _playIsDash ? VideoFormat.dash : null,
+            videoPlayerOptions: _videoOptions,
           );
     _controller = controller;
     _handle = _VideoHandle(controller);
@@ -440,7 +476,11 @@ class _PlayerScreenState extends State<PlayerScreen>
       // صوت في الخلفية مفتوح: الخدمة الأمامية بتفتح مع أول تشغيل، فالصوت
       // بيكمّل والشاشة مقفولة.
       if (_backgroundAudio) {
-        await _playback.start(title: widget.title, playing: true);
+        await _playback.start(
+          title: widget.title,
+          playing: true,
+          secret: widget.vaulted,
+        );
       }
       controller.addListener(_onPlayerValue);
       _startCueTicker(controller);
@@ -571,8 +611,42 @@ class _PlayerScreenState extends State<PlayerScreen>
         value.isBuffering ||
         (!value.isPlaying && !value.hasError && !value.isCompleted && _ready);
     if (buffering != _buffering) {
-      PlayTrace.instance.log(buffering ? 'BUFFERING_BEGIN' : 'BUFFERING_END');
+      PlayTrace.instance.log(
+        buffering ? 'BUFFERING_BEGIN' : 'BUFFERING_END',
+        fields: <String, String>{
+          // local=1: الملف على الجهاز، فمفيش نت نستناه. السطر ده هو اللي
+          // بيفرّق بين انتظار حقيقي وشاشة بتقول «بيستنى النت» على ملف محلي.
+          'local': widget.isLocal ? '1' : '0',
+          'pos_ms': '${value.position.inMilliseconds}',
+          'playing': value.isPlaying ? '1' : '0',
+        },
+      );
       setState(() => _buffering = buffering);
+    }
+    // حالة المشغّل نفسها: isPlaying و isCompleted بيتغيروا من غير أي حدث من
+    // إحنا، وPLAYER_ENDED بيتكرر لما isCompleted يرجّع false. السطر ده
+    // بيقول مين غيّر إيه، ومعاه نص خطأ المشغّل لو موجود.
+    final stateKey = '${value.isPlaying}/${value.isCompleted}/'
+        '${value.hasError}';
+    if (stateKey != _lastStateKey) {
+      _lastStateKey = stateKey;
+      PlayTrace.instance.log(
+        'PLAYER_STATE',
+        fields: <String, String>{
+          'local': widget.isLocal ? '1' : '0',
+          'playing': value.isPlaying ? '1' : '0',
+          'completed': value.isCompleted ? '1' : '0',
+          'error': value.hasError ? '1' : '0',
+          'pos_ms': '${value.position.inMilliseconds}',
+          'dur_ms': '${value.duration.inMilliseconds}',
+          'why': value.hasError
+              ? (value.errorDescription ?? '-').toString().substring(
+                  0,
+                  (value.errorDescription ?? '-').toString().length.clamp(0, 120),
+                )
+              : '-',
+        },
+      );
     }
     // أول «تكّة» في موضع التشغيل. دي مش إطار أول: الموضع بيتحرك حتى لو
     // الصورة لسه ماظهرتش (الصوت بيسبق الصورة). الحدث اسمه بيقول كده.
@@ -597,12 +671,18 @@ class _PlayerScreenState extends State<PlayerScreen>
     // الفيديو كان بيقف على آخر إطار ومفيش حاجة بتحصل.
     if (value.isCompleted && !_handledEnd) {
       _handledEnd = true;
+      _endedCount += 1;
       PlayTrace.instance.log(
         'PLAYER_ENDED',
         fields: <String, String>{
           'repeat': _repeat.name,
           'index': '$_queueIndex',
           'queue': '${widget.queue.length}',
+          'local': widget.isLocal ? '1' : '0',
+          // العدّاد بيفضح التكرار: أكتر من مرة في نفس الفتح معناه إن
+          // isCompleted بيرجع false ويحصل تاني، مش إن الفيديو خلص.
+          'count': '$_endedCount',
+          'pos_ms': '${value.position.inMilliseconds}',
         },
       );
       unawaited(_onEnded());
@@ -621,6 +701,29 @@ class _PlayerScreenState extends State<PlayerScreen>
       _lastFailure = classifyPlaybackError(
         value.errorDescription ?? 'player_error',
       );
+      if (_playIsLocal) {
+        // ملف على الجهاز: مفيش نت نستناه، فحلقة الانتظار كانت بتفضل
+        // بتلف للأبد من غير رسالة. بنقولها صريحة، وبنسيب له طريق يفتح
+        // الملف بمشغّل تاني لو حابب.
+        PlayTrace.instance.log(
+          'LOCAL_OPEN_FAILED',
+          fields: <String, String>{
+            'why': (value.errorDescription ?? '-').toString().substring(
+              0,
+              (value.errorDescription ?? '-').toString().length.clamp(0, 120),
+            ),
+            'pos_ms': '${value.position.inMilliseconds}',
+          },
+        );
+        setState(() {
+          _buffering = false;
+          _stalled = false;
+          _error = widget.onOpenExternal == null
+              ? 'الملف ده مش بيتشغّل جوه التطبيق.'
+              : 'الملف ده مش بيتشغّل جوه التطبيق. جرّب تفتحه بمشغّل تاني.';
+        });
+        return;
+      }
       setState(() {
         _buffering = true;
         _stalled = true;
@@ -885,12 +988,32 @@ class _PlayerScreenState extends State<PlayerScreen>
             'bg': _backgroundAudio ? '1' : '0',
           },
         );
+        if (_backgroundAudio) {
+          // السطر ده هو اللي بيثبت إن الشاشة اتقفلت والصوت لسه شغّال.
+          // قفل الاستيقاظ بيتقري من الخدمة نفسها: رقم ثابت في الواجهة
+          // بيخلي أثر كل جهاز كذبة.
+          unawaited(_playback.state().then((native) {
+            PlayTrace.instance.log(
+              'BG_AUDIO_SERVICE',
+              fields: <String, String>{
+                'started': native['started'] ?? '0',
+                'wakelock': native['wakelock'] ?? 'unknown',
+                'playing': native['playing'] ?? '0',
+                'screen_off_kept': (_controller?.value.isPlaying ?? false) ? '1' : '0',
+                'secret': native['secret'] ?? (widget.vaulted ? '1' : '0'),
+              },
+            );
+          }));
+          unawaited(_syncPlaybackService());
+        }
       }
     }
   }
 
   @override
   void dispose() {
+    // العلم بيتشال مع الخروج من المشغّل، مش مع وقفة مؤقتة.
+    unawaited(_pip.keepScreenOn(false));
     _pipModes?.cancel();
     _pipToggles?.cancel();
     _pip.dispose();
@@ -925,6 +1048,8 @@ class _PlayerScreenState extends State<PlayerScreen>
         buffering: _buffering,
         stalled: _stalled,
         error: _error,
+        pipActive: _pipActive,
+        onOpenExternal: widget.onOpenExternal,
         position: controller?.value.position ?? Duration.zero,
         duration: controller?.value.duration ?? Duration.zero,
         playing: controller?.value.isPlaying ?? false,
@@ -943,6 +1068,9 @@ class _PlayerScreenState extends State<PlayerScreen>
           setState(() {
             controller.value.isPlaying ? controller.pause() : controller.play();
           });
+          // الحالة الجديدة بتتنقل للجانب الأصلي: الأزرار جوه النافذة
+          // المصغّرة وقرار الدخول التلقائي بيعتمدوا عليها.
+          _syncAutoPip(playing: controller.value.isPlaying);
         },
         onSeek: (value) {
           if (controller == null) return;
@@ -1018,6 +1146,41 @@ class _PlayerScreenState extends State<PlayerScreen>
     );
   }
 
+  /// وقفة الخروج من النافذة المصغّرة: القرار على حالة النظام وقت السؤال.
+  ///
+  /// أندرويد بيبعت «inactive» قبل ما يعلن إن النافذة فتحت، فالمؤقت (٤٥٠ مللي)
+  /// كان بيقرّر على تخمين: لو الجهاز اتأخر شوية الفيديو يقف جوّه النافذة،
+  /// ولو الحالة اتقلبت بعد المؤقت القرار يبقى غلط برضه. السؤال
+  /// `isInPictureInPictureMode` بيرجّع الحقيقة، ومفيش انتظار.
+  Future<void> _pauseIfPipReallyClosed() async {
+    final active = await _pip.isActive();
+    if (!mounted) return;
+    if (active || _pipActive) return;
+    if (shouldPauseOnBackground(backgroundAudio: _backgroundAudio, pipActive: false)) {
+      await _controller?.pause();
+    }
+  }
+
+  /// بينادي على الجانب الأصلي بحالة «افتح النافذة لوحدك لما أخرج».
+  void _syncAutoPip({bool? playing}) {
+    final controller = _controller;
+    if (!_pipSupported || controller == null) return;
+    // المستخدم فتح «صوت في الخلفية» بنفسه: الخروج من التطبيق المفروض
+    // يكمّل صوت، مش يفتح نافذة مصغّرة. الدخول التلقائي بيتقفل.
+    if (_backgroundAudio) return;
+    final size = controller.value.size;
+    final width = size.width.round();
+    final height = size.height.round();
+    unawaited(
+      _pip.autoEnter(
+        on: true,
+        width: width > 0 ? width : 16,
+        height: height > 0 ? height : 9,
+        playing: playing ?? controller.value.isPlaying,
+      ),
+    );
+  }
+
   Future<void> _toggleFromPip() async {
     final controller = _controller;
     if (controller == null) return;
@@ -1044,7 +1207,11 @@ class _PlayerScreenState extends State<PlayerScreen>
     );
     if (next) {
       final playing = _controller?.value.isPlaying ?? false;
-      await _playback.start(title: widget.title, playing: playing);
+      await _playback.start(
+        title: widget.title,
+        playing: playing,
+        secret: widget.vaulted,
+      );
     } else {
       await _playback.stop();
     }
@@ -1055,7 +1222,11 @@ class _PlayerScreenState extends State<PlayerScreen>
   Future<void> _syncPlaybackService() async {
     if (!_backgroundAudio) return;
     final playing = _controller?.value.isPlaying ?? false;
-    await _playback.update(title: widget.title, playing: playing);
+    await _playback.update(
+      title: widget.title,
+      playing: playing,
+      secret: widget.vaulted,
+    );
   }
 
   /// دخول صورة في صورة من زرار في المشغّل.
@@ -1222,6 +1393,8 @@ class PlayerView extends StatelessWidget {
     required this.onClose,
     this.quality,
     this.error,
+    this.pipActive = false,
+    this.onOpenExternal,
     this.cueText,
     this.trackError,
     this.loadingTrack = false,
@@ -1285,6 +1458,13 @@ class PlayerView extends StatelessWidget {
   final String? quality;
   final bool ready;
   final String? error;
+
+  /// جوه النافذة المصغّرة: الواجهة بتتشال كلها، لأن النظام بيرسم أزراره.
+  final bool pipActive;
+
+  /// فتح بمشغّل تاني: بيتعرض بس مع رسالة خطأ، ودوسة المستخدم هي اللي
+  /// بتناديه.
+  final Future<void> Function()? onOpenExternal;
   final Duration position;
   final Duration duration;
   final bool playing;
@@ -1445,6 +1625,20 @@ class PlayerView extends StatelessWidget {
                                 style: SafiText.label,
                               ),
                               const SizedBox(height: 12),
+                              if (onOpenExternal != null) ...[
+                                FilledButton(
+                                  onPressed: () => onOpenExternal!(),
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: SafiColors.gold,
+                                    foregroundColor: SafiColors.background,
+                                  ),
+                                  child: const Text(
+                                    'افتح بمشغّل تاني',
+                                    style: TextStyle(fontSize: 13),
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                              ],
                               TextButton(
                                 onPressed: onClose,
                                 child: const Text('رجوع'),
@@ -1498,6 +1692,9 @@ class PlayerView extends StatelessWidget {
               ),
           ],
         ),
+        // جوه النافذة المصغّرة مفيش واجهة من عندنا خالص: النظام بيرسم
+        // أزراره، وأي ودجت كانت بتتراكب عليها.
+        pipActive: pipActive,
         overlay: (context, visible, locked, wake) => Stack(
           children: [
           // تدرّج خفيف فوق وتحت: الأزرار والكلام بيتقروا على أي إطار فاتح،

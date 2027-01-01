@@ -43,10 +43,19 @@ internal class PlaybackService : Service() {
         private var running = false
 
         fun isRunning(): Boolean = running
+
+        /// الحالة الحقيقية من الخدمة نفسها، للتقارير. الرقم اللي بيتكتب
+        /// من الواجهة ثابت بيخلي أثر كل جهاز كذبة.
+        @Volatile
+        var lastState: Map<String, String> = emptyMap()
     }
 
     private var playing = true
     private var title = ""
+    /// فيديو من الخزنة: الإشعار على شاشة القفل بيبقى مخفي، والاسم العام
+    /// بدل عنوان الفيديو.
+    private var secret = false
+    private var wakeLock: android.os.PowerManager.WakeLock? = null
     private var focusRequest: AudioFocusRequest? = null
     private val audioManager by lazy {
         getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -57,6 +66,11 @@ internal class PlaybackService : Service() {
             when (intent?.action) {
                 ACTION_PLAY_PAUSE -> {
                     playing = !playing
+                    // الوقفة بتسيب قفل الاستيقاظ وتركيز الصوت؛ التشغيل
+                    // بيرجّعهم. القفل اللي بيفضل ماسك بعد الوقفة بيمنع
+                    // الجهاز ينام بلا سبب.
+                    syncWakeLock()
+                    if (!playing) abandonFocus() else requestFocus()
                     push("toggle")
                     refresh()
                 }
@@ -104,19 +118,83 @@ internal class PlaybackService : Service() {
             ACTION_UPDATE -> {
                 playing = intent.getBooleanExtra("playing", playing)
                 title = intent.getStringExtra("title") ?: title
+                secret = intent.getBooleanExtra("secret", secret)
+                syncWakeLock()
                 refresh()
             }
             else -> {
                 playing = intent?.getBooleanExtra("playing", true) ?: true
                 title = intent?.getStringExtra("title") ?: title
+                secret = intent?.getBooleanExtra("secret", false) ?: false
                 // startForeground لازم يتنادى في أول ثواني الخدمة، وإلا
-                // النظام بيرمي الاستثناء ويقتلها.
-                startForeground(NOTIFICATION_ID, build())
+                // النظام بيرمي الاستثناء ويقتلها. النوع صريح: أندرويد ١٤+
+                // بيرفض الخدمة الأمامية من غير نوع، وmediaPlayback هو
+                // النوع اللي بيسمح بالتشغيل والشاشة مقفولة.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        build(),
+                        android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+                    )
+                } else {
+                    startForeground(NOTIFICATION_ID, build())
+                }
+                syncWakeLock()
             }
         }
         // START_STICKY: لو النظام قتل الخدمة، بيرجّعها. الأوامر بتيجي من
         // الواجهة على أي حال، فمفيش intent قديم بيتكرر.
         return START_STICKY
+    }
+
+    /// قفل استيقاظ جزئي: من غيره المعالج بينام بعد قفل الشاشة والخدمة
+    /// شغالة، والصوت بيقطع. بيتشال مع الوقفة والوقف والقفل.
+    private fun syncWakeLock() {
+        val manager = getSystemService(android.os.PowerManager::class.java)
+        if (manager == null) {
+            PlayTraceNative.mark(
+                "BG_AUDIO_SERVICE",
+                mapOf("started" to "1", "wakelock" to "denied", "secret" to (if (secret) "1" else "0")),
+            )
+            return
+        }
+        try {
+            // الشرط على isHeld مش على null: القفل بيخلص بعد ٦٠ دقيقة
+            // والمرجع بيفضل مش null، فالصوت كان بيقطع بعد ساعة من غير ما
+            // نرجع نحجزه.
+            if (playing && (wakeLock == null || wakeLock?.isHeld != true)) {
+                wakeLock = manager.newWakeLock(
+                    android.os.PowerManager.PARTIAL_WAKE_LOCK,
+                    "safi:playback",
+                ).apply {
+                    setReferenceCounted(false)
+                    acquire(60L * 60L * 1000L)
+                }
+            } else if (!playing) {
+                releaseWakeLock()
+            }
+        } catch (_: Throwable) {
+            PlayTraceNative.mark(
+                "BG_AUDIO_SERVICE",
+                mapOf("started" to "1", "wakelock" to "failed", "secret" to (if (secret) "1" else "0")),
+            )
+            return
+        }
+        lastState = mapOf(
+            "started" to "1",
+            "wakelock" to (if (wakeLock?.isHeld == true) "held" else "released"),
+            "playing" to (if (playing) "1" else "0"),
+            "secret" to (if (secret) "1" else "0"),
+        )
+        PlayTraceNative.mark("BG_AUDIO_SERVICE", lastState)
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        } catch (_: Throwable) {
+        }
+        wakeLock = null
     }
 
     private fun refresh() {
@@ -176,13 +254,17 @@ internal class PlaybackService : Service() {
             Notification.Builder(this)
         }
         builder
-            .setContentTitle(title.ifEmpty { "صافي" })
+            .setContentTitle(if (secret) "صوت في الخلفية" else title.ifEmpty { "صافي" })
             .setContentText(if (playing) "بيتشغّل" else "واقف")
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentIntent(open)
             .setOngoing(playing)
             .setOnlyAlertOnce(true)
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            // الخزنة: الإشعار بيبان على شاشة القفل، فالعنوان الحقيقي مايظهرش.
+            // VISIBILITY_SECRET بيخفيه على شاشة القفل المقفولة.
+            .setVisibility(
+                if (secret) Notification.VISIBILITY_SECRET else Notification.VISIBILITY_PUBLIC,
+            )
             .addAction(
                 action(ACTION_PREV, android.R.drawable.ic_media_previous, "اللي قبله"),
             )
@@ -253,6 +335,7 @@ internal class PlaybackService : Service() {
 
     override fun onDestroy() {
         running = false
+        releaseWakeLock()
         abandonFocus()
         try {
             unregisterReceiver(receiver)

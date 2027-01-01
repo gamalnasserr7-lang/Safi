@@ -46,6 +46,10 @@ internal class YoutubeFast(
     private val parts = ArrayList<Part>()
     private val startedAt = SystemClock.elapsedRealtime()
     private var lastDone = 0L
+
+    /// اتبلّغ عن أول بايت؟ التقرير بيتبعت مرة واحدة بس عند أول قراءة.
+    @Volatile
+    private var firstChunkEmitted = false
     private var lastAt = SystemClock.elapsedRealtime()
     private var lastSpeed = 0.0
 
@@ -191,6 +195,13 @@ internal class YoutubeFast(
                         file.write(buffer, 0, read)
                         got += read
                         part.done.addAndGet(read.toLong())
+                        // أول بايت حقيقي: بنبلّغ على طول بدل ما نستنى دورة
+                        // الـ٢٥٠ مللي. الشريط بيتحول لنسبة في نفس اللحظة
+                        // اللي التنزيل بدأ فيها فعلًا.
+                        if (!firstChunkEmitted) {
+                            firstChunkEmitted = true
+                            emitProgress()
+                        }
                         pace()
                     }
                     if (got < want) throw IllegalStateException("short " + got + "/" + want)

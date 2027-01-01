@@ -3,7 +3,6 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:safi_app/models/models.dart';
-import 'package:safi_app/services/download_progress.dart';
 import 'package:safi_app/theme/app_theme.dart';
 import 'package:safi_app/widgets/download_row.dart';
 

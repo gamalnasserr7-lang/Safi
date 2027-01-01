@@ -768,7 +768,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       // الحجم كمان بيتغير مع القص، والصف كان بيفضل يقول حجم الفيديو
       // الكامل. المدة والحجم من الملف الجديد نفسه.
       // الحقيقة على الشاشة: المقطع بقى هو الفيديو، والأصل اتشال ولا لسه.
-      final replaced = result?['replaced'] == '1';
+      final replaced = result['replaced'] == '1';
       _snack(
         replaced
             ? 'اتقص الفيديو، والملف الكامل اتشال.'

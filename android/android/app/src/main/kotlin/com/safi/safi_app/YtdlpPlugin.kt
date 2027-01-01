@@ -3381,14 +3381,13 @@ class YtdlpPlugin(
                 // المدد الفعلية بتتبعت في TRIM_RESULT: من غيرها التقرير
                 // بيقول dur_in=- dur_out=- ومستحيل نتأكد إن النسخ أو
                 // الترميز طلع بالطول المطلوب.
+                // done هنا هو بتاع burnSubtitles: (ok, stage, detail, path).
+                // mode/durIn/durOut بتاعة trimVideo، ومكانها هناك مش هنا.
                 done(
-                    true,
-                    "-",
-                    finalVideo.name,
-                    finalVideo.absolutePath,
-                    mode = mode,
-                    durIn = durIn ?: -1,
-                    durOut = durOut ?: -1,
+                    ok = true,
+                    stage = "-",
+                    detail = finalVideo.name,
+                    path = finalVideo.absolutePath,
                 )
             } catch (t: Throwable) {
                 done(false, "exception", describeThrowable(t))

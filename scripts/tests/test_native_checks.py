@@ -37,6 +37,8 @@ def elf64(
     needed: tuple[str, ...] = (),
     soname: str | None = None,
     runpath: str | None = None,
+    rpath: str | None = None,
+    align: int = 0x4000,
 ) -> bytes:
     """ملف ELF64 ARM64 صغير: هيدر + PT_LOAD + PT_DYNAMIC + جدول نصوص."""
     strings = bytearray(b"\0")
@@ -55,6 +57,8 @@ def elf64(
         entries.append((14, add(soname)))
     if runpath:
         entries.append((29, add(runpath)))  # DT_RUNPATH
+    if rpath:
+        entries.append((15, add(rpath)))  # DT_RPATH
     entries.append((5, 0))  # DT_STRTAB — بيتظبط تحت
     entries.append((10, len(strings)))  # DT_STRSZ
     entries.append((0, 0))
@@ -89,7 +93,7 @@ def elf64(
     def phdr(kind: int, flags: int, offset: int, vaddr: int, size: int, align: int) -> bytes:
         return struct.pack("<IIQQQQQQ", kind, flags, offset, vaddr, vaddr, size, size, align)
 
-    load = phdr(1, 6, 0, 0, total, 0x4000)
+    load = phdr(1, 6, 0, 0, total, align)
     dynamic = phdr(2, 6, dyn_off, dyn_off, dyn_size, 8)
 
     body = bytearray(header + load + dynamic)
@@ -111,6 +115,17 @@ def zip_payload(*blobs: bytes) -> bytes:
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         for index, blob in enumerate(blobs):
             archive.writestr(f"usr/lib/libpart{index}.so", blob)
+    return buffer.getvalue()
+
+
+def zip_payload_named(members: dict[str, bytes]) -> bytes:
+    """نفس الحمولة بس بأسماء تحت سيطرتنا (أسماء مرقّمة وروابط لينة)."""
+    import io as _io
+
+    buffer = _io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for member, blob in members.items():
+            archive.writestr(f"usr/lib/{member}", blob)
     return buffer.getvalue()
 
 
@@ -166,27 +181,140 @@ class CheckApkTests(unittest.TestCase):
         done = run_check(apk, stage)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
-    def test_payload_with_termux_path_fails(self) -> None:
+    def test_payload_termux_runpath_is_informational(self) -> None:
+        # الحمولة بتتحزم زي ما هي من الـAAR، ومكتباتها لسه على مسار Termux.
+        # المكتبة دي ليها نسخة في lib/ فاللي بيتحمّل هو نسختها، والمسار ده مش
+        # موجود على أي موبايل أصلًا: معلومة مش خطأ.
         entries = self.base()
-        termux = elf64(soname="libavcodec61.so", runpath="/data/data/com.termux/files/usr/lib")
+        termux = elf64(
+            soname="libavcodec61.so", runpath="/data/data/com.termux/files/usr/lib"
+        )
         entries["libffmpeg.zip.so"] = zip_payload(termux)
         apk = self.tmp / "app.apk"
         make_apk(apk, entries)
         stage = make_stage(self.tmp / "stage", entries)
         done = run_check(apk, stage)
-        self.assertEqual(done.returncode, 1)
-        self.assertIn("مسار Termux", done.stdout)
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn("DT_RUNPATH مش $ORIGIN (tag 29)", done.stdout)
+        self.assertIn("وفي lib/ نسخة بنفس الاسم", done.stdout)
 
-    def test_payload_with_unresolved_needed_fails(self) -> None:
+    def test_payload_rpath_on_loaded_library_fails(self) -> None:
+        # DT_RPATH بيتقرا قبل LD_LIBRARY_PATH، فمكتبة بتتحمّل من الحمولة
+        # وبتحدّد مسار بحث: مرفوضة.
         entries = self.base()
-        orphan = elf64(needed=("libghost.so.9",), soname="libavcodec61.so")
-        entries["libffmpeg.zip.so"] = zip_payload(orphan)
+        entries["libavcodec61.so"] = elf64(needed=("libdead.so",), soname="libavcodec61.so")
+        entries["libffmpeg.zip.so"] = zip_payload_named(
+            {
+                "libdead.so": elf64(
+                    soname="libdead.so", rpath="/data/data/com.termux/files/usr/lib"
+                )
+            }
+        )
         apk = self.tmp / "app.apk"
         make_apk(apk, entries)
         stage = make_stage(self.tmp / "stage", entries)
         done = run_check(apk, stage)
-        self.assertEqual(done.returncode, 1)
-        self.assertIn("libghost.so.9", done.stdout)
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("libffmpeg.zip.so!libdead.so: DT_RPATH ممنوع", done.stdout)
+
+    def test_payload_with_unresolved_needed_fails(self) -> None:
+        # مكتبة في الحمولة بتتحمّل فعلًا (مطلوبة من lib/ ومش عندنا نسخة
+        # منها) وبتطلب مكتبة مش موجودة: تحميلها بيفشل على الجهاز.
+        entries = self.base()
+        entries["libavcodec61.so"] = elf64(needed=("libneeded.so",), soname="libavcodec61.so")
+        entries["libffmpeg.zip.so"] = zip_payload_named(
+            {"libneeded.so": elf64(needed=("libghost.so.9",), soname="libneeded.so")}
+        )
+        apk = self.tmp / "app.apk"
+        make_apk(apk, entries)
+        stage = make_stage(self.tmp / "stage", entries)
+        done = run_check(apk, stage)
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("libffmpeg.zip.so!libneeded.so: DT_NEEDED libghost.so.9", done.stdout)
+
+    def test_payload_needed_of_shadowed_library_is_informational(self) -> None:
+        # نفس الحالة بس المكتبة ليها نسخة في lib/: اللي بيتحمّل هو نسخة lib/
+        # وقافلتها متفحوصة فوق، فمطالبات نسخة الحمولة معلومة.
+        entries = self.base()
+        entries["libneeded.so"] = elf64(soname="libneeded.so")
+        entries["libffmpeg.zip.so"] = zip_payload_named(
+            {"libneeded.so": elf64(needed=("libghost.so.9",), soname="libneeded.so")}
+        )
+        apk = self.tmp / "app.apk"
+        make_apk(apk, entries)
+        stage = make_stage(self.tmp / "stage", entries)
+        done = run_check(apk, stage)
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn("DT_NEEDED libghost.so.9", done.stdout)
+        self.assertIn("وفي lib/ نسخة بنفس الاسم", done.stdout)
+
+    def test_payload_dead_library_is_informational(self) -> None:
+        # الحالة اللي وقفت الـrun: libwebpdemux.so جوّه الحمولة بـ4 ك.ب،
+        # ومفيش مكتبة بتطلبها ومفيش نسخة في lib/. مش بتتحمّل على أي جهاز،
+        # فمحاذاتها مش ممكن تفشّل حاجة.
+        entries = self.base()
+        entries["libffmpeg.zip.so"] = zip_payload_named(
+            {"libwebpdemux.so": elf64(soname="libwebpdemux.so", align=0x1000)}
+        )
+        apk = self.tmp / "app.apk"
+        make_apk(apk, entries)
+        stage = make_stage(self.tmp / "stage", entries)
+        done = run_check(apk, stage)
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn("p_align=0x1000", done.stdout)
+        self.assertIn("مفيش مكتبة محمّلة بتطلبها", done.stdout)
+
+    def test_payload_loaded_4k_library_fails(self) -> None:
+        # نفس الحالة بس libwebp.so مطلوبة فعلًا ومفيش نسخة 16 ك.ب في lib/:
+        # ده بالظبط اللي بيحصل لو بناء WebP بـ16 ك.ب ماحصلش. لازم يفشل.
+        entries = self.base()
+        entries["libavcodec61.so"] = elf64(needed=("libwebp.so",), soname="libavcodec61.so")
+        entries["libffmpeg.zip.so"] = zip_payload_named(
+            {"libwebp.so": elf64(soname="libwebp.so", align=0x1000)}
+        )
+        apk = self.tmp / "app.apk"
+        make_apk(apk, entries)
+        stage = make_stage(self.tmp / "stage", entries)
+        done = run_check(apk, stage)
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("libffmpeg.zip.so!libwebp.so: p_align=0x1000", done.stdout)
+
+    def test_payload_shadowed_4k_library_is_informational(self) -> None:
+        # libwebp.so بـ16 ك.ب في lib/ ونسخة الحمولة 4 ك.ب: اللي بيتحمّل هي
+        # نسخة lib/، فدي معلومة.
+        entries = self.base()
+        entries["libwebp.so"] = elf64(soname="libwebp.so")
+        entries["libffmpeg.zip.so"] = zip_payload_named(
+            {"libwebp.so": elf64(soname="libwebp.so", align=0x1000)}
+        )
+        apk = self.tmp / "app.apk"
+        make_apk(apk, entries)
+        stage = make_stage(self.tmp / "stage", entries)
+        done = run_check(apk, stage)
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn("libffmpeg.zip.so!libwebp.so: p_align=0x1000", done.stdout)
+        self.assertIn("وفي lib/ نسخة بنفس الاسم", done.stdout)
+
+    def test_payload_versioned_names_and_symlinks_resolve(self) -> None:
+        # الحمولة بتشحن libbz2.so.1.0.8 والرابط اللين libbz2.so.1.0 كمدخل
+        # نصي: DT_NEEDED على libbz2.so.1.0 لازم يتحل، مش يبان ناقص.
+        entries = self.base()
+        entries["libavcodec61.so"] = elf64(needed=("libneeded.so",), soname="libavcodec61.so")
+        entries["libffmpeg.zip.so"] = zip_payload_named(
+            {
+                "libneeded.so": elf64(needed=("libbz2.so.1.0",), soname="libneeded.so"),
+                "libbz2.so.1.0.8": elf64(soname="libbz2.so.1.0.8"),
+                "libbz2.so.1.0": b"libbz2.so.1.0.8",
+            }
+        )
+        apk = self.tmp / "app.apk"
+        make_apk(apk, entries)
+        stage = make_stage(self.tmp / "stage", entries)
+        done = run_check(apk, stage)
+        # فحص القافلة على lib/ بيفشل بحق (libneeded.so مش في الحزمة)، وده
+        # مش موضوع الاختبار: المطلوب إن اسم bz2 مايطلعش كخطأ في الحمولة.
+        errors = [line for line in done.stdout.splitlines() if line.startswith("خطأ:")]
+        self.assertFalse([e for e in errors if "libbz2" in e], done.stdout)
 
     def test_payload_library_without_elf_fails(self) -> None:
         entries = self.base()

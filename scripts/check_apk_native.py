@@ -21,6 +21,11 @@
      عشان الـrun يعيد البناء مرة واحدة)، ولو موجود بيتأكد إن الرموز اللي
      المكتبات بتطلبها منه موجودة فعلًا فيه.
   7. android:extractNativeLibs="true" في مانيفست الحزمة (لو --aapt2 اتبعت).
+  8. حمولة الـAAR المضغوطة (libffmpeg.zip.so/libpython.zip.so): بتتفكّ على
+     الجهاز، فمكتباتها بتتفحص كأنها مكتبات عادية — لكن بس اللي بتتحمّل
+     منها فعلًا: مكتبة ليها نسخة في lib/ (اللي بتتحمّل بدلها)، أو مفيش
+     حاجة بتطلبها، بتتطبع للمعلومة مع السبب. الباقي بيتطبّق عليه نفس
+     قواعد المحاذاة والقافلة.
 
 كل الأخطاء بتتجمع وتتطبع مرة واحدة قبل الخروج بكود غير صفر: أول خطأ بيخفي
 اللي بعده، واللي بيصلّح محتاج القايمة كلها.
@@ -44,6 +49,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from stage_ffmpeg_jnilibs import (  # noqa: E402
     SYSTEM_LIBS,
+    agp_name,
     elf_search_paths,
     _dynamic_symbols,
     elf_layout_problems,
@@ -213,30 +219,99 @@ def manifest_attribute_problems(apk: Path, aapt2: str) -> list[str]:
 PAYLOAD_ENTRIES = ("libffmpeg.zip.so", "libpython.zip.so")
 
 
+def _symlink_target(blob: bytes) -> str | None:
+    """هدف الرابط اللين جوّه حمولة الـAAR، أو None لو المدخل مش رابط.
+
+    الـAAR بيشحن `libbz2.so.1.0` كمدخل نصي صغير جوّه الـZIP (مش ELF)، ومحتواه
+    اسم الهدف. من غير حلّه، أي DT_NEEDED على الاسم ده بيبان كأنه مش موجود.
+    """
+    if not blob or len(blob) > 300 or b"\0" in blob:
+        return None
+    try:
+        text = blob.decode("utf-8").strip()
+    except UnicodeDecodeError:
+        return None
+    if ".so" not in text or "\n" in text:
+        return None
+    return text
+
+
+def _link_target(
+    target: str,
+    links: dict[str, str],
+    libraries: dict[str, bytes],
+) -> str | None:
+    """بيمشي ورا سلسلة روابط لينة لحد ما يوصل لمكتبة ELF موجودة."""
+    current = target.rsplit("/", 1)[-1]
+    for _ in range(8):
+        if current in libraries:
+            return current
+        if current not in links:
+            return None
+        current = links[current].rsplit("/", 1)[-1]
+    return None
+
+
+def _reachable_members(
+    libraries: dict[str, bytes],
+    by_name: dict[str, str],
+    loaded: set[str],
+) -> set[str]:
+    """مكتبات الحمولة اللي بتتحمّل فعلًا: BFS من اللي التطبيق بيحمّله.
+
+    البداية هي أسماء lib/ (اللي التطبيق بيحمّلها من nativeLibraryDir) ومكتبات
+    النظام. كل DT_NEEDED بيتحوّل لمكتبة في الحمولة عن طريق الفهرس (SONAME،
+    أو الاسم اللي AGP بيحزمه، أو رابط لين)، وبنتابع من المكتبة اللي وصلناها.
+    """
+    reachable: set[str] = set()
+    queue = list(loaded)
+    seen: set[str] = set()
+    while queue:
+        current = queue.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        member = by_name.get(current)
+        if member is None or member in reachable:
+            continue
+        reachable.add(member)
+        queue.extend(elf_needed(libraries[member]))
+    return reachable
+
+
 def payload_problems(
     apk: Path,
     present: set[str],
     problems: list[str],
+    loaded_needs: frozenset[str] | set[str] = frozenset(),
 ) -> None:
     """حمولة الـAAR المضغوطة جوّه الحزمة.
 
     الحزمة فيها `libffmpeg.zip.so` و`libpython.zip.so`: ملفات ZIP بامتداد
-    `.so`. المكتبات اللي جوّاهم هي اللي التطبيق بيفكّها وقت التشغيل وبيحمّل
-    منها ffmpeg، وفحص سطح الحزمة كان بيتخطاها كأنها «مش ELF» — يعني أهم
-    مكتبات في التطبيق مكانتش بتتفحص خالص، و16 ك.ب مشكلة كانت بتظهر على
-    الجهاز بس.
+    `.so`، والمكتبات اللي جوّاهم هي اللي التطبيق بيفكّها وقت التشغيل وبيحمّل
+    منها ffmpeg. فحص سطح الحزمة كان بيتخطاها كأنها «مش ELF» — يعني أهم مكتبات
+    التطبيق مكانتش بتتفحص خالص، و16 ك.ب مشكلة كانت بتظهر على الجهاز بس.
 
-    بنفتح كل واحدة، وبنطبّق نفس القواعد على كل مكتبة جوّاها: p_align >=
-    0x4000، ممنوع RPATH، ممنوع أي مسار بحث غير $ORIGIN، ممنوع مسار Termux،
-    وكل DT_NEEDED لازم يتحل إما من نفس الحمولة أو من الحزمة أو من مكتبات
-    النظام.
+    الحمولة بتتحزم **زي ما هي** من الـAAR، ومابنكتبش عليها: مكتباتها لسه
+    بـDT_RUNPATH على مسار Termux. فالسؤال اللي بيفصل خطأ عن معلومة هنا هو
+    سؤال واحد: **المكتبة دي هي اللي بتتحمّل فعلًا؟**
 
-    قواعد الفشل بالظبط: محاذاة أقل من 0x4000 لمكتبة في الحمولة **مالهاش
-    نسخة بنفس الاسم في lib/** (يعني هي اللي بتتحمّل)، أي RPATH، أي مسار
-    بحث غير $ORIGIN، أي مسار Termux، وأي DT_NEEDED مش متحل. غياب RUNPATH
-    بالكامل بيتطبع للمعلومة مش خطأ: اللينكر بيرجع لمسار العملية، والمكتبات
-    دي بتتحمّل من مجلد التطبيق. ومكتبة في الحمولة ليها نسخة في lib/ بتتطبع
-    للمعلومة لأن اللي بيتحمّل هو نسخة lib/.
+    المكتبة بتتحمّل في حالتين:
+      1. في lib/ نسخة بنفسها (بعد `agp_name`) — يبقى اللي بيتحمّل هو نسخة
+         lib/، وهي متفحوصة بالكامل في الفحص اللي فوق.
+      2. مفيش نسخة في lib/، لكن مكتبة بتتحمّل بتطلبها (BFS على DT_NEEDED
+         من lib/ ومن مكتبات النظام) — وساعتها بتتحمّل من مجلد الحمولة اللي
+         بيتفك على الجهاز.
+
+    اللي بيتحمّل من الحمولة (strict) بيتطبّق عليه: p_align >= 0x4000، توافق
+    المقاطع، ممنوع DT_RPATH، وكل DT_NEEDED بيتحل من الحمولة (بالـSONAME أو
+    بالاسم اللي AGP بيحزمه أو برابط لين) أو من lib/ أو من مكتبات النظام.
+    الباقي بيتطبع للمعلومة مع السبب: مكتبة في lib/ سايبة نسختها، أو مكتبة
+    مفيش حاجة بتطلبها أصلًا.
+
+    RUNPATH مش $ORIGIN معلومة مش خطأ — نفس الحكم اللي بتاخده نفس البايتات في
+    lib/ (search_path_problems بترفض RPATH بس): المسار مش موجود على أي موبايل،
+    وRUNPATH بيتقرا بعد LD_LIBRARY_PATH فمابيغيّرش ترتيب البحث اللي اخترناه.
     """
     with zipfile.ZipFile(apk) as archive:
         entries = {
@@ -259,6 +334,10 @@ def payload_problems(
             else:
                 print("  للمعلومة: مفيش حمولة مضغوطة في الحزمة (ومفيش مكتبات AAR)")
             return
+        # البذور: أسماء lib/، وأسماء المكتبات اللي مكتباتنا بتطلبها (حتى لو
+        # مش في الحزمة، لأن ده بالظبط اللي بيخلّي نسخة الحمولة تتحمّل)،
+        # ومكتبات النظام.
+        loaded = set(present) | set(SYSTEM_LIBS) | PLATFORM_ALLOWLIST | set(loaded_needs)
         for name in sorted(entries):
             raw = archive.read(entries[name])
             if raw[:2] != b"PK":
@@ -286,46 +365,89 @@ def payload_problems(
             if not libraries:
                 problems.append(f"{name}: مفيش مكتبة ELF جوّاه")
                 continue
-            resolvable = set(libraries) | present | set(SYSTEM_LIBS) | PLATFORM_ALLOWLIST
-            # محاذاة 16 ك.ب: لو نفس المكتبة موجودة كمان في lib/ (اللي
-            # التطبيق بيحمّل منها فعلًا، والمصحّحة)، فنسخة الحمولة مش هي اللي
-            # بتتحمّل، وبنطبعها للمعلومة. لو مش موجودة في lib/، الحمولة هي
-            # اللي بتتحمّل وساعتها المحاذاة خطأ بيفشل البناء.
-            superseded = 0
+            links: dict[str, str] = {}
+            for member, blob in members.items():
+                target = _symlink_target(blob)
+                if target is not None:
+                    links[member] = target
+            # فهرس بأسماء اللينكر: SONAME، والاسم اللي AGP بيحزمه، واسم
+            # الملف، والروابط اللينة. DT_NEEDED بيتحل بيه بدل مطابقة حرفية
+            # على اسم الملف — الحمولة بتشحن libavcodec.so.61.19.101 والاسم
+            # المطلوب libavcodec.so.61.
+            soname_of = {
+                member: (elf_soname(blob) or member)
+                for member, blob in libraries.items()
+            }
+            by_name: dict[str, str] = {}
+            for member, soname in soname_of.items():
+                by_name.setdefault(soname, member)
+                by_name.setdefault(agp_name(soname), member)
+                by_name.setdefault(member, member)
+            for link, target in links.items():
+                resolved = _link_target(target, links, libraries)
+                if resolved is not None:
+                    by_name.setdefault(link, resolved)
+            reachable = _reachable_members(libraries, by_name, loaded)
+            strict = {
+                member
+                for member in reachable
+                if member not in present and agp_name(soname_of[member]) not in present
+            }
+            print(
+                f"    للمعلومة: {len(reachable)} مكتبة بتتحمّل من الحمولة،"
+                f" منها {len(strict)} بتتحمّل من غير نسخة في lib/"
+            )
             for member in sorted(libraries):
                 blob = libraries[member]
-                shipped = member in present
+                strict_member = member in strict
+                if strict_member:
+                    why = ""
+                elif member in reachable:
+                    why = " — وفي lib/ نسخة بنفس الاسم"
+                else:
+                    why = " — ومش بتتحمّل: مفيش مكتبة محمّلة بتطلبها"
                 layout: list[str] = []
                 align = elf_min_load_align(blob)
                 if align is not None and align < 0x4000:
                     layout.append(f"p_align=0x{align:x} (المطلوب 0x4000)")
                 layout.extend(elf_layout_problems(blob))
                 for problem in layout:
-                    if shipped:
-                        superseded += 1
-                        print(f"    للمعلومة: {name}!{member}: {problem} — وفي lib/ نسخة بنفس الاسم")
-                    else:
+                    if strict_member:
                         problems.append(f"{name}!{member}: {problem}")
+                    else:
+                        print(f"    للمعلومة: {name}!{member}: {problem}{why}")
                 paths = elf_search_paths(blob)
-                if "RPATH" in paths:
-                    problems.append(f"{name}!{member}: RPATH ممنوع")
+                if 15 in paths:  # DT_RPATH: بيتقرا قبل LD_LIBRARY_PATH
+                    message = (
+                        f"{name}!{member}: DT_RPATH ممنوع (tag 15): "
+                        + ", ".join(paths[15])
+                    )
+                    if strict_member:
+                        problems.append(message)
+                    else:
+                        print(f"    للمعلومة: {message}{why}")
                 for tag, values in paths.items():
+                    if tag != 29:
+                        continue
                     for value in values:
                         if value.strip() != "$ORIGIN":
-                            problems.append(
-                                f"{name}!{member}: مسار بحث مش $ORIGIN (tag {tag}): {value}"
+                            print(
+                                f"    للمعلومة: {name}!{member}: DT_RUNPATH مش"
+                                f" $ORIGIN (tag 29): {value} — بيتقرا بعد"
+                                f" LD_LIBRARY_PATH، فمش بيغيّر ترتيب البحث{why}"
                             )
-                        if "com.termux" in value:
-                            problems.append(
-                                f"{name}!{member}: مسار Termux في {tag}: {value}"
-                            )
-                # DT_NEEDED بيتحل مهما كان حال مسار البحث: مكتبة جوه
-                # الحمولة بتطلب مكتبة مش موجودة = فشل تحميل عند التشغيل.
+                # DT_NEEDED لمكتبة بتتحمّل: لازم يتحل، وإلا تحميلها بيفشل.
                 for needed in elf_needed(blob):
-                    if needed not in resolvable:
-                        problems.append(
-                            f"{name}!{member}: DT_NEEDED {needed} مش موجود في الحمولة ولا في الحزمة"
-                        )
+                    if needed in by_name or needed in loaded:
+                        continue
+                    message = (
+                        f"{name}!{member}: DT_NEEDED {needed} مش موجود في الحمولة"
+                        " ولا في الحزمة"
+                    )
+                    if strict_member:
+                        problems.append(message)
+                    else:
+                        print(f"    للمعلومة: {message}{why}")
             no_runpath = sum(
                 1
                 for blob in libraries.values()
@@ -549,7 +671,16 @@ def main() -> int:
 
     # ---- الحمولات المضغوطة: أهم مكتبات التطبيق جوّاها، وفحص سطح الحزمة
     # كان بيتخطاها.
-    payload_problems(apk, present, problems)
+    # اللي مكتباتنا بتطلبه: البذور اللي بيفتح منها فحص الحمولة سؤال
+    # «المكتبة دي بتتحمّل فعلًا؟». مكتبات الـAAR اللي مش من التحضير مابتتحسبش
+    # (التطبيق مابيشغّلهاش)، زي ما هي معلومة مش خطأ في الفحص اللي فوق.
+    ours_needs = {
+        needed
+        for name, blob in blobs.items()
+        if name in ours and blob[:4] == ELF_MAGIC
+        for needed in elf_needed(blob)
+    }
+    payload_problems(apk, present, problems, frozenset(ours_needs))
 
     # ---- مانيفست الحزمة: extractNativeLibs=true شرط تشغيل ffmpeg من
     # nativeLibraryDir بعد التثبيت.

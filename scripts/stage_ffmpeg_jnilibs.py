@@ -853,6 +853,12 @@ def stage(check_only: bool) -> int:
     # بايت، وأوله ماجيك ELF. اسم بيعدّي على غير ما يتحقق منه بيخلّي فحص
     # الحزمة يقارن بأرقام غلط. الأخطاء كلها بتتجمع وتتطبع مرة واحدة، عشان
     # اللي بيقرا اللوج يشوف كل الناقص مش أول واحد بس.
+    # أسماء اللي اتحط فعلًا. لازم تتعرّف **قبل** فحص الـRUNPATH: الفحص
+    # بيقرا القايمة دي، وكانت بتتعرف بعده، فالسكربت كان بيرمي
+    # UnboundLocalError في كل تشغيل قبل ما يوصل للمانيفست.
+    staged_names = sorted(p.name for p in OUT_DIR.iterdir() if p.name.endswith(".so"))
+    magic = b"\x7fELF"
+
     # شرط نهائي: كل مكتبة في المجلد لازم RUNPATH بتاعها $ORIGIN. أي واحدة
     # بتفلت (زي نسخ WebP اللي كانت بتتحط بعد التصحيح) بتفشل على الجهاز
     # برسالة "library X not found" والملف جنبها.
@@ -868,8 +874,6 @@ def stage(check_only: bool) -> int:
         return 1
 
     manifest = OUT_DIR.parent / "manifest.txt"
-    staged_names = sorted(p.name for p in OUT_DIR.iterdir() if p.name.endswith(".so"))
-    magic = b"\x7fELF"
     manifest_problems: list[str] = []
     if not staged_names:
         manifest_problems.append("مفيش أي مكتبة .so في مجلد التحضير")

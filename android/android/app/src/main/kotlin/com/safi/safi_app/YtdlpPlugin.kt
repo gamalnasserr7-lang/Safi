@@ -3207,6 +3207,11 @@ class MergeFailedException(message: String) : Exception(message)
         // الوقت المطلوب، فالترجمة كانت بتطلع بدري. الترميز الدقيق مابيقدّيش.
         val accurate = call.argument<Boolean>("accurate") ?: false
 
+        // لازم قبل done(): الدالة المحلية بتقرا المتغيّر ده، والكوتلن
+        // مابيسمحش لدالة محلية تقرا متغيّر معرّف بعدها في نفس البلوك —
+        // وده كان خطأ الترجمة اللي وقّف البناء.
+        var replaced = false
+
         fun done(
             ok: Boolean,
             stage: String,
@@ -3263,7 +3268,6 @@ class MergeFailedException(message: String) : Exception(message)
             done(false, "item_busy", busy)
             return
         }
-        var replaced = false
         hardSubPool.execute {
             val work = File(context.cacheDir, "trim-" + System.currentTimeMillis())
             activeTrimInputs.add(videoPath)

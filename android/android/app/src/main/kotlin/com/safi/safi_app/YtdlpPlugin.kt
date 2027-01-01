@@ -2396,10 +2396,11 @@ class YtdlpPlugin(
         val processId = "dl_" + jobId
         activeDownloadIds[jobId] = processId
         lastStage = "merged: engine"
-        // مسارين لما يكون فيه صوت منفصل، ومسار واحد غير كده: النسبة
-        // بتتقسم على حدود محفوظة، والمسار الأول مايوصلش ٩٩ قبل التاني.
+        // مسارين لما يكون فيه دمج (فيديو + صوت)، ومسار واحد غير كده:
+        // النسبة بتتقسم على حدود محفوظة، والمسار الأول مايوصلش ٩٩ قبل
+        // التاني. المصدر هو معامل merge اللي الدالة دي بتستقبله.
         val progressTrack = EngineProgressTrack(
-            expectedStreams = if (audioUrl.isNullOrBlank()) 1 else 2,
+            expectedStreams = if (merge) 2 else 1,
         )
         val run = try {
             YoutubeDL.getInstance().execute(request, processId) { progress, _, line ->
@@ -5463,10 +5464,11 @@ class YtdlpPlugin(
                     note("args (ours): " + Redact.text(request.buildCommand().joinToString(" ")))
                     // Function3: (progress: Float, etaInSeconds: Long, line: String).
                     var lastNotified = -1
-                    // نفس الجمع: الفيديو والصوت مسارين لما يكون فيه دمج،
-                    // ومسار واحد غير كده.
+                    // نفس الجمع: مسارين لما الفورمات المختار مفيهوش صوت
+                    // (ساعتها yt-dlp بينزّل صورة وصوت ويدمجهم)، ومسار واحد
+                    // لو الصوت جوه الملف أو الوضع صوت بس.
                     val progressTrack = EngineProgressTrack(
-                        expectedStreams = if (merge) 2 else 1,
+                        expectedStreams = if (isAudio || formatHasAudio) 1 else 2,
                     )
                     var mergeNotified = false
                     var impersonationNoted = false

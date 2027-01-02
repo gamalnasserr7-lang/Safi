@@ -76,7 +76,11 @@ class VaultLock(
 
     private fun handle(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
-            "deviceSecure" -> result.success(deviceSecure())
+            "deviceSecure" -> {
+                val secure = deviceSecure()
+                PlayTraceNative.mark("VAULT_DEVICE", mapOf("secure" to (if (secure) "1" else "0")))
+                result.success(secure)
+            }
             "unlock" -> authenticate(result)
             "setSecure" -> {
                 val secure = call.argument<Boolean>("secure") ?: false
@@ -111,6 +115,7 @@ class VaultLock(
         val keyguard = activity.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
         if (keyguard == null || !keyguard.isDeviceSecure) {
             // مفيش قفل على الجهاز: الخزنة ماتفتحش من غير قفل.
+            PlayTraceNative.mark("VAULT_NO_DEVICE_LOCK")
             result.success(false)
             return
         }
@@ -159,6 +164,10 @@ class VaultLock(
             }
 
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                PlayTraceNative.mark(
+                    "VAULT_PROMPT_ERROR",
+                    mapOf("code" to errorCode.toString(), "msg" to errString.toString().take(120)),
+                )
                 finish(false)
             }
 
@@ -179,11 +188,41 @@ class VaultLock(
             prompt = built
             built.authenticate(CancellationSignal(), activity.mainExecutor, callback)
         } catch (t: Throwable) {
+            // النافذة مارضيتش تفتح (جهاز بيقفل بالبصمة بس، أو نشاط مش
+            // جاهز): بنسجّل السبب وبنروح لشاشة قفل الجهاز بدل ما الدوسة
+            // تبقى فاضية. الاتنين بيفتحوا بنفس قفل الجهاز.
+            PlayTraceNative.mark(
+                "VAULT_PROMPT_FAIL",
+                mapOf("err" to (t.javaClass.simpleName + ": " + (t.message ?: "")).take(200)),
+            )
             finish(false)
+            authenticateWithKeyguard()
+        }
+    }
+
+    /// شاشة قفل الجهاز الرسمية: نفس اللي بتستخدمها الأجهزة الأقدم.
+    private fun authenticateWithKeyguard() {
+        val keyguard = activity.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+            ?: return
+        val intent = try {
+            keyguard.createConfirmDeviceCredentialIntent(
+                "\u0627\u0644\u062e\u0632\u0646\u0629",
+                "\u0627\u0641\u062a\u062d \u0627\u0644\u062e\u0632\u0646\u0629 \u0628\u0642\u0641\u0644 \u0627\u0644\u0647\u0627\u062a\u0641",
+            )
+        } catch (_: Throwable) {
+            null
+        } ?: return
+        PlayTraceNative.mark("VAULT_KEYGUARD_FALLBACK")
+        externalInProgress = true
+        try {
+            activity.startActivityForResult(intent, credentialRequestCode)
+        } catch (_: Throwable) {
+            externalInProgress = false
         }
     }
 
     private fun finish(ok: Boolean) {
+        PlayTraceNative.mark("VAULT_PROMPT_RESULT", mapOf("ok" to (if (ok) "1" else "0")))
         val waiting = pending
         pending = null
         pendingSince = 0L

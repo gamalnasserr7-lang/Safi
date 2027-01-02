@@ -92,7 +92,7 @@ class YtdlpPlugin(
 
     /// مجلد الترجمات والنصوص: Documents/Safi/الترجمات (اسم عربي، ومجلد
     /// Documents مش مجلد وسائط فبيحتاج MediaStore.Downloads).
-    private val TRANSCRIPTS_DIR = "Safi/ترجمات"
+    private val TRANSCRIPTS_DIR = "Movies/Safi/ترجمات"
     private val EXTERNAL_STORAGE_AUTHORITY = "com.android.externalstorage.documents"
 
     /// سطر فحص المحرك (`--version`) للتقرير. الفحص بيشغّل بايثون كامل،
@@ -458,17 +458,6 @@ class YtdlpPlugin(
             "diagnostics" -> diagnostics(result)
             "exportDiagnostics" -> exportDiagnostics(result)
             "cleanupTemp" -> cleanupTemp(result)
-            // ترتيب مجلدات النسخ القديمة تحت «Safi»: بيرجّع المسارات اللي
-            // اتنقلت عشان السجل يتصلّح (من غير كده الملفات القديمة تبان
-            // مفقودة بعد النقل).
-            "migrateLayout" -> worker.execute {
-                val moved = try {
-                    MediaStoreSaver.migrateLegacyLayout(context)
-                } catch (_: Throwable) {
-                    emptyList<Map<String, String>>()
-                }
-                mainHandler.post { result.success(moved) }
-            }
             "openFolder" -> openFolder(
                 call.argument<Boolean>("isAudio") ?: false,
                 call.argument<String>("target") ?: "",
@@ -2120,6 +2109,10 @@ class YtdlpPlugin(
                 // المسار السريع الأول: تنزيل مباشر بـHTTP من googlevideo.
                 // لو مش مناسب أو السيرفر رفض، بيرجع null والمحرك يكمّل —
                 // من غير أي كلام للمستخدم.
+                // عميل المسار السريع اللي اترفض بـ403: المحرك لازم يختار
+                // عميله بنفسه في المحاولة دي، مش يتقفل على العميل اللي
+                // فشل. المتغيّر ده بيتبعت لـdownloadThroughEngine.
+                var engineClientLabel = clientSet
                 val fastProduced = tryFastHttp(
                     jobId = jobId,
                     videoUrl = videoUrl,
@@ -2133,6 +2126,13 @@ class YtdlpPlugin(
                     wifiOnly = wifiOnly,
                     speedLimitKbps = speedLimitKbps,
                 )
+                // لو المسار السريع سقط بـ403، العميل اللي جاب الروابط
+                // بقى مرفوض: بنبلّغ المحرك بسلسلة فاضية عشان يسيب
+                // player_client لنفسه ويجرّب عميله وPO token بتاعه، بدل ما
+                // نثبّته على العميل اللي يوتيوب رفضه. أي سبب تاني
+                // (not_mp4، شبكة) مابيغيّرش حاجة.
+                val fastForbidden = clientSet.isNotEmpty() && forbiddenClients.contains(clientSet)
+                if (fastForbidden) engineClientLabel = ""
                 val produced = fastProduced ?: downloadThroughEngine(
                     jobId = jobId,
                     pageUrl = pageUrl.ifBlank { videoUrl },
@@ -2141,7 +2141,7 @@ class YtdlpPlugin(
                     merge = !audioOnly,
                     subtitleLang = call.argument<String>("subtitleLang") ?: "",
                     // العميل اللي جاب الروابط، مش سلسلة فاضية.
-                    clientLabel = clientSet,
+                    clientLabel = engineClientLabel,
                     speedLimitKbps = speedLimitKbps,
                 )
                 // النقل خلص: من هنا الشغل محلي (فحص الصوت، الدمج، النشر).
@@ -2199,15 +2199,39 @@ class YtdlpPlugin(
                         lastStage = "merged: subtitle embedded"
                     }
                     lastStage = "merged: publish"
+                    // النشر نفسه بياخد وقت على الملفات الكبيرة (نسخة كاملة
+                    // لـMediaStore): مرحلة لوحدها، بدل ٩٩ ساكتة.
                     emit(
                         mapOf(
                             "jobId" to jobId,
                             "status" to "processing",
-                            "stage" to "verify",
+                            "stage" to "publish",
                             "percent" to 99.0,
                         )
                     )
-                    val published = MediaStoreSaver.publish(context, merged, isAudio = false)
+                    val published = try {
+                        MediaStoreSaver.publish(context, merged, isAudio = false)
+                    } catch (t: Throwable) {
+                        PlayTraceNative.mark(
+                            "PUBLISH_FAIL",
+                            mapOf(
+                                "where" to "download",
+                                "err" to (t.javaClass.simpleName + ": " + (t.message ?: "")).take(300),
+                            ),
+                        )
+                        throw t
+                    }
+                    // هل الفيديو ظاهر في الجاليري فعلًا؟ السؤال ده بيتسأل
+                    // بعد النشر وبيتسجّل بجوابه، بدل ما المستخدم يدوّر
+                    // بنفسه ويقول «مش بيظهر».
+                    PlayTraceNative.mark(
+                        "GALLERY_VISIBLE",
+                        mapOf(
+                            "ok" to (if (indexedInMediaStore(published, isAudio = audioOnly)) "1" else "0"),
+                            "path" to published.takeLast(80),
+                            "audio" to (if (audioOnly) "1" else "0"),
+                        ),
+                    )
                     // صورة الغلاف: الملف اللي المحرك كتبه جنبه، وإلا الرابط
                     // اللي الفحص رجّعه (المسار السريع مابينزّلش صورة).
                     val thumbPath = saveThumbnail(
@@ -2455,7 +2479,14 @@ class MergeFailedException(message: String) : Exception(message)
         val videoMime = mimeOfUrl(videoUrl)
         val audioMime = mimeOfUrl(audioUrl)
         val networkIssue = networkProblem(wifiOnly)
+        // العميل اللي جاب الرابط لازم يكون معروف: المسار السريع بيفتح رابط
+        // googlevideo بنفسه، ورابط من غير عميل مربوط بيه بيرجع 403 من
+        // يوتيوب (ده اللي حصل في تقرير الجهاز: client=unknown ثم 403 على
+        // 134/139). المحرك بيعرف يختار عميله ويجيب رابط مقبول، فبنروح له
+        // على طول بدل ما نضيّع محاولة كاملة على مسار محكوم عليه.
+        val clientKnown = clientSet.isNotBlank()
         val eligible = fastAllowed &&
+            clientKnown &&
             networkIssue == null &&
             isGooglevideo(videoUrl) &&
             videoMime == "video/mp4" &&
@@ -2467,6 +2498,7 @@ class MergeFailedException(message: String) : Exception(message)
         if (!eligible) {
             val reason = when {
                 !fastAllowed -> "off"
+                !clientKnown -> "unknown_client"
                 networkIssue != null -> "network"
                 !isGooglevideo(videoUrl) -> "not_youtube"
                 videoMime != "video/mp4" -> "not_mp4"
@@ -2694,6 +2726,20 @@ class MergeFailedException(message: String) : Exception(message)
             }
         } catch (_: Throwable) {
         }
+        // اللي في المجلد فعلًا قبل ما المحرك يبدأ: أسماء وأحجام. من غير
+        // السطر ده، RESUME_CHECK existingBytes=0 مش بيقول إن المجلد فاضي
+        // ولا إن المحاسبة غلط.
+        PlayTraceNative.mark(
+            "STAGING_LIST",
+            mapOf(
+                "jobId" to jobId,
+                "files" to (dir.listFiles()
+                    ?.filter { it.isFile }
+                    ?.sortedBy { it.name }
+                    ?.joinToString(",") { it.name + ":" + it.length() }
+                    ?: ""),
+            ),
+        )
         // البقايا اللي --continue هيبني عليها، وسبب القرار. السطر ده هو
         // اللي بيقول للمستخدم (ولينا) إن الانقطاع كمّل ولا بدأ من الأول.
         val existing = dir.listFiles()
@@ -2711,6 +2757,8 @@ class MergeFailedException(message: String) : Exception(message)
             ),
         )
         val processId = "dl_" + jobId
+        val engineStartedAt = System.currentTimeMillis()
+        var firstByteLogged = false
         activeDownloadIds[jobId] = processId
         lastStage = "merged: engine"
         // مسارين لما يكون فيه دمج (فيديو + صوت)، ومسار واحد غير كده:
@@ -2754,6 +2802,19 @@ class MergeFailedException(message: String) : Exception(message)
                 }
                 if (sample != null && sample.speed > 0.0) event["speed"] = sample.speed
                 if (sample != null && sample.etaSeconds >= 0) event["eta"] = sample.etaSeconds
+                // أول بايت من المحرك: الوقت من بداية المحرك لحد أول تقدّم
+                // حقيقي. ده اللي بيقول إن الـ٣٠ ثانية دي استخراج ولا زحمة.
+                if (!firstByteLogged && sample != null && sample.doneBytes > 0L) {
+                    firstByteLogged = true
+                    PlayTraceNative.mark(
+                        "ENGINE_FIRST_BYTE",
+                        mapOf(
+                            "jobId" to jobId,
+                            "ms" to (System.currentTimeMillis() - engineStartedAt).toString(),
+                            "resumed" to (existing > 0L).toString(),
+                        ),
+                    )
+                }
                 emit(event)
                 if (line.isNotBlank()) {
                     synchronized(engineTail) {
@@ -3598,12 +3659,21 @@ class MergeFailedException(message: String) : Exception(message)
                     done(false, "ffmpeg_failed", info, mode = mode)
                     return@execute
                 }
+                var publishError = ""
                 val published = try {
                     MediaStoreSaver.publish(context, output, false)
                 } catch (t: Throwable) {
+                    publishError = t.javaClass.simpleName + ": " + (t.message ?: "")
                     ""
                 }
                 if (published.isNullOrEmpty()) {
+                    PlayTraceNative.mark(
+                        "PUBLISH_FAIL",
+                        mapOf(
+                            "where" to "trim",
+                            "err" to publishError.take(300),
+                        ),
+                    )
                     done(false, "publish_failed", info, mode = mode)
                     return@execute
                 }
@@ -3623,7 +3693,21 @@ class MergeFailedException(message: String) : Exception(message)
                 //   ٣) الفهرس بيتحدّث بـscanFile.
                 // أي واحدة تفشل: الأصل بيفضل مكانه والقص بيقول إنه فشل.
                 val readable = canReadFromStart(newFile)
-                val indexed = indexedInMediaStore(published, isAudio = false)
+                // النشر بيرجع مساحة التطبيق الخاصة لما MediaStore يرفض
+                // (وده مقصود: الملف يفضل مع المستخدم بدل ما يضيع). الملف
+                // وقتها مش في الفهرس لأن مكانه مش مشترك، وده مش فشل قص:
+                // القص نجح والملف مقروء. قبل كده كان بيترمي ويرجع الخطأ
+                // للمستخدم مع إن الشغل خلص.
+                val shared = published.startsWith(
+                    android.os.Environment.getExternalStorageDirectory().absolutePath,
+                )
+                val indexed = !shared || indexedInMediaStore(published, isAudio = false)
+                if (!shared) {
+                    PlayTraceNative.mark(
+                        "TRIM_APPDIR",
+                        mapOf("path" to published.takeLast(80)),
+                    )
+                }
                 if (!readable || !indexed) {
                     PlayTraceNative.mark(
                         "TRIM_VERIFY",
@@ -4433,19 +4517,34 @@ class MergeFailedException(message: String) : Exception(message)
                 val overlayFilter =
                     "[1:v]format=rgba[c];[0:v][c]overlay=0:H-h:eof_action=pass:format=auto[v]"
 
+                // MediaCodec بيرفض عرض مش متوافق مع محاذاة ١٦ (٦٣٨ مثلًا)،
+                // والرفض ده كان بيخلّي كل إظهار يقع على libx264 البطيء.
+                // الحل الوحيد الآمن: حشو (pad) لحد أقرب مضاعف ١٦ — بيتضاف
+                // شريط أسود أقل من ١٦ بكسل على اليمين/تحت، والصورة نفسها
+                // مابتتكبّرش ولا تتصغّر. الحشو للمشفّر الصلب بس؛ لو رجع
+                // لـlibx264 الأبعاد الأصلية بترجع زي ما هي.
+                val padFilter = "pad=ceil(iw/16)*16:ceil(ih/16)*16:0:0"
+
                 fun burnArgs(encoder: String): List<String> {
+                    val hardware = encoder != "libx264"
                     val head = mutableListOf("-y", "-i", input.absolutePath)
                     if (useOverlay && captionInput != null) {
+                        val chain = if (hardware) {
+                            overlayFilter.replace("format=auto[v]", "format=auto,$padFilter[v]")
+                        } else {
+                            overlayFilter
+                        }
                         head.addAll(
                             listOf(
                                 "-f", "concat", "-safe", "0",
                                 "-i", captionInput.absolutePath,
-                                "-filter_complex", overlayFilter,
+                                "-filter_complex", chain,
                                 "-map", "[v]", "-map", "0:a?",
                             ),
                         )
                     } else {
-                        head.addAll(listOf("-vf", filterArg))
+                        val chain = if (hardware) "$filterArg,$padFilter" else filterArg
+                        head.addAll(listOf("-vf", chain))
                     }
                     head.addAll(listOf("-c:v", encoder))
                     if (encoder == "libx264") {
@@ -4515,6 +4614,21 @@ class MergeFailedException(message: String) : Exception(message)
                     msUsed = hw.third.substringBefore('|').toLongOrNull() ?: 0L
                 } else {
                     fallback = true
+                    // ليه المشفّر الصلب اترفض: كود الخروج وآخر سطر من
+                    // ffmpeg. من غير السطر ده، hw=0 في التقرير مش بيقول
+                    // إن المشفّر مش موجود في البناء ولا إنه فشل وقت
+                    // التشغيل — وده فرق كبير في اللي نعمله.
+                    PlayTraceNative.mark(
+                        "BURN_HW_PAD",
+                        mapOf("pad" to padFilter),
+                    )
+                    PlayTraceNative.mark(
+                        "BURN_HW_FAIL",
+                        mapOf(
+                            "code" to hw.second.toString(),
+                            "err" to hw.third.substringAfter('|').take(300),
+                        ),
+                    )
                     var sw = runBurn("libx264")
                     if (!sw.first && useOverlay) {
                         // مسار الصور فشل (concat/overlay): منرجّعش فشل
@@ -4548,7 +4662,7 @@ class MergeFailedException(message: String) : Exception(message)
                         "hw" to (if (usedHw) "1" else "0"),
                         "fallback" to (if (fallback) "1" else "0"),
                         "ms" to msUsed.toString(),
-                        "bitrate" to (if (usedHw) burnBitrate else "crf23"),
+                        "bitrate" to (if (usedHw) burnBitrate else "crf24"),
                         "res" to (Regex("(\\d{2,4})x(\\d{2,4})").find(
                             readTextOrEmpty(logFile),
                         )?.value ?: "-"),
@@ -5223,8 +5337,11 @@ class MergeFailedException(message: String) : Exception(message)
     private fun openFolder(isAudio: Boolean, target: String, result: MethodChannel.Result) {
         // المجلد المطلوب: مجلد الترجمات، أو مجلد الملف حسب نوعه.
         val wanted = when (target) {
-            // «مجلد صافي»: كل اللي التطبيق كتبه في مكان واحد منظّم.
-            "safi" -> MediaStoreSaver.ROOT_DIR
+            // «مجلد صافي»: مجلد الفيديو اللي فيه ملفات التطبيق. أندرويد
+            // بيرفض مجلد واحد في أول التخزين للفيديو والصوت مع بعض (كل
+            // مجموعة ليها مجلدات مسموحة)، فالباب بيفتح المكان اللي فيه
+            // الأغلبية: Movies/Safi.
+            "safi" -> "Movies/Safi"
             "transcripts" -> TRANSCRIPTS_DIR
             "documents" -> "Documents/Safi"
             else -> if (isAudio) "Music/Safi" else "Movies/Safi"
@@ -5238,16 +5355,13 @@ class MergeFailedException(message: String) : Exception(message)
         // الأصل المباشر للمجلد قبل أي مجلد تاني: مجلد الفيديو اللي المستخدم
         // بيدوّر عليه هو Movies، والملفات اللي في Movies/Safi جوّاه.
         val parent = when {
-            wanted == MediaStoreSaver.ROOT_DIR -> ""
+            wanted.startsWith("Movies") -> "Movies"
             wanted.startsWith("Movies") -> "Movies"
             wanted.startsWith("Music") -> "Music"
             wanted.startsWith("Download") -> "Download"
             else -> ""
         }
         if (parent.isNotEmpty()) chain.add(parent)
-        // مجلد «Safi» لو لسه مافيش ملفات فيه: بنفتح مكان الفيديو بدل شاشة
-        // فاضية، لأن ده اللي المستخدم عايز يشوفه.
-        if (wanted == MediaStoreSaver.ROOT_DIR) chain.add("Movies/Safi")
         chain.add("Documents/Safi")
         chain.add("Documents")
         val tried = StringBuilder()

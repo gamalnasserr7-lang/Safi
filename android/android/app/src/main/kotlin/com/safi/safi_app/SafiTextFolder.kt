@@ -193,4 +193,5 @@ object SafiTextFolder {
 }
 
 /// مسار مجلد النص الافتراضي في MediaStore (نفس P5 بالظبط).
-const val SAFI_TEXT_DEFAULT_DIR = "Safi/ترجمات"
+/// النصوص والـPDF جوّه مجلد التطبيق: «Movies/Safi/ترجمات».
+const val SAFI_TEXT_DEFAULT_DIR = "Movies/Safi/ترجمات"

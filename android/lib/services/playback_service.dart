@@ -80,14 +80,17 @@ class PlaybackServiceBridge {
     });
   }
 
+  /// [playing] فاضي معناه «ماتغيّرش حالة التشغيل»: الخدمة هي اللي شغّالة
+  /// بعد التسليم، والقيمة اللي جاية من الـengine وقتها كذبة (الـengine
+  /// متوقف عمدًا)، ودفعها كان بيخلّي الخدمة تقفل وتفتح في نفس الثانية.
   Future<void> update({
     required String title,
-    required bool playing,
+    bool? playing,
     bool secret = false,
   }) async {
     await _invoke('update', <String, Object>{
       'title': title,
-      'playing': playing,
+      if (playing != null) 'playing': playing,
       'secret': secret,
     });
   }

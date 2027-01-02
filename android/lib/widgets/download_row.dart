@@ -8,6 +8,7 @@ import '../services/download_progress.dart';
 import '../services/error_mapper.dart';
 import '../services/subtitles.dart';
 import '../services/title_clean.dart';
+import '../services/youtube_links.dart';
 import '../theme/app_theme.dart';
 
 /// صف واحد في شاشة التنزيلات، بأسلوب «زجاج»: كارت شفاف، النسبة كبيرة، شريط
@@ -87,6 +88,56 @@ class DownloadRow extends StatelessWidget {
   /// على كارت نص: مالوش معنى على ملف نص.
 
   @override
+  /// مصادر الصورة الثلاثة بالترتيب: الملف المحلي، الرابط المحفوظ، وصورة
+  /// الفيديو من معرّفه. الصوت مالوش صورة.
+  File? get _localThumb {
+    final path = (item.thumbPath ?? '').trim();
+    if (item.isAudio || path.isEmpty) return null;
+    final file = File(path);
+    return file.existsSync() ? file : null;
+  }
+
+  String get _remoteThumb {
+    if (item.isAudio) return '';
+    final saved = (item.thumbnailUrl ?? '').trim();
+    return saved.isNotEmpty ? saved : youtubeThumbUrl(item.videoId);
+  }
+
+  bool get _hasPicture => _localThumb != null || _remoteThumb.isNotEmpty;
+
+  /// صورة مصغّرة صغيرة للصف الشغّال.
+  Widget _runningThumb() {
+    final local = _localThumb;
+    final remote = _remoteThumb;
+    Widget fallback() => Container(
+          width: _thumbWidth,
+          height: _thumbHeight,
+          color: Colors.white.withValues(alpha: 0.06),
+        );
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(6),
+      child: SizedBox(
+        width: _thumbWidth,
+        height: _thumbHeight,
+        child: local != null
+            ? Image.file(
+                local,
+                fit: BoxFit.cover,
+                gaplessPlayback: true,
+                errorBuilder: (context, error, stack) => fallback(),
+              )
+            : Image.network(
+                remote,
+                fit: BoxFit.cover,
+                errorBuilder: (context, error, stack) => fallback(),
+              ),
+      ),
+    );
+  }
+
+  static const double _thumbWidth = 44;
+  static const double _thumbHeight = 26;
+
   Widget build(BuildContext context) {
     final phase = item.phase;
     final failed = phase == DownloadPhase.failed;
@@ -134,6 +185,13 @@ class DownloadRow extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              // صورة الفيديو وهو بينزّل: الصف كان بيوريها بعد ما تتحفظ على
+              // الجهاز بس، فالمستخدم كان بيشوف أيقونة رمادية طول التنزيل.
+              // صغيرة ومحدودة العرض عشان العنوان مايتزقّش على ٣٦٠dp.
+              if (_hasPicture) ...[
+                _runningThumb(),
+                const SizedBox(width: 8),
+              ],
               _StateBadge(phase: phase, accent: accent),
               const SizedBox(width: 10),
               Expanded(
@@ -383,7 +441,12 @@ class DownloadRow extends StatelessWidget {
     final File? localFile = localPath.isEmpty
         ? null
         : (File(localPath).existsSync() ? File(localPath) : null);
-    final String thumb = item.isAudio ? '' : (item.thumbnailUrl ?? '').trim();
+    // ٢) رابط الصورة المحفوظ مع العنصر، وإلا صورة الفيديو من معرّفه:
+    //    الصف بيوري صورة الفيديو وهو بينزّل، مش أيقونة رمادية لحد ما يخلص.
+    final String saved = item.isAudio ? '' : (item.thumbnailUrl ?? '').trim();
+    final String thumb = saved.isNotEmpty
+        ? saved
+        : (item.isAudio ? '' : youtubeThumbUrl(item.videoId));
     Widget fallbackIcon() => Icon(
           item.isAudio
               ? Icons.graphic_eq_rounded

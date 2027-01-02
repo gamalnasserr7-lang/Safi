@@ -2,7 +2,6 @@ package com.safi.safi_app
 
 import android.content.ContentResolver
 import android.content.ContentValues
-import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
 import android.os.Build
@@ -18,12 +17,14 @@ import java.io.File
 /// محتاجة صلاحية على الأجهزة القديمة.
 object MediaStoreSaver {
 
-    /// مجلد واحد للتطبيق كله: «Safi» في أول التخزين، وجواه مجلد لكل نوع.
-    /// المستخدم طلب إن كل حاجة تبقى في مكان واحد منظّم بدل ما تكون مفرّقة
-    /// بين Movies وMusic وDownload: «خليه اسمه مجلد صافي لما اضغط عليه
-    /// يفتحه في الملفات في كل فولدرات التطبيق بشكل منظم».
-    const val ROOT_DIR = "Safi"
-    private const val VIDEO_DIR = "$ROOT_DIR/فيديو"
+    /// مجلد واحد للتطبيق كله: «Movies/Safi».
+    ///
+    /// ليه Movies مش مجلد في أول التخزين: MediaStore بيرفض أي مجموعة إلا
+    /// مجلداتها المسموحة (فيديو: Movies أو DCIM، صوت: Music…). «Safi» في
+    /// أول التخزين بيترفض لكل المجموعات، وده اللي كسر النشر كله مرة.
+    /// Movies/Safi هو أقرب حاجة لمطلب المستخدم: مجلد واحد بعيد عن
+    /// التنزيلات، وكل حاجة بتخص صافي جوّه.
+    private const val VIDEO_DIR = "Movies/Safi"
     /// مكان الترجمة: مجموعة Downloads بتقبل «Download» و«Documents» بس
     /// كأول مجلد. «Movies/Safi» عليها بترمي IllegalArgumentException،
     /// والملف كان بيروح لمساحة التطبيق بدل ما يبان للمستخدم.
@@ -32,11 +33,14 @@ object MediaStoreSaver {
     /// ملف النص والترجمة جانب ملف الـPDF في نفس المجلد: المستخدم بيدوّر
     /// على «ملفات الفيديو اللي نزّلتها» في مكان واحد، مش في تلات مجلدات.
     /// (الـ.srt بيفضل جنب الفيديو في مجلد الوسائط، والمشغّل بيلاقيه هناك.)
-    private const val TRANSCRIPTS_DIR = "$ROOT_DIR/ترجمات"
+    /// الترجمات والنصوص جوّه نفس مجلد التطبيق: «Movies/Safi/ترجمات».
+    /// مجموعة Files بتقبل أول مجلد «Movies»، فالمسار ده مسموح — بخلاف
+    /// «Safi» في أول التخزين.
+    private const val TRANSCRIPTS_DIR = "Movies/Safi/ترجمات"
 
     /// ملف الترجمة (.srt) بيفضل جنب الفيديو في مجلد الوسائط، مش في الترجمات.
-    private const val SUBTITLE_DIR = "$ROOT_DIR/ترجمات"
-    private const val AUDIO_DIR = "$ROOT_DIR/صوت"
+    private const val SUBTITLE_DIR = "Movies/Safi/ترجمات"
+    private const val AUDIO_DIR = "Music/Safi"
 
     fun publish(
         context: Context,
@@ -137,30 +141,15 @@ object MediaStoreSaver {
         val displayName = safeDisplayName(wanted)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {
-                // مجموعة Downloads بترفض أي مسار أول مش Download أو
-                // Documents، فمجلد «Safi/ترجمات» عليها بيرمي استثناء.
-                // مجموعة Files بتقبل أي مسار، فبنبدأ بيها وبنرجع لـDownloads
-                // لو مارضيتش.
-                val collections = listOf(
-                    MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
-                    MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
-                )
-                val resolver = context.contentResolver
-                var uri: Uri? = null
-                for (collection in collections) {
-                    val values = ContentValues().apply {
-                        put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
-                        put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                        put(MediaStore.MediaColumns.RELATIVE_PATH, relativeDir)
-                        put(MediaStore.MediaColumns.IS_PENDING, 1)
-                    }
-                    uri = try {
-                        resolver.insert(collection, values)
-                    } catch (_: Throwable) {
-                        null
-                    }
-                    if (uri != null) break
+                val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, relativeDir)
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
                 }
+                val resolver = context.contentResolver
+                val uri = resolver.insert(collection, values)
                 if (uri != null) {
                     // نسخ كامل ومتحقق منه: openOutputStream ممكن ترجّع null
                     // (مساحة، صلاحية، مزوّد مش متاح)، وساعتها لو كمّلنا كنا
@@ -346,79 +335,5 @@ object MediaStoreSaver {
             "aac" -> "audio/aac"
             else -> "application/octet-stream"
         }
-    }
-
-    /// المجلدات القديمة: الملفات اللي نزلت قبل ما نوفّد التطبيق كله في
-    /// مجلد «Safi». بننقلها مرة واحدة بالمسار النسبي في MediaStore، والصف
-    /// نفسه بيفضل زي ما هو (نفس الـURI ونفس الاسم).
-    private val LEGACY_DIRS = listOf(
-        "Movies/Safi" to VIDEO_DIR,
-        "Music/Safi" to AUDIO_DIR,
-        "Download/مجلد الترجمات" to TRANSCRIPTS_DIR,
-        "Download/Safi" to TRANSCRIPTS_DIR,
-        "Documents/Safi/الترجمات" to TRANSCRIPTS_DIR,
-    )
-
-    /// بينقل ملفات النسخ القديمة لمجلد «Safi» مرة واحدة.
-    ///
-    /// best-effort بالكامل: أي صف النظام مارضيش يحدّثه (مش من ملفاتنا، أو
-    /// مجموعة بترفض المسار) بيفضل مكانه، والملف لسه بيتفتح من التطبيق.
-    /// بترجّع قايمة باللي اتنقل: المسار القديم والجديد، عشان التطبيق يصلّح
-    /// المسارات المحفوظة في السجل بدل ما يقول للمستخدم إن الملف مش موجود.
-    fun migrateLegacyLayout(context: Context): List<Map<String, String>> {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return emptyList()
-        val resolver = context.contentResolver
-        val collections = listOf(
-            MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
-            MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
-            MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
-            MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
-        )
-        val moved = mutableListOf<Map<String, String>>()
-        val root = Environment.getExternalStorageDirectory().absolutePath
-        for (collection in collections) {
-            for ((legacy, target) in LEGACY_DIRS) {
-                val from = if (legacy.endsWith("/")) legacy else "$legacy/"
-                try {
-                    resolver.query(
-                        collection,
-                        arrayOf(
-                            MediaStore.MediaColumns._ID,
-                            MediaStore.MediaColumns.DISPLAY_NAME,
-                        ),
-                        MediaStore.MediaColumns.RELATIVE_PATH + "=?",
-                        arrayOf(from),
-                        null,
-                    )?.use { cursor ->
-                        while (cursor.moveToNext()) {
-                            val id = cursor.getLong(0)
-                            val name = cursor.getString(1) ?: continue
-                            val uri = ContentUris.withAppendedId(collection, id)
-                            val values = ContentValues().apply {
-                                put(MediaStore.MediaColumns.RELATIVE_PATH, "$target/")
-                            }
-                            try {
-                                if (resolver.update(uri, values, null, null) > 0) {
-                                    moved.add(
-                                        mapOf(
-                                            "old" to "$root/$from$name",
-                                            "new" to "$root/$target/$name",
-                                        ),
-                                    )
-                                }
-                            } catch (_: Throwable) {
-                                // صف مش من ملفاتنا: بيفضل مكانه.
-                            }
-                        }
-                    }
-                } catch (_: Throwable) {
-                    // المجموعة مش متاحة أو المسار مش مقبول: بنكمّل.
-                }
-            }
-        }
-        if (moved.isNotEmpty()) {
-            PlayTraceNative.mark("SAFI_LAYOUT", mapOf("moved" to moved.size.toString()))
-        }
-        return moved
     }
 }

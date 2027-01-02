@@ -64,7 +64,6 @@ import 'services/engine_errors.dart';
 import 'services/play_trace.dart';
 import 'services/probe_session.dart';
 import 'services/stream_probe.dart';
-import 'services/safi_paths.dart';
 import 'services/vault_lock.dart';
 import 'services/vault_prune.dart';
 import 'services/ytdlp_service.dart';
@@ -149,6 +148,11 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// بنطلب صلاحية الإشعارات مرة واحدة في الجلسة، وأول ما يظهر تحديث فعلي.
   bool _askedForNotifications = false;
   StreamSubscription<Map<String, dynamic>>? _progressSub;
+
+  /// آخر عتبة نسبة اتسجلت لكل عملية. السطر كان بيتكتب مع كل حدث (٤ مرات في
+  /// الثانية)، والتقرير بيوصل مبتور: ٦٠٠+ سطر من نسب متكررة بتدفن اللي
+  /// بيهم. بنسجّل أول بايت، وكل ١٠٪، و٩٩، و١٠٠ — وبس.
+  final Map<String, int> _bytesMilestone = <String, int>{};
   Timer? _demoTimer;
 
   /// مؤقّت الفحص المبكر للرابط، وآخر رابط اتفحص مبكرًا.
@@ -275,9 +279,6 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     _progressSub = _service.progress.listen(_onProgress);
     // بقايا الشغل المؤقت من تشغيل سابق (مانيفست/إظهار) بتتشال في الخلفية.
     unawaited(_service.cleanupTemp());
-    // ترتيب المجلدات: ملفات النسخ القديمة بتتنقل تحت «Safi» مرة واحدة،
-    // والمسارات المحفوظة بتتصلّح باللي رجع فعلًا.
-    unawaited(_migrateFolderLayout());
     // تسخين المحرك (python + ffmpeg) مع فتح التطبيق: قبل كده أول تنزيل كان
     // بيقعد على 0% مستني التهيئة، وده اللي المستخدم حسّه «بيقعد كتير قبل
     // ما يبدأ يعد». الفشل بيتسكت عنه والتنزيل بيعيد التهيئة بنفسه.
@@ -456,17 +457,42 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// الرابط اللي في الحافظة على طول، من غير سؤال ومن غير شريط «استخدم
   /// الرابط ده». الرجوع للتطبيق من الخلفية بيسيب السلوك القديم (شريط).
   Future<void> _checkClipboard({bool autoOpen = false}) async {
-    if (!_clipboardDetection || !mounted) return;
+    void ignore(String reason) {
+      if (!autoOpen) return;
+      PlayTrace.instance.log(
+        'CLIP_IGNORED',
+        fields: <String, String>{'reason': reason},
+      );
+    }
+
+    if (!_clipboardDetection) {
+      ignore('disabled');
+      return;
+    }
+    if (!mounted) return;
     try {
       final data = await Clipboard.getData(Clipboard.kTextPlain);
-      final text = data?.text?.trim();
-      if (text == null || text.isEmpty) return;
+      final raw = data?.text?.trim();
+      if (raw == null || raw.isEmpty) {
+        ignore('empty');
+        return;
+      }
+      // يوتيوب وغيره بيحطوا نص مع الرابط («شوف الفيديو ده: …»)، والحافظة
+      // كانت بتترفض كلها لو فيها أي مسافة. بنطلّع أول رابط من النص.
+      final text = firstUrlIn(raw) ?? raw;
       // الفتح التلقائي بيرد على الروابط بس: نص عادي في الحافظة بيسيب
       // الشاشة العادية زي ما هي.
       if (autoOpen &&
           UrlValidator.autoOpenTarget(enabled: _clipboardDetection, text: text) ==
               null) {
+        ignore(raw == text ? 'not_a_link' : 'no_link_in_text');
         return;
+      }
+      if (autoOpen) {
+        PlayTrace.instance.log(
+          'CLIP_LINK_FOUND',
+          fields: <String, String>{'host': Uri.tryParse(text)?.host ?? '-'},
+        );
       }
       // في الفتح التلقائي مابنستناش التكرار: نداء «الرجوع» ممكن يكون سجّل
       // نفس الرابط قبل ما الشاشة تقفل، وساعتها كان الفتح التلقائي بيضيع.
@@ -632,6 +658,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       PlayTrace.instance.log(
         'DOWNLOAD_STALL',
         fields: <String, String>{
+          'job': item.id,
           'elapsed_ms': '$elapsed',
           'stage': item.stage.isEmpty
               ? (item.ackMs == null ? 'engine_start' : 'extract')
@@ -683,6 +710,18 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// لو العنصر ليه مجلد تنزيل مؤقت من محاولة قبل كده، بنكمّل منه بـ
   /// `--continue` بدل ما نبدأ من الأول.
   void _startQueued(DownloadItem item) {
+    // قد إيه قعد في الطابور قبل ما يبدأ: بيقول لو التأخير من الزحمة ولا
+    // من الشبكة، بدل ما كل تأخير يتحسب «المحرك بطيء».
+    final queuedAt = item.tappedAt;
+    if (queuedAt != null) {
+      PlayTrace.instance.log(
+        'QUEUE_WAIT',
+        fields: <String, String>{
+          'job': item.id,
+          'ms': '${DateTime.now().difference(queuedAt).inMilliseconds}',
+        },
+      );
+    }
     // المحرك لسه مابدأش: الصف بيقول «بيبدأ» لحد أول حدث تقدّم حقيقي.
     item.starting = true;
     // الساعة بتبدأ من هنا مش من الدوسة: صف مستني دوره ربع ساعة في الطابور
@@ -857,7 +896,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     // ملف هو موجود أصلًا، ومفيش رسالة «اتحفظ» على حاجة اتحفظت من زمان.
     final known = (item.pdfName ?? '').trim();
     if (openFolder && known.isNotEmpty) {
-      final there = await _service.fileExists('Download/مجلد الترجمات/$known');
+      final there = await _service.fileExists('Movies/Safi/ترجمات/$known');
       if (there == true) {
         await _openTranscriptsFolder();
         return;
@@ -933,8 +972,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     }
     _snack(
       saved == 1
-          ? 'تم حفظ ملف PDF في: الملفات ← التنزيلات ← مجلد الترجمات'
-          : 'تم حفظ ملفين PDF (الأصلي والمترجم) في: الملفات ← التنزيلات ← مجلد الترجمات',
+          ? 'تم حفظ ملف PDF في مجلد صافي: Movies/Safi/ترجمات'
+          : 'تم حفظ ملفين PDF (الأصلي والمترجم) في مجلد صافي: Movies/Safi/ترجمات',
     );
     // الرسالة تبقى تأكيد ثانوي: الشغل الأساسي إن المجلد يتفتح قدامه.
     if (openFolder) await _openTranscriptsFolder();
@@ -994,11 +1033,23 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// لو الجهاز مالوش قفل، الخزنة ماتفتحش مفتوحة: بنشرحله وبنوديه إعدادات
   /// الأمان في الهاتف. لو عدّى القفل، بنفتح المكتبة.
   Future<void> _openVault() async {
-    // أي استثناء هنا كان بيتبلع (النداء بـunawaited)، والدوسة تبان كأنها
-    // مابتفتحش حاجة. بقى فيه رسالة في كل مسار فشل.
+    // الخزنة كانت بتفشل على جهاز المستخدم من غير أي أثر. كل خطوة بقى ليها
+    // سطر في التقرير: الدوسة، سؤال قفل الجهاز، نافذة القفل، وفتح الشاشة.
+    // من غير السطور دي أي إصلاح تاني بيبقى تخمين.
+    PlayTrace.instance.log('VAULT_TAP');
     try {
       final secure = await _vaultLock.deviceSecure();
+      PlayTrace.instance.log(
+        'VAULT_DEVICE_SECURE',
+        fields: <String, String>{'value': secure == null ? 'unknown' : (secure ? '1' : '0')},
+      );
       if (!mounted) return;
+      if (secure == null) {
+        // الجسر ماردّش: مش معنى إن الجهاز مالوش قفل، فمابنوديهوش شاشة
+        // «فعّل قفل الشاشة» على الفاضي.
+        _snack('مش قادر أسأل قفل الجهاز. جرّب تاني.');
+        return;
+      }
       if (!secure) {
         await Navigator.of(context).push<void>(
           MaterialPageRoute<void>(
@@ -1007,16 +1058,34 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         );
         return;
       }
+      final started = DateTime.now();
       final unlocked = await _vaultLock.unlock();
+      PlayTrace.instance.log(
+        'VAULT_UNLOCK',
+        fields: <String, String>{
+          'ok': unlocked ? '1' : '0',
+          'ms': '${DateTime.now().difference(started).inMilliseconds}',
+        },
+      );
       if (!mounted) return;
       if (!unlocked) {
         _snack('الخزنة مافتحتش. دوس تاني وجرّب البصمة أو قفل الشاشة.');
         return;
       }
-      await _pruneMissingVaultItems();
-      if (!mounted) return;
+      // التنضيف مابيمنعش الفتح: كان بيتنادى قبله، ولو وقع مكنش فيه خزنة.
+      unawaited(_pruneMissingVaultItems());
       await _showVault();
-    } catch (_) {
+      PlayTrace.instance.log(
+        'VAULT_OPEN',
+        fields: <String, String>{
+          'items': '${_downloads.where((item) => item.inVault).length}',
+        },
+      );
+    } catch (error) {
+      PlayTrace.instance.log(
+        'VAULT_ERROR',
+        fields: <String, String>{'err': redactText('$error', limit: 120)},
+      );
       if (mounted) _snack('الخزنة مافتحتش. جرّب تاني.');
     }
   }
@@ -3346,14 +3415,25 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     // بس، فلو starting اتشال من مسار تاني الشريط يفضل «بيدوّر على الرابط».
     if (moving) {
       item.prepStage = '';
+      final pct = eventPercent ?? item.percent;
+      final milestone = pct >= 100
+          ? 100
+          : (pct >= 99 ? 99 : (pct ~/ 10) * 10);
+      final logged = _bytesMilestone[jobId] ?? -1;
+      if (milestone > logged) _bytesMilestone[jobId] = milestone;
+      if (milestone > logged || logged == -1) {
       PlayTrace.instance.log(
         'DOWNLOAD_BYTES',
         fields: <String, String>{
+          // رقم العملية: من غيره السطور في التقرير مابتتقارنش ببعضها،
+          // وسؤال «فين راحت الـ٨٥٪» فضل تخمين.
+          'job': jobId,
           'percent': '${(eventPercent ?? item.percent).toStringAsFixed(1)}',
           'ms_total': tapped == null ? '-' : '${DateTime.now().difference(tapped).inMilliseconds}',
           'ms_ack': item.ackMs?.toString() ?? '-',
         },
       );
+      }
     }
 
     // المسار السريع: الكوتلن بيقول أي طريق نزّل الملف (HTTP مباشر أو
@@ -3499,7 +3579,12 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
           item.autoRetries++;
           item.retrying = true;
           item.phase = DownloadPhase.queued;
-          item.percent = 0;
+          // النسبة ماتتصفّرش لو بايتات نزلت: التنزيل بيكمّل من نفس المكان،
+          // والتصفير كان بيخلي الشغل اللي عدّى يبان كأنه راح.
+          item.percent = percentAfterRetry(
+            percent: item.percent,
+            downloadedBytes: item.downloadedBytes,
+          );
           autoRetry = true;
         } else {
           item.phase = DownloadPhase.failed;
@@ -3738,6 +3823,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   void _handleShared(String text) {
     if (_veilVisible || _welcomePending) {
       _pendingShared = text;
+      PlayTrace.instance.log(
+        'SHARE_PENDING',
+        fields: <String, String>{'veil': _veilVisible ? '1' : '0'},
+      );
       return;
     }
     _openSharedNow(text);
@@ -3748,6 +3837,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     final text = _pendingShared;
     _pendingShared = null;
     if (text == null || !mounted) return;
+    PlayTrace.instance.log('SHARE_AFTER_SPLASH');
     _openSharedNow(text);
   }
 
@@ -5647,50 +5737,12 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     }
   }
 
-  /// نقل ملفات النسخ القديمة لمجلد «Safi» وتصليح مسارات السجل.
+  /// «مجلد صافي»: بيفتح مجلد التطبيق في تطبيق الملفات.
   ///
-  /// الخريطة اللي بترجع من أندرويد هي الحقيقة: بنصلّح المسار اللي اتنقل
-  /// فعلًا بس. أي ملف مارضيش ينتقل بيفضل مساره زي ما هو، فمافيش صف بيضيع.
-  Future<void> _migrateFolderLayout() async {
-    final moved = await _service.migrateLayout();
-    if (moved.isEmpty || !mounted) return;
-    var changed = false;
-    for (final item in _downloads) {
-      // التلات مسارات بتتنقل كلها: الفيديو، والترجمة الجانبية، وملف النص.
-      // تصليح الفيديو بس كان بيسيب الترجمة والنص على مسار قديم، والصف
-      // يبان زي ما هو والملفات مفقودة.
-      final saved = item.savedPath;
-      if (saved != null && saved.isNotEmpty) {
-        final next = applyMovedPath(saved, moved);
-        if (next != saved) {
-          item.savedPath = next;
-          changed = true;
-        }
-      }
-      final subtitle = item.subtitlePath;
-      if (subtitle != null && subtitle.isNotEmpty) {
-        final next = applyMovedPath(subtitle, moved);
-        if (next != subtitle) {
-          item.subtitlePath = next;
-          changed = true;
-        }
-      }
-      final transcript = item.transcriptPath;
-      if (transcript != null && transcript.isNotEmpty) {
-        final next = applyMovedPath(transcript, moved);
-        if (next != transcript) {
-          item.transcriptPath = next;
-          changed = true;
-        }
-      }
-    }
-    if (!changed) return;
-    setState(() {});
-    _persistHistory();
-  }
-
-  /// «مجلد صافي»: كل اللي التطبيق حفظه في مكان واحد — فيديو، صوت،
-  /// ترجمات — جوّه مجلد واحد بيفتح في تطبيق الملفات.
+  /// مش مجلد واحد لكل حاجة: أندرويد بيرفض كتابة الفيديو والصوت في مجلد
+  /// واحد في أول التخزين (كل مجموعة ليها مجلدات مسموحة)، فالباب بيفتح
+  /// المكان اللي فيه الأغلبية — Movies/Safi — ولو مش موجود بينزل لمكان
+  /// تاني فيه ملفات التطبيق.
   Future<void> _openSafiFolder() async {
     final opened = await _service.openFolder(isAudio: false, target: 'safi');
     if (!opened.ok) {
@@ -5715,7 +5767,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       return;
     }
     if (opened.where.isNotEmpty && opened.where != 'transcripts') {
-      _snack('مجلد الترجمات لسه فاضي، فتحت ${opened.where}');
+      _snack('مجلد صافي لسه فاضي، فتحت ${opened.where}');
     }
   }
 

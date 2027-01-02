@@ -1091,7 +1091,10 @@ class _PlayerScreenState extends State<PlayerScreen>
                 'started': native['started'] ?? '0',
                 'wakelock': native['wakelock'] ?? 'unknown',
                 'playing': native['playing'] ?? '0',
-                'screen_off_kept': (_controller?.value.isPlaying ?? false) ? '1' : '0',
+                // الحقيقة من الخدمة نفسها: بعد التسليم الـengine متوقف،
+                // وقراءة isPlaying منه كانت بتقول ٠ دايمًا.
+                'screen_off_kept':
+                    ((native['playing'] ?? '0') == '1') ? '1' : '0',
                 'secret': native['secret'] ?? (widget.vaulted ? '1' : '0'),
               },
             );
@@ -1332,7 +1335,10 @@ class _PlayerScreenState extends State<PlayerScreen>
   /// إشعار تشغيل دايم على شاشة المستخدم بلا سبب.
   Future<void> _syncPlaybackService() async {
     if (!_backgroundAudio) return;
-    final playing = _controller?.value.isPlaying ?? false;
+    // بعد التسليم، الخدمة هي اللي ماسكة التشغيل والـengine متوقف عمدًا.
+    // قراءة isPlaying من الـengine ساعتها كانت بتبعت «واقف» للخدمة اللي
+    // لسه بدأت، فتقفل، ويرجع يفتحها — ping-pong على شاشة مقفولة.
+    final playing = _handedOff ? null : (_controller?.value.isPlaying ?? false);
     await _playback.update(
       title: widget.title,
       playing: playing,

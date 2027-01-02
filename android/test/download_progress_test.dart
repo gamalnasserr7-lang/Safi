@@ -36,6 +36,9 @@ void main() {
     expect(postStageLabel(postStageFromCode('merge')), 'بيجهّز الفيديو…');
     expect(postStageLabel(postStageFromCode('mux')), 'بيجهّز الفيديو…');
     expect(postStageLabel(postStageFromCode('trim')), 'بيقص الفيديو…');
+    // النشر مرحلة لوحدها: كان بيفضل ٩٩ ساكتة وهو بينسخ الملف للجاليري.
+    expect(postStageLabel(postStageFromCode('publish')), 'بيحفظ الملف…');
+    expect(postStageLabel(postStageFromCode('verify')), 'بيتأكد إن الملف سليم…');
     expect(postStageLabel(postStageFromCode('burn')), 'بيظهر الترجمة…');
     expect(postStageLabel(postStageFromCode('finalize')), 'بيجهّز الملف النهائي…');
     expect(postStageLabel(postStageFromCode(null)), '');
@@ -45,6 +48,14 @@ void main() {
     expect(postStageLine('بيقص الفيديو…', 42.4), 'بيقص الفيديو… 42%');
     expect(postStageLine('', 42), '');
     expect(postStageLine('بيجهّز الفيديو…', 0), 'بيجهّز الفيديو… 0%');
+  });
+
+  test('إعادة المحاولة بعد ٨٥٪ مابتوصّلش الصف لصفر', () {
+    // تقرير الجهاز: التنزيل وصل ٨٥٪، الطلب وقع، والصف رجع صفر.
+    expect(percentAfterRetry(percent: 85, downloadedBytes: 120000000), 85);
+    // محاولة مافيهاش ولا بايت: مفيش حاجة تتحفظ، والصفر هو الحقيقة.
+    expect(percentAfterRetry(percent: 0, downloadedBytes: 0), 0);
+    expect(percentAfterRetry(percent: 0, downloadedBytes: null), 0);
   });
 
   group('سرعة متجدّدة', () {

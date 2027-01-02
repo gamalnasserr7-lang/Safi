@@ -33,6 +33,21 @@ class InnerTubeCall {
 /// نداء خام لـInnerTube: بيرجّع الرد كنص، أو بيرمي استثناء.
 typedef InnerTubeTransport = Future<String> Function(InnerTubeCall call);
 
+/// يكتب جسم InnerTube على الطلب كبايتات UTF-8 مع charset صريح.
+///
+/// `HttpClientRequest.write` بياخد الترميز من نوع المحتوى، ولو مفيش
+/// `charset` بيفترض ترميز بايت واحد (ascii/latin1) ويرمي
+/// `ArgumentError: Contains invalid characters` على أي نص عربي — وده كان
+/// سبب فشل البحث العربي كله وسقوطه على المحرك البطيء. الجسم بيتكتب بايتات،
+/// والهيدر بيقول UTF-8 صريح.
+void writeInnerTubeRequest(HttpClientRequest request, String body) {
+  request.headers.set(
+    HttpHeaders.contentTypeHeader,
+    'application/json; charset=utf-8',
+  );
+  request.add(utf8.encode(body));
+}
+
 class InnerTubeSearch {
   const InnerTubeSearch({required this.results, this.continuation});
 
@@ -319,7 +334,6 @@ class InnerTube {
   Future<String> _httpTransport(InnerTubeCall call) async {
     final client = _http();
     final request = await client.postUrl(call.uri);
-    request.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
     request.headers.set(HttpHeaders.acceptLanguageHeader, 'ar,en;q=0.8');
     final userAgent = clientContext(call.client)['userAgent'];
     request.headers.set(
@@ -338,7 +352,7 @@ class InnerTube {
     for (final entry in call.headers.entries) {
       request.headers.set(entry.key, entry.value);
     }
-    request.write(call.body);
+    writeInnerTubeRequest(request, call.body);
     final response = await request.close();
     final text = await response.transform(utf8.decoder).join();
     if (response.statusCode != 200) {

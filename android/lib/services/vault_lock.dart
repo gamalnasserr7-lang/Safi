@@ -24,12 +24,15 @@ class VaultLock {
   bool _bound = false;
 
   /// هل على الجهاز قفل شاشة (رقم/نمط/كلمة)؟ من غيره الخزنة ماتفتحش.
-  Future<bool> deviceSecure() async {
+  /// [null] معناها «مش عارف»: القناة نفسها فشلت (جسر مش مسجّل، نشاط
+  /// اتقفل). الفرق مهم: false معناها الجهاز مالوش قفل، وnull معناها إن
+  /// سؤالنا ماردّش — والاتنين كانوا بيتعاملوا واحد، فالجسر لو وقع كان
+  /// المستخدم يشوف شاشة «فعّل قفل الشاشة» وهو قافل جهازه.
+  Future<bool?> deviceSecure() async {
     try {
-      final result = await _channel.invokeMethod<bool>('deviceSecure');
-      return result ?? false;
+      return await _channel.invokeMethod<bool>('deviceSecure');
     } catch (_) {
-      return false;
+      return null;
     }
   }
 

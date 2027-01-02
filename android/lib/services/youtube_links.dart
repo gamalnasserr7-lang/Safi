@@ -137,6 +137,17 @@ YoutubeTarget parseYoutubeTarget(String raw) {
 /// (`youtu.be/ID`)، ولينك المشاهدة (`watch?v=ID`)، والقصير (`shorts/ID`)،
 /// والمضمّن (`embed/ID`)، والبث (`live/ID`)، وحتى لو اللينك جاي بباراميترات
 /// زيادة زي `si=` أو `t=` أو `feature=share`.
+/// صورة الفيديو من معرّفه، من غير أي نداء شبكة زيادة: يوتيوب بيخدمها
+/// على نفس الرابط لكل فيديو. الصف بيستخدمها وهو بينزّل، قبل ما المحرك
+/// يحفظ الصورة على الجهاز.
+String youtubeThumbUrl(String? videoId) {
+  final id = (videoId ?? '').trim();
+  if (id.length != 11) return '';
+  // المعرّف بيتكوّن من حروف وأرقام وشرطتين وتحتيّة بس.
+  if (!RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(id)) return '';
+  return 'https://i.ytimg.com/vi/$id/hqdefault.jpg';
+}
+
 String? youtubeVideoId(String raw) {
   final text = raw.trim();
   if (text.isEmpty) return null;

@@ -127,7 +127,7 @@ class SpeedMeter {
 }
 
 /// مراحل الشغل المحلي بعد النقل. النسبة ثابتة على ٩٩ والكلمة بتتغير.
-enum PostStage { none, mux, merge, trim, subtitle, burn, verify, finalize }
+enum PostStage { none, mux, merge, trim, subtitle, burn, verify, publish, finalize }
 
 /// كود المرحلة اللي بييجي من الكوتلن.
 PostStage postStageFromCode(String? code) {
@@ -142,13 +142,14 @@ PostStage postStageFromCode(String? code) {
       return PostStage.subtitle;
     case 'verify':
       return PostStage.verify;
+    case 'publish':
+      return PostStage.publish;
     case 'trim':
       return PostStage.trim;
     case 'burn':
       return PostStage.burn;
     case 'final':
     case 'finalize':
-    case 'publish':
       return PostStage.finalize;
     default:
       return PostStage.none;
@@ -175,6 +176,16 @@ String prepStageLabel(String code) {
   }
 }
 
+/// نسبة الصف بعد فشل بيتبعه إعادة محاولة تلقائية.
+///
+/// لو بايتات نزلت فعلًا، النسبة بتفضل زي ما هي: تصفيرها بيقول للمستخدم إن
+/// الشغل اللي عدّى راح، وده اللي بيغضبه — خصوصًا لما التنزيل يكمّل من نفس
+/// المكان. لو مفيش بايت نزل، النسبة صفر أصلًا ومفيش حاجة تتغير.
+double percentAfterRetry({required double percent, int? downloadedBytes}) {
+  if ((downloadedBytes ?? 0) > 0) return percent;
+  return 0;
+}
+
 /// الجملة اللي المستخدم بيقراها وهو مستني.
 String postStageLabel(PostStage stage) {
   switch (stage) {
@@ -186,6 +197,10 @@ String postStageLabel(PostStage stage) {
       return 'بيضيف الترجمة…';
     case PostStage.verify:
       return 'بيتأكد إن الملف سليم…';
+    case PostStage.publish:
+      // النشر نسخة كاملة تانية للملف: على فيديو كبير بياخد وقته، والكلمة
+      // بتقولها بدل ٩٩ ساكتة.
+      return 'بيحفظ الملف…';
     case PostStage.trim:
       return 'بيقص الفيديو…';
     case PostStage.burn:

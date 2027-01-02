@@ -50,11 +50,9 @@ internal object SubtitleExport {
         return if (cleaned.isEmpty()) "الترجمة" else cleaned
     }
 
-    /// مجلد التطبيق الواحد: «Safi/ترجمات».
-    ///
-    /// مجموعة Downloads بترفض أول مجلد غير Download أو Documents، فبنكتب
-    /// في مجموعة Files اللي بتقبل أي مسار، وبنرجع لـDownloads لو مارضيتش.
-    private fun relativePath(): String = "Safi/$FOLDER/"
+    /// «Movies/Safi/ترجمات»: مجموعة Files بتقبل «Movies» كأول مجلد،
+    /// ومجموعة Downloads كانت بترفض أي حاجة بره Download/Documents.
+    private fun relativePath(): String = "Movies/Safi/$FOLDER/"
 
     /// اسم مش موجود قبل كده: (1)، (2) … من غير ما نكتب فوق ملف المستخدم.
     private fun uniqueName(context: Context, base: String, extension: String): String {
@@ -212,7 +210,7 @@ internal object SubtitleExport {
                 put(MediaStore.Downloads.RELATIVE_PATH, relativePath())
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }
-            // Files الأول (بياخد «Safi/ترجمات»)، وDownloads لو مارضيتش.
+            // Files الأول (بيقبل Movies/...)، وDownloads كاحتياطي.
             val collections = listOf(
                 MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
                 MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),

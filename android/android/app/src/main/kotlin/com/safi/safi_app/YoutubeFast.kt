@@ -38,6 +38,9 @@ internal class YoutubeFast(
     private class Part(val label: String, val url: String, val file: File) {
         val done = AtomicLong(0)
         @Volatile var total = 0L
+
+        /// المقاطع اللي خلصت من محاولة قبل كده: بتنزّل مرة واحدة بس.
+        @Volatile var ledger: ChunkLedger? = null
     }
 
     private val chunkPool = Executors.newFixedThreadPool(CHUNK_THREADS)
@@ -63,6 +66,21 @@ internal class YoutubeFast(
         val latch = CountDownLatch(parts.size)
         try {
             for (part in parts) part.total = probeTotal(part)
+            // الاستكمال: الملف اللي فضل من محاولة قبل كده بيتفتح بدفتره،
+            // والمقاطع اللي خلصت مش هتتنزّل تاني. من غير ده كل إعادة
+            // محاولة كانت بتبدأ من صفر (تقرير الجهاز: ٨٥٪ رجعت ٠).
+            for (part in parts) {
+                val ledger = ChunkLedger.forFile(part.file, CHUNK_BYTES, part.total)
+                part.ledger = ledger
+                val already = ledger.doneBytes()
+                if (already > 0L) {
+                    part.done.set(already)
+                    onNote(
+                        part.label + ": resuming with " + already + "/" + part.total +
+                            " bytes from the last attempt",
+                    )
+                }
+            }
             for (part in parts) {
                 val thread = Thread {
                     try {
@@ -82,6 +100,15 @@ internal class YoutubeFast(
                     abortAll()
                     throw Cancelled()
                 }
+                // فشل في مقطع واحد (403 مثلًا) معناه إن المحرك هو اللي
+                // هيكمّل: بنقطع باقي المقاطع على طول. قبل كده كنا بنستنى
+                // كل الثريدات تخلّص — يعني التنزيل يكمل دقايق بعد ما
+                // عرفنا إنه فاشل — وده اللي كان بيخلي التحويل للمحرك بطيء.
+                val failure = fatal.get()
+                if (failure != null) {
+                    abortAll()
+                    throw failure
+                }
                 emitProgress()
                 latch.await(250, java.util.concurrent.TimeUnit.MILLISECONDS)
             }
@@ -92,6 +119,8 @@ internal class YoutubeFast(
             for (part in parts) {
                 if (part.file.length() < part.total) throw Fallback("short_" + part.label)
             }
+            // خلص فعلًا: الدفتر ماله لزمة.
+            for (part in parts) part.ledger?.clear()
             return doneBytes()
         } finally {
             abortAll()
@@ -102,17 +131,21 @@ internal class YoutubeFast(
     private fun runPart(part: Part) {
         if (part.total <= 0L) throw Fallback("no_length")
         val count = ((part.total + CHUNK_BYTES - 1) / CHUNK_BYTES).toInt().coerceAtLeast(1)
+        val ledger = part.ledger
         if (count == 1) {
-            fetch(part, 0L, part.total - 1)
+            if (ledger?.isDone(0) == true) return
+            fetch(part, 0L, part.total - 1, 0)
             return
         }
-        val latch = CountDownLatch(count)
-        for (index in 0 until count) {
+        val pending = (0 until count).filter { ledger?.isDone(it) != true }
+        if (pending.isEmpty()) return
+        val latch = CountDownLatch(pending.size)
+        for (index in pending) {
             val start = index.toLong() * CHUNK_BYTES
             val end = minOf(part.total - 1, start + CHUNK_BYTES - 1)
             chunkPool.execute {
                 try {
-                    fetch(part, start, end)
+                    fetch(part, start, end, index)
                 } catch (t: Throwable) {
                     fatal.compareAndSet(null, t)
                 } finally {
@@ -125,11 +158,14 @@ internal class YoutubeFast(
 
     /// مقطع واحد، بمحاولات محدودة. 403/410 مش بتتعاد (الرابط نفسه مرفوض)،
     /// وأي عطل شبكة بيتعاد مرتين قبل ما نسيب المحرك يجرب.
-    private fun fetch(part: Part, start: Long, end: Long) {
+    private fun fetch(part: Part, start: Long, end: Long, index: Int) {
         var attempt = 0
         while (true) {
             try {
                 stream(part, start, end)
+                // المقطع اتكتب كامل: الدفتر بيتسجّل على طول، فلو التطبيق
+                // اتقتل بعدها مش هنعيد تنزيله.
+                part.ledger?.markDone(index)
                 return
             } catch (fallback: Fallback) {
                 throw fallback

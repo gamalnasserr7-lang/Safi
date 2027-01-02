@@ -879,6 +879,9 @@ class YtdlpService {
           'detail': '${raw['detail'] ?? '-'}',
           'mode': '${raw['mode'] ?? '-'}',
           'videoPath': '${raw['videoPath'] ?? ''}',
+          'durIn': '${raw['durIn'] ?? '-'}',
+          'durOut': '${raw['durOut'] ?? '-'}',
+          'replaced': '${raw['replaced'] ?? '-'}',
         };
       }
       return null;

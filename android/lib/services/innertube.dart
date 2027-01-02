@@ -662,7 +662,7 @@ class InnerTube {
           );
           continue;
         }
-        final parsed = parsePlayer(text);
+        final parsed = parsePlayer(text, userAgent: '${clientCtx['userAgent'] ?? ''}');
         if (parsed == null) {
           // العميل رد بجسم مش مفهوم. قبل كده كنا بنكمل من غير أي سطر END،
           // فالتقرير كان بيبان كأن العميل اتساب وهو شغّال. كل عميل بيتفتح
@@ -936,7 +936,7 @@ class InnerTube {
   }
 
   /// قراءة رد الفيديو: الهوية والترجمات.
-  static InnerTubePlayer? parsePlayer(String raw) {
+  static InnerTubePlayer? parsePlayer(String raw, {String userAgent = ''}) {
     final root = _decode(raw);
     if (root == null) return null;
     // `videoDetails` مش مضمون في كل العملاء: رد android_vr ممكن يجي بـ
@@ -1010,7 +1010,7 @@ class InnerTube {
               (root['streamingData'] as Map)['formats'] is List)
           ? ((root['streamingData'] as Map)['formats'] as List).length
           : 0,
-      fastFormats: fastFormatsFrom(root['streamingData']),
+      fastFormats: fastFormatsFrom(root['streamingData'], userAgent: userAgent),
       adaptiveCount: (root['streamingData'] is Map &&
               (root['streamingData'] as Map)['adaptiveFormats'] is List)
           ? ((root['streamingData'] as Map)['adaptiveFormats'] as List).length
@@ -1303,7 +1303,7 @@ EarlyStream? _bestProgressive(Object? formats) {
 ///
 /// مش بنستخدم `formats` هنا: الملف الواحد بيتعرض من مسار المحرك لما يوصل،
 /// وده احتياطي سريع لما المحرك يتأخر أو يفشل.
-List<FormatOption> fastFormatsFrom(Object? streamingData) {
+List<FormatOption> fastFormatsFrom(Object? streamingData, {String userAgent = ''}) {
   if (streamingData is! Map) return const <FormatOption>[];
   final rows = <FormatOption>[];
   void addRow(Map entry, {required bool audio}) {
@@ -1356,6 +1356,7 @@ List<FormatOption> fastFormatsFrom(Object? streamingData) {
         initRange: initRange,
         indexRange: indexRange,
         bandwidth: bandwidth,
+        userAgent: userAgent,
       ),
     );
   }

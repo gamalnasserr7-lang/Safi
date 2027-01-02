@@ -195,7 +195,11 @@ class VaultLock(
                 "VAULT_PROMPT_FAIL",
                 mapOf("err" to (t.javaClass.simpleName + ": " + (t.message ?: "")).take(200)),
             )
-            finish(false)
+            // الطلب بيفضل معلّق: شاشة قفل الجهاز هي اللي هترد عليه من
+            // onActivityResult. finish(false) هنا كانت بتقفل الطلب قبل ما
+            // الشاشة تفتح، فالرد كان بيضيع والدوسة تبان كأنها فشلت.
+            prompt = null
+            promptActive = false
             authenticateWithKeyguard()
         }
     }
@@ -203,21 +207,32 @@ class VaultLock(
     /// شاشة قفل الجهاز الرسمية: نفس اللي بتستخدمها الأجهزة الأقدم.
     private fun authenticateWithKeyguard() {
         val keyguard = activity.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-            ?: return
-        val intent = try {
-            keyguard.createConfirmDeviceCredentialIntent(
-                "\u0627\u0644\u062e\u0632\u0646\u0629",
-                "\u0627\u0641\u062a\u062d \u0627\u0644\u062e\u0632\u0646\u0629 \u0628\u0642\u0641\u0644 \u0627\u0644\u0647\u0627\u062a\u0641",
-            )
-        } catch (_: Throwable) {
+        val intent = if (keyguard == null) {
             null
-        } ?: return
+        } else {
+            try {
+                keyguard.createConfirmDeviceCredentialIntent(
+                    "\u0627\u0644\u062e\u0632\u0646\u0629",
+                    "\u0627\u0641\u062a\u062d \u0627\u0644\u062e\u0632\u0646\u0629 \u0628\u0642\u0641\u0644 \u0627\u0644\u0647\u0627\u062a\u0641",
+                )
+            } catch (_: Throwable) {
+                null
+            }
+        }
+        if (intent == null) {
+            // مفيش شاشة قفل نقدر نفتحها: الطلب المعلّق بيتقفل بفشل، وإلا
+            // الواجهة تفضل مستنية للأبد.
+            finish(false)
+            return
+        }
         PlayTraceNative.mark("VAULT_KEYGUARD_FALLBACK")
         externalInProgress = true
         try {
             activity.startActivityForResult(intent, credentialRequestCode)
         } catch (_: Throwable) {
+            // الشاشة مارضيتش تفتح: هنا بس بنقول فشل.
             externalInProgress = false
+            finish(false)
         }
     }
 

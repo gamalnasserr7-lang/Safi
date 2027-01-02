@@ -52,7 +52,7 @@ internal object SubtitleExport {
 
     /// «Movies/Safi/ترجمات»: مجموعة Files بتقبل «Movies» كأول مجلد،
     /// ومجموعة Downloads كانت بترفض أي حاجة بره Download/Documents.
-    private fun relativePath(): String = "Movies/Safi/$FOLDER/"
+    private fun relativePath(): String = "Download/Safi/$FOLDER/"
 
     /// اسم مش موجود قبل كده: (1)، (2) … من غير ما نكتب فوق ملف المستخدم.
     private fun uniqueName(context: Context, base: String, extension: String): String {
@@ -212,8 +212,8 @@ internal object SubtitleExport {
             }
             // Files الأول (بيقبل Movies/...)، وDownloads كاحتياطي.
             val collections = listOf(
-                MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
                 MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+                MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
             )
             var inserted: Uri? = null
             for (collection in collections) {
@@ -246,6 +246,13 @@ internal object SubtitleExport {
             }
             return readBackName(context, uri, name)
         } catch (t: Throwable) {
+            PlayTraceNative.mark(
+                "PUBLISH_FAIL",
+                mapOf(
+                    "where" to "subtitle",
+                    "err" to (t.javaClass.simpleName + ": " + (t.message ?: "")).take(300),
+                ),
+            )
             dropOrphan(context, inserted)
             return null
         } finally {

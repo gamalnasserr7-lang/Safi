@@ -4530,7 +4530,7 @@ class MergeFailedException(message: String) : Exception(message)
                     val head = mutableListOf("-y", "-i", input.absolutePath)
                     if (useOverlay && captionInput != null) {
                         val chain = if (hardware) {
-                            overlayFilter.replace("format=auto[v]", "format=auto,$padFilter[v]")
+                            overlayFilter.replace("format=auto[v]", "format=auto,$padFilter,format=yuv420p[v]")
                         } else {
                             overlayFilter
                         }
@@ -4543,7 +4543,7 @@ class MergeFailedException(message: String) : Exception(message)
                             ),
                         )
                     } else {
-                        val chain = if (hardware) "$filterArg,$padFilter" else filterArg
+                        val chain = if (hardware) "$filterArg,$padFilter,format=yuv420p" else filterArg
                         head.addAll(listOf("-vf", chain))
                     }
                     head.addAll(listOf("-c:v", encoder))

@@ -776,7 +776,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// في مسار yt-dlp وبيتجاهل في التانيين. دلوقتي القص خطوة واحدة بعد أي
   /// تنزيل، وبتتخطى بس لما المحرك نفسه يكون قص.
   Future<void> _applyTrim(DownloadItem item) async {
-    if (!item.hasTrim) return;
+    if (!item.hasTrim || item.trimDoneInPost || item.trimming) return;
     final video = item.savedPath;
     if (video == null || video.isEmpty) return;
     // المحرك قال إنه خد الأقسام، بس مسار التنزيل السريع والمسار المدموج
@@ -5347,6 +5347,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     DownloadItem item,
     FormatOption option,
     String playUrl,
+    String stagingKey,
   ) async {
     // يوتيوب progressive: الفيديو والصوت في ملف واحد جاهز، فمفيش دمج ولا
     // محرك. بننزّله على طول بنفس هيدرات العميل اللي جاب الرابط، والتقدّم
@@ -5387,7 +5388,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       );
       return;
     }
-    final jobId = 'merged-${DateTime.now().microsecondsSinceEpoch}';
+    final jobId = 'merged-$stagingKey';
     setState(() {
       item.id = jobId;
       item.phase = DownloadPhase.running;
@@ -5536,7 +5537,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         playUrl != null &&
         playUrl.isNotEmpty &&
         !item.isDemo) {
-      await _runMerged(item, option, playUrl);
+      await _runMerged(item, option, playUrl, stagingKey);
       return;
     }
     try {

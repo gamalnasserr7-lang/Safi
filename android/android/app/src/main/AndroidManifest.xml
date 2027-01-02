@@ -4,6 +4,7 @@
          دي. من غيرها الاستعلام بيرمي SecurityException والتنزيل بيفشل. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
     <!-- التنزيل بيكمّل والشاشة مقفولة: خدمة أمامية من نوع dataSync. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <!-- قفل استيقاظ جزئي للخدمة: من غير الصلاحية acquire بيرمي

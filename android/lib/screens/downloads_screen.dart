@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../format_utils.dart';
 import '../models/models.dart';
@@ -273,6 +273,13 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       position: PopupMenuPosition.under,
       offset: const Offset(0, 6),
       padding: EdgeInsets.zero,
+      constraints: const BoxConstraints(minWidth: 150, maxWidth: 190),
+      onSelected: (value) => setState(() => _media = value),
+      itemBuilder: (context) => <PopupMenuEntry<int>>[
+        _filterItem(1, Icons.play_circle_outline_rounded, 'فيديو فقط'),
+        _filterItem(2, Icons.music_note_rounded, 'صوت فقط'),
+        _filterItem(0, Icons.filter_alt_off_outlined, 'إلغاء التصفية'),
+      ],
       // child بدل icon: زر الأيقونة الجاهز بياخد ٤٨، والمجموعة كلها ٢٨.
       child: SizedBox(
         width: 34,
@@ -283,13 +290,6 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
           color: _media == 0 ? SafiColors.muted : SafiColors.gold,
         ),
       ),
-      constraints: const BoxConstraints(minWidth: 150, maxWidth: 190),
-      onSelected: (value) => setState(() => _media = value),
-      itemBuilder: (context) => <PopupMenuEntry<int>>[
-        _filterItem(1, Icons.play_circle_outline_rounded, 'فيديو فقط'),
-        _filterItem(2, Icons.music_note_rounded, 'صوت فقط'),
-        _filterItem(0, Icons.filter_alt_off_outlined, 'إلغاء التصفية'),
-      ],
     );
   }
 

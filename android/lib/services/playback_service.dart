@@ -90,7 +90,7 @@ class PlaybackServiceBridge {
   }) async {
     await _invoke('update', <String, Object>{
       'title': title,
-      if (playing != null) 'playing': playing,
+      'playing': ?playing,
       'secret': secret,
     });
   }

@@ -6,11 +6,14 @@
 // كل شاشة هنا هي نفس الويدجت اللي التطبيق بيرسمه، بالثيم الحقيقي والخط
 // الحقيقي. القنوات الأصلية بتتستب بس، والويدجت نفسه مابيتلمسش.
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:material_ui/material_ui.dart';
+// GlobalWidgetsLocalizations بس: الباقي بقى من material_ui و
+// cupertino_ui، واستيراد flutter_localizations كله بيعمل ambiguous_import.
+import 'package:flutter_localizations/flutter_localizations.dart'
+    show GlobalWidgetsLocalizations;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -1254,7 +1257,7 @@ void main() {
       text.writeln();
     }
     Directory(outDir).createSync(recursive: true);
-    File('$outDir/sample_export.txt').writeAsStringSync(text.toString().trimRight() + '\n');
+    File('$outDir/sample_export.txt').writeAsStringSync('${text.toString().trimRight()}\n');
     await shoot(tester, '15_pdf_page', pdfPage(paragraphs),
         size: const Size(595, 842));
   });

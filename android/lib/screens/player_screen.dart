@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 
@@ -224,7 +224,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   // مفيش زرار «احتواء» خلاص: الفيديو بيعرض بنسبته الطبيعية كاملة، من غير
   // قص ومن غير تكبير قسري. اللي أوسع من الشاشة بياخد أشرطة فوق وتحت،
   // واللي أطول بياخد أشرطة على الجانبين.
-  VideoFit _fit = VideoFit.contain;
+  final VideoFit _fit = VideoFit.contain;
   String? _error;
   bool _ready = false;
   // المشغّل بيشتغل من الشبكة: لما الاتصال يتقطع بنعرض «بنستنى النت» وبنجرّب
@@ -1782,101 +1782,6 @@ class PlayerView extends StatelessWidget {
         // حجمها في الصورة قرار تصميم مش قابلية قراءة — ولو كبرت بتبقى
         // سطرين وتغطي الصورة.
         alwaysOnTop: caption,
-        child: Stack(
-          children: [
-          // الفيديو بيملا المساحة كلها لحد شريط التحكم. قبل كده كان في
-          // Center بحجم الصورة الطبيعية، فكان بيطلع شريط صغير في نص الشاشة
-          // وسواد فوق وتحت، والترجمة المحروقة في الصورة كانت بتتكسر على
-          // حافته.
-          if (video != null)
-            Positioned.fill(child: video!)
-          else
-          Center(
-              child:
-                  (error != null
-                      ? Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                error!,
-                                textAlign: TextAlign.center,
-                                style: SafiText.label,
-                              ),
-                              const SizedBox(height: 12),
-                              if (onOpenExternal != null) ...[
-                                FilledButton(
-                                  onPressed: () => onOpenExternal!(),
-                                  style: FilledButton.styleFrom(
-                                    backgroundColor: SafiColors.gold,
-                                    foregroundColor: SafiColors.background,
-                                  ),
-                                  child: const Text(
-                                    'افتح بمشغّل تاني',
-                                    style: TextStyle(fontSize: 13),
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                              ],
-                              TextButton(
-                                onPressed: onClose,
-                                child: const Text('رجوع'),
-                              ),
-                            ],
-                          ),
-                        )
-                      // نفس حلقة الانتظار الدهبية اللي في التطبيق كله، مش
-                      // سبينر مختلف.
-                      : _loadingState()),
-            ),
-            // إعلان قطع النت: بيظهر بس لما الاتصال يقطع فعلًا ([stalled]،
-            // اللي بيتحدد من خطأ المشغّل وإعادة الاتصال)، مش مع كل تخزين
-            // عادي. قبل كده كان بيظهر أثناء التخزين العادي كأن النت قطع،
-            // والمستخدم طلب إنه مايظهرش غير لما يقطع بجد. وكبرناه: الشارة
-            // الصغيرة كانت بتتقري كأنها تلميح مش إعلان.
-            if (stalled && ready)
-              Positioned(
-                top: 64,
-                left: 0,
-                right: 0,
-                child: IgnorePointer(
-                  child: Center(
-                    child: Container(
-                      key: const ValueKey<String>('player-offline-notice'),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 14,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.72),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: SafiColors.gold.withValues(alpha: 0.6),
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          const BusyEmoji(size: 26),
-                          const SizedBox(width: 12),
-                          const Text(
-                            'النت قطع، بنحاول نرجّع الفيديو…',
-                            style: TextStyle(
-                              fontSize: 16,
-                              height: 1.25,
-                              fontWeight: FontWeight.w800,
-                              color: SafiColors.text,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
         // جوه النافذة المصغّرة مفيش واجهة من عندنا خالص: النظام بيرسم
         // أزراره، وأي ودجت كانت بتتراكب عليها.
         pipActive: pipActive,
@@ -2121,6 +2026,101 @@ class PlayerView extends StatelessWidget {
             ),          ],
           );
         },
+        child: Stack(
+          children: [
+          // الفيديو بيملا المساحة كلها لحد شريط التحكم. قبل كده كان في
+          // Center بحجم الصورة الطبيعية، فكان بيطلع شريط صغير في نص الشاشة
+          // وسواد فوق وتحت، والترجمة المحروقة في الصورة كانت بتتكسر على
+          // حافته.
+          if (video != null)
+            Positioned.fill(child: video!)
+          else
+          Center(
+              child:
+                  (error != null
+                      ? Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                error!,
+                                textAlign: TextAlign.center,
+                                style: SafiText.label,
+                              ),
+                              const SizedBox(height: 12),
+                              if (onOpenExternal != null) ...[
+                                FilledButton(
+                                  onPressed: () => onOpenExternal!(),
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: SafiColors.gold,
+                                    foregroundColor: SafiColors.background,
+                                  ),
+                                  child: const Text(
+                                    'افتح بمشغّل تاني',
+                                    style: TextStyle(fontSize: 13),
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                              ],
+                              TextButton(
+                                onPressed: onClose,
+                                child: const Text('رجوع'),
+                              ),
+                            ],
+                          ),
+                        )
+                      // نفس حلقة الانتظار الدهبية اللي في التطبيق كله، مش
+                      // سبينر مختلف.
+                      : _loadingState()),
+            ),
+            // إعلان قطع النت: بيظهر بس لما الاتصال يقطع فعلًا ([stalled]،
+            // اللي بيتحدد من خطأ المشغّل وإعادة الاتصال)، مش مع كل تخزين
+            // عادي. قبل كده كان بيظهر أثناء التخزين العادي كأن النت قطع،
+            // والمستخدم طلب إنه مايظهرش غير لما يقطع بجد. وكبرناه: الشارة
+            // الصغيرة كانت بتتقري كأنها تلميح مش إعلان.
+            if (stalled && ready)
+              Positioned(
+                top: 64,
+                left: 0,
+                right: 0,
+                child: IgnorePointer(
+                  child: Center(
+                    child: Container(
+                      key: const ValueKey<String>('player-offline-notice'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 14,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.72),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: SafiColors.gold.withValues(alpha: 0.6),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          const BusyEmoji(size: 26),
+                          const SizedBox(width: 12),
+                          const Text(
+                            'النت قطع، بنحاول نرجّع الفيديو…',
+                            style: TextStyle(
+                              fontSize: 16,
+                              height: 1.25,
+                              fontWeight: FontWeight.w800,
+                              color: SafiColors.text,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

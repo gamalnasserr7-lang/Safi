@@ -4,9 +4,13 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
+// GlobalWidgetsLocalizations بس: الباقي بقى من material_ui و
+// cupertino_ui، واستيراد flutter_localizations كله بيعمل ambiguous_import.
+import 'package:flutter_localizations/flutter_localizations.dart'
+    show GlobalWidgetsLocalizations;
 
 import 'format_utils.dart';
 import 'models/download_settings.dart';
@@ -90,7 +94,7 @@ class SafiApp extends StatelessWidget {
       theme: buildTheme(),
       locale: const Locale('ar'),
       supportedLocales: const [Locale('ar'), Locale('en')],
-      localizationsDelegates: const [
+      localizationsDelegates: [
         GlobalMaterialLocalizations.delegate,
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
@@ -1294,8 +1298,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         'saved': item.subtitlePath == null ? '0' : '1',
       },
     );
-    if (track == null || item.subtitlePath != null || item.subtitleEmbedded)
+    if (track == null || item.subtitlePath != null || item.subtitleEmbedded) {
       return;
+    }
 
     // ٠) اتحطت جوّه الفيديو في نفس التنزيل: خلصنا.
     if (event['subtitleEmbedded'] == true) {
@@ -2833,7 +2838,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       // تمويه مش سواد: الشاشة اللي ورا البلوك بتفضل باينة.
       barrierColor: const Color(0x59000000),
       transitionDuration: const Duration(milliseconds: 160),
-      pageBuilder: (_, __, ___) => PreparingOverlay(onCancel: _cancelPreparing),
+      pageBuilder: (_, _, _) => PreparingOverlay(onCancel: _cancelPreparing),
     );
     _prepareOverlayTimer?.cancel();
     // في مسار التشغيل المباشر مفيش شيت يكمّل فيه: البلوك بيفضل لحد ما البيانات
@@ -2884,8 +2889,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     if (!shouldShowUpdatePrompt(
       status: _updateStatus,
       alreadyShown: _updatePromptShown,
-    ))
+    )) {
       return;
+    }
     _updatePromptShown = true;
     showDialog<void>(
       context: context,
@@ -3308,8 +3314,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       if (media == null || url != _lastUrl) {
         // الإجابة سبقت الكارت (الترجمات بقت بتبدأ مع الفحص): بنحتفظ بيها
         // وبنحطها على الفيديو أول ما يظهر.
-        if (url == _lastUrl)
+        if (url == _lastUrl) {
           _pendingCaptions = (tracks, event['checked'] == true);
+        }
         return;
       }
       // رد فاضي مع `checked` معناه إجابة نهائية: «مفيش ترجمة». رد فاضي من
@@ -3397,7 +3404,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
               : (item.playUrl?.isNotEmpty == true ? 'merged' : 'engine'),
           'quality': item.label,
           'status': status ?? '-',
-          'percent': '${(eventPercent ?? 0).toStringAsFixed(1)}',
+          'percent': (eventPercent ?? 0).toStringAsFixed(1),
           'ms_total': tapped == null ? '-' : '${DateTime.now().difference(tapped).inMilliseconds}',
           'ms_ack': item.ackMs?.toString() ?? '-',
           'warm': _engineWarm ? '1' : '0',
@@ -3428,7 +3435,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
           // رقم العملية: من غيره السطور في التقرير مابتتقارنش ببعضها،
           // وسؤال «فين راحت الـ٨٥٪» فضل تخمين.
           'job': jobId,
-          'percent': '${(eventPercent ?? item.percent).toStringAsFixed(1)}',
+          'percent': (eventPercent ?? item.percent).toStringAsFixed(1),
           'ms_total': tapped == null ? '-' : '${DateTime.now().difference(tapped).inMilliseconds}',
           'ms_ack': item.ackMs?.toString() ?? '-',
         },
@@ -3996,8 +4003,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
 
   /// نفس البحث بنافذة أكبر، وبنضيف الجديد بس. مفيش مسار بحث تاني.
   Future<void> _loadMoreResults() async {
-    if (_searchMore || _searchDone || _searchQuery.isEmpty || _searching)
+    if (_searchMore || _searchDone || _searchQuery.isEmpty || _searching) {
       return;
+    }
     final wanted = nextSearchLimit(_searchResults.length);
     setState(() => _searchMore = true);
     final generation = _searchGeneration;
@@ -4109,8 +4117,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     final now = DateTime.now();
     final last = _lastRetryAt;
     if (last != null &&
-        now.difference(last) < const Duration(milliseconds: 1500))
+        now.difference(last) < const Duration(milliseconds: 1500)) {
       return;
+    }
     _lastRetryAt = now;
     setState(() => _error = null);
     unawaited(_probe(url, openSheet: true));
@@ -4372,6 +4381,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// فتح النص الكامل في شاشة قراءة.
   Future<void> _openTranscript(DownloadItem item) async {
     final transcript = await _transcriptFor(item);
+    if (!mounted) return;
     if (transcript == null) {
       _snack('مفيش نص محفوظ مع التنزيل ده.');
       return;
@@ -4670,7 +4680,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         // المحرك بيكمّل: نتيجته بتحدّث الكارت وقايمة الجودات، وأخطاؤه مش
         // هتقلب المشغّل الشغّال.
         unawaited(
-          probeFuture.then<void>((_) {}, onError: (Object _, StackTrace __) {}),
+          probeFuture.then<void>((_) {}, onError: (Object _, StackTrace _) {}),
         );
         return PlayTarget(
           early.url,
@@ -5158,10 +5168,11 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       }
       // فحص قديم فشل بعد ما المستخدم جرّب رابط تاني: ماينفعش يحطّ خطأ على
       // الرابط الجديد.
-      if (url == _lastUrl.trim())
+      if (url == _lastUrl.trim()) {
         setState(
           () => _error = humanEngineError(error.message, kind: error.kind),
         );
+      }
       return null;
     } finally {
       if (mounted) setState(() => _probing = false);
@@ -6462,7 +6473,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       ),
       ValueListenableBuilder<int>(
         valueListenable: _downloadTick,
-        builder: (context, _, __) => DownloadsScreen(
+        builder: (context, _, _) => DownloadsScreen(
           folders: _folders,
           items: _sortedDownloads,
           onCancel: _cancelDownload,
@@ -6580,7 +6591,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
 }
 
 class SafiBottomNav extends StatelessWidget {
-  const SafiBottomNav({
+  const SafiBottomNav({super.key, 
     required this.index,
     required this.activeCount,
     required this.onChanged,

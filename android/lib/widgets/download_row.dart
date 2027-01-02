@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../format_utils.dart';
 import '../models/models.dart';
@@ -87,7 +87,6 @@ class DownloadRow extends StatelessWidget {
   /// الدرع: تسليم الملف للتطبيق المساعد (شيل موسيقى / تمويه). مابيظهرش
   /// على كارت نص: مالوش معنى على ملف نص.
 
-  @override
   /// مصادر الصورة الثلاثة بالترتيب: الملف المحلي، الرابط المحفوظ، وصورة
   /// الفيديو من معرّفه. الصوت مالوش صورة.
   File? get _localThumb {
@@ -138,6 +137,7 @@ class DownloadRow extends StatelessWidget {
   static const double _thumbWidth = 44;
   static const double _thumbHeight = 26;
 
+  @override
   Widget build(BuildContext context) {
     final phase = item.phase;
     final failed = phase == DownloadPhase.failed;
@@ -471,7 +471,7 @@ class DownloadRow extends StatelessWidget {
     final size = item.savedPath == null ? null : formatBytes(item.expectedBytes);
     // ترتيب السطر زي المرجع: الحجم الأول وبعده المدة، والجودة آخر حاجة.
     final meta = <String>[
-      if (size != null) size,
+      ?size,
       if (item.durationSeconds != null && item.durationSeconds! > 0)
         formatDuration(item.durationSeconds!),
       if (item.label.trim().isNotEmpty) item.label.trim(),

@@ -472,7 +472,7 @@ class InnerTube {
       'query': query,
       // فلتر «فيديو» بس: بيشيل القنوات وقوايم التشغيل من النتيجة.
       'params': 'EgIQAQ%3D%3D',
-      if (continuation != null) 'continuation': continuation,
+      'continuation': ?continuation,
     });
     _lastSearchTimedOut = false;
     try {

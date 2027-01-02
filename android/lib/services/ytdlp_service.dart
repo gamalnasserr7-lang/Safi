@@ -424,8 +424,9 @@ class YtdlpService {
         'url': url,
         'limit': limit,
       });
-      if (raw == null)
+      if (raw == null) {
         throw const YtdlpUnavailable('القائمة مارجّعتش أي حاجة.');
+      }
       if (raw['ok'] != true) {
         throw YtdlpUnavailable(
           (raw['error'] as String?) ?? 'تعذّر قراءة القائمة.',
@@ -1267,7 +1268,7 @@ class YtdlpService {
         <String, dynamic>{
           'path': path,
           'mime': mime,
-          if (videoName != null) 'videoName': videoName,
+          'videoName': ?videoName,
         },
       );
     } catch (_) {

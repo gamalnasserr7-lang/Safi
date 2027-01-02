@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:safi_app/models/models.dart';
@@ -90,7 +90,7 @@ void main() {
     testWidgets('«×» بيشيل العنصر من القايمة والعدد بينقص', (tester) async {
       await tester.pumpWidget(_host(BulkDownloadScreen(
         items: _items,
-        onPlay: (_, __) {},
+        onPlay: (_, _) {},
       )));
       await tester.tap(find.byKey(const ValueKey<String>('bulk-remove-aaaaaaaaaaa')));
       await tester.pump();

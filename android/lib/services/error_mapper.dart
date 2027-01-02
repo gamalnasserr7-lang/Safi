@@ -84,8 +84,9 @@ class ErrorMapper {
     final lower = (raw ?? '').toLowerCase();
     if (networkNeedles.any(lower.contains)) return FriendlyState.noNetwork;
     if (spaceNeedles.any(lower.contains)) return FriendlyState.noSpace;
-    if (unavailableNeedles.any(lower.contains))
+    if (unavailableNeedles.any(lower.contains)) {
       return FriendlyState.videoUnavailable;
+    }
     // مفيش حالة حقيقية نعرفها: الكارت بيفضل محايد من غير أي كلام ضعيف،
     // والسبب الخام بيروح لصفحة الأدمن.
     return FriendlyState.neutral;

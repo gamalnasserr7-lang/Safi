@@ -20,6 +20,10 @@ dependencies:
   # بيستخدم WebView بتاع أندرويد نفسه، فمفيش محرك متصفح بيتحزم في الـAPK.
   webview_flutter: ^4.14.1
 
+  # الواجهة: Flutter 3.50 شال material.dart/cupertino.dart لصالح الحزمتين
+  # دول، والاستيراد القديم بيطلع deprecated على كل ملف.
+  material_ui: any
+  cupertino_ui: any
 dev_dependencies:
   flutter_test:
     sdk: flutter

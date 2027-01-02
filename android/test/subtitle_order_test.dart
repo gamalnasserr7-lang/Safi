@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:safi_app/services/subtitles.dart';
 import 'package:safi_app/widgets/subtitle_language_list.dart';

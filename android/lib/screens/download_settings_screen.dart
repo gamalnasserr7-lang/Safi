@@ -3,7 +3,7 @@
 /// كل إعداد بيتحفظ أول ما يتغير، والشاشة بترجّع القيمة الجديدة لصاحبها.
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../models/download_settings.dart';
 import '../theme/app_theme.dart';
@@ -376,7 +376,7 @@ class _DownloadSettingsScreenState extends State<DownloadSettingsScreen> {
                 ],
               ),
             ),
-            if (trailing != null) trailing,
+            ?trailing,
             if (onTap != null)
               const Icon(
                 Icons.chevron_left_rounded,

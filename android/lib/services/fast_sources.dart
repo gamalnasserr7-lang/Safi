@@ -138,7 +138,7 @@ String unescapeJsonString(String raw) {
 
 String? _firstMatch(String html, List<String> keys) {
   for (final key in keys) {
-    final pattern = RegExp('"' + RegExp.escape(key) + r'"\s*:\s*"((?:[^"\\]|\\.)*)"');
+    final pattern = RegExp('"${RegExp.escape(key)}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"');
     final match = pattern.firstMatch(html);
     if (match == null) continue;
     final value = unescapeJsonString(match.group(1) ?? '');
@@ -149,7 +149,7 @@ String? _firstMatch(String html, List<String> keys) {
 
 String? _metaContent(String html, String property) {
   final pattern = RegExp(
-    '<meta[^>]+(?:property|name)="' + RegExp.escape(property) + r'"[^>]+content="([^"]*)"',
+    '<meta[^>]+(?:property|name)="${RegExp.escape(property)}"[^>]+content="([^"]*)"',
     caseSensitive: false,
   );
   final match = pattern.firstMatch(html);

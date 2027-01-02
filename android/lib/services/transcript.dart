@@ -120,7 +120,7 @@ class Transcript {
       buffer.writeln();
       buffer.writeln(originalText);
     }
-    return buffer.toString().trimRight() + '\n';
+    return '${buffer.toString().trimRight()}\n';
   }
 }
 

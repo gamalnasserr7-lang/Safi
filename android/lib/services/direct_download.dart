@@ -22,8 +22,9 @@ FormatOption? audioRowFor(List<FormatOption> formats) {
     if (option.kind != FormatKind.audio) continue;
     final url = option.playUrl;
     if (url == null || url.trim().isEmpty) continue;
-    if (best == null || (option.sizeBytes ?? 0) > (best.sizeBytes ?? 0))
+    if (best == null || (option.sizeBytes ?? 0) > (best.sizeBytes ?? 0)) {
       best = option;
+    }
   }
   return best;
 }

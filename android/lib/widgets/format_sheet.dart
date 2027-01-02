@@ -2,7 +2,7 @@ import 'dart:async';
 import '../services/direct_download.dart';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../format_utils.dart';
 import '../models/models.dart';
@@ -157,11 +157,11 @@ Future<void> showFormatSheet({
   /// بلوك البحث عن ترجمة: مموّه في نص الشاشة فوق الشيت، وبيتقفل لوحده.
   /// الانتظار بقى سطر جوّه الشيت، مش ستارة على الشاشة: صفوف الجودة لازم
   /// تفضل قابلة للدوس وهو بيدوّر على ترجمة.
-  void _showCheck(BuildContext host) {
+  void showCheck(BuildContext host) {
     // مفيش Overlay خالص. الحالة بتعرض نفسها من `checkingSubtitles`.
   }
 
-  void _hideCheck() {
+  void hideCheck() {
     final entry = checkEntry;
     checkEntry = null;
     entry?.remove();
@@ -169,8 +169,8 @@ Future<void> showFormatSheet({
 
   /// «إلغاء» في سطر البحث عن ترجمة: نسيب الانتظار من غير ما نقول إن الفيديو
   /// مفيهوش ترجمة، لأننا ماعرفناش.
-  void _cancelSubtitleCheck() {
-    _hideCheck();
+  void cancelSubtitleCheck() {
+    hideCheck();
     captionsTimer?.cancel();
     captionsTimer = null;
     refresh?.call(() {
@@ -182,7 +182,7 @@ Future<void> showFormatSheet({
   }
 
   /// بيسكرول لخانة الوقت اللي اتاخدت، فتبان فوق الكيبورد وهي بتتكتب.
-  void _revealField(GlobalKey key) {
+  void revealField(GlobalKey key) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final ctx = key.currentContext;
       if (ctx == null) return;
@@ -196,7 +196,7 @@ Future<void> showFormatSheet({
   }
 
   /// بنزوّد الشيت لمكان المفتاح، فاللغات تبان تحته على طول.
-  void _scrollToSwitch() {
+  void scrollToSwitch() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final anchor = switchKey.currentContext;
       if (anchor == null) return;
@@ -214,12 +214,12 @@ Future<void> showFormatSheet({
   /// الـ٨ ثواني، المحرك هو الاحتياطي: قايمة الترجمات اللي جت مع الاستخراج،
   /// أو الحدث اللي بيوصل بعده. و«مفيش ترجمة» بتتقال بس لما حد منهم يقولها
   /// وهو رد فعلًا — مش لما إحنا مش عارفين.
-  Future<void> _setSubtitles(bool value, BuildContext sheetContext) async {
+  Future<void> setSubtitles(bool value, BuildContext sheetContext) async {
     final live = mediaNotifier?.value ?? media;
     captionsTimer?.cancel();
     captionsTimer = null;
     if (!value) {
-      _hideCheck();
+      hideCheck();
       refresh?.call(() {
         subtitleOn = false;
         checkingSubtitles = false;
@@ -244,7 +244,7 @@ Future<void> showFormatSheet({
         // تظهر خطوة المكان (إظهار في الصورة أو ملف جنبه).
         // اختيار المستخدم مابيتغيّرش لو كان اختار قبل كده.
       });
-      _scrollToSwitch();
+      scrollToSwitch();
       return;
     }
     refresh?.call(() {
@@ -255,8 +255,8 @@ Future<void> showFormatSheet({
       subtitleProblem = null;
       subtitleChoice = null;
     });
-    _showCheck(sheetContext);
-    _scrollToSwitch();
+    showCheck(sheetContext);
+    scrollToSwitch();
 
     // القايمة من المحرك بس.
     //
@@ -266,7 +266,7 @@ Future<void> showFormatSheet({
     // لسه بيدوّر بنستنى حدثه أو المهلة.
     if (live.captionsChecked) {
       // المحرك قال إن الفيديو مالوش ترجمة (رد فعلًا، مش تخمين).
-      _hideCheck();
+      hideCheck();
       refresh?.call(() {
         checkingSubtitles = false;
         subtitleProblem = null;
@@ -274,7 +274,7 @@ Future<void> showFormatSheet({
       return;
     }
     captionsTimer = Timer(const Duration(seconds: 25), () {
-      _hideCheck();
+      hideCheck();
       refresh?.call(() {
         checkingSubtitles = false;
         captionsTimedOut = true;
@@ -295,7 +295,7 @@ Future<void> showFormatSheet({
       if (known.isNotEmpty || live.captionsChecked) {
         captionsTimer?.cancel();
         captionsTimer = null;
-        _hideCheck();
+        hideCheck();
         refresh?.call(() {
           checkingSubtitles = false;
           // مفيش اختيار تلقائي: الشيت بيسأل عن اللغة الأول، وبعد ما المستخدم
@@ -308,7 +308,7 @@ Future<void> showFormatSheet({
   }
 
   /// بيحدّث حجاب الحدود: فوق لو فيه حاجة فوق، وتحت لو فيه حاجة تحت.
-  void _syncFades() {
+  void syncFades() {
     if (!scrollController.hasClients) return;
     final position = scrollController.position;
     final top = position.pixels > 2;
@@ -322,7 +322,7 @@ Future<void> showFormatSheet({
 
   /// حجاب ناعم على حدود القايمة: الصف اللي على الحرف بيتلاشى بدل ما يبان
   /// مقصوص نصّه.
-  Widget _fadedScroll(Widget child) {
+  Widget fadedScroll(Widget child) {
     // دايمًا بنلفّ القايمة بنفس الشكل، حتى لو مفيش حجاب دلوقتي: تغيير شكل
     // الشجرة بيخلق SingleChildScrollView جديد، والسكرول بيرجع لأول القايمة.
     return ShaderMask(
@@ -353,8 +353,9 @@ Future<void> showFormatSheet({
   if (loading) {
     formatTimer = Timer(const Duration(seconds: 45), () {
       refresh?.call(() {
-        if ((mediaNotifier?.value ?? media).formats.isEmpty)
+        if ((mediaNotifier?.value ?? media).formats.isEmpty) {
           formatTimedOut = true;
+        }
       });
     });
   }
@@ -375,9 +376,9 @@ Future<void> showFormatSheet({
           refresh = setSheetState;
           if (!scrollHooked) {
             scrollHooked = true;
-            scrollController.addListener(_syncFades);
+            scrollController.addListener(syncFades);
             WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (scrollController.hasClients) _syncFades();
+              if (scrollController.hasClients) syncFades();
             });
           }
           final live = mediaNotifier?.value ?? media;
@@ -649,7 +650,7 @@ Future<void> showFormatSheet({
                       // وساعتها بيظهر زرار التنزيل كمان.
                       if (modePicked)
                       Flexible(
-                        child: _fadedScroll(
+                        child: fadedScroll(
                           SingleChildScrollView(
                             controller: scrollController,
                             // مساحة تحت كفاية إن آخر صف (خيارات جنب/جوّه الفيديو)
@@ -816,13 +817,13 @@ Future<void> showFormatSheet({
                                   key: switchKey,
                                   on: subtitleOn,
                                   onChanged: (value) =>
-                                      _setSubtitles(value, context),
+                                      setSubtitles(value, context),
                                 ),
                                 // بندوّر: سطر واحد جوّه الشيت، وفيه «إلغاء»،
                                 // وصفوف الجودة فوقه بتفضل شغالة.
                                 if (subtitleOn && checkingSubtitles)
                                   _SubtitleCheckingRow(
-                                    onCancel: _cancelSubtitleCheck,
+                                    onCancel: cancelSubtitleCheck,
                                   ),
                                 if (subtitleOn && !checkingSubtitles)
                                   if (tracks.isEmpty)
@@ -982,7 +983,7 @@ Future<void> showFormatSheet({
                                           label: 'من',
                                           controller: fromController,
                                           fieldKey: fromKey,
-                                          onFocus: () => _revealField(fromKey),
+                                          onFocus: () => revealField(fromKey),
                                           onChanged: (_) =>
                                               setSheetState(() {}),
                                         ),
@@ -993,7 +994,7 @@ Future<void> showFormatSheet({
                                           label: 'إلى',
                                           controller: toController,
                                           fieldKey: toKey,
-                                          onFocus: () => _revealField(toKey),
+                                          onFocus: () => revealField(toKey),
                                           onChanged: (_) =>
                                               setSheetState(() {}),
                                         ),
@@ -1065,7 +1066,7 @@ Future<void> showFormatSheet({
     },
   ).whenComplete(() {
     captionsTimer?.cancel();
-    _hideCheck();
+    hideCheck();
     scrollController.dispose();
     mediaNotifier?.removeListener(onMediaChanged);
     formatTimer?.cancel();

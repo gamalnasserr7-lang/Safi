@@ -2,7 +2,7 @@
 /// واللي شغّال دلوقتي معلام، والدوسة على أي صف بتشغّله.
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../services/player_logic.dart';
 import '../theme/app_theme.dart';

@@ -154,8 +154,9 @@ List<SubtitleTrack> translatedTracks(
   SubtitleTrack base,
   Map<String, String> translationLanguages,
 ) {
-  if (!base.translatable || translationLanguages.isEmpty)
+  if (!base.translatable || translationLanguages.isEmpty) {
     return const <SubtitleTrack>[];
+  }
   final out = <SubtitleTrack>[];
   for (final entry in translationLanguages.entries) {
     final code = entry.key.trim();
@@ -291,8 +292,8 @@ List<SubtitleTrack> primarySubtitleTracks(List<SubtitleTrack> tracks) {
     if (code == 'en' && english == null) english = track;
   }
   final out = <SubtitleTrack>[
-    if (arabic != null) arabic,
-    if (english != null) english,
+    ?arabic,
+    ?english,
   ];
   if (out.isEmpty) return tracks.take(2).toList();
   return out;
@@ -869,8 +870,9 @@ String subtitleNoneText({
   final isYouTube = source.toLowerCase().contains('youtube');
   if (!isYouTube) return 'مفيش ترجمة متاحة للفيديو ده.';
   if (captionsChecked) return 'مفيش ترجمة في الفيديو ده.';
-  if (timedOut || problem)
+  if (timedOut || problem) {
     return 'ماعرفتش أجيب ترجمة للفيديو ده دلوقتي. جرّب تاني بعد شوية.';
+  }
   // لسه بندوّر: مفيش رد نهائي، فمش بنقول «مفيش ترجمة» قبل ما نعرف.
   return 'بندوّر على ترجمة…';
 }

@@ -5656,12 +5656,32 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     if (moved.isEmpty || !mounted) return;
     var changed = false;
     for (final item in _downloads) {
-      final path = item.savedPath;
-      if (path == null || path.isEmpty) continue;
-      final next = applyMovedPath(path, moved);
-      if (next != path) {
-        item.savedPath = next;
-        changed = true;
+      // التلات مسارات بتتنقل كلها: الفيديو، والترجمة الجانبية، وملف النص.
+      // تصليح الفيديو بس كان بيسيب الترجمة والنص على مسار قديم، والصف
+      // يبان زي ما هو والملفات مفقودة.
+      final saved = item.savedPath;
+      if (saved != null && saved.isNotEmpty) {
+        final next = applyMovedPath(saved, moved);
+        if (next != saved) {
+          item.savedPath = next;
+          changed = true;
+        }
+      }
+      final subtitle = item.subtitlePath;
+      if (subtitle != null && subtitle.isNotEmpty) {
+        final next = applyMovedPath(subtitle, moved);
+        if (next != subtitle) {
+          item.subtitlePath = next;
+          changed = true;
+        }
+      }
+      final transcript = item.transcriptPath;
+      if (transcript != null && transcript.isNotEmpty) {
+        final next = applyMovedPath(transcript, moved);
+        if (next != transcript) {
+          item.transcriptPath = next;
+          changed = true;
+        }
       }
     }
     if (!changed) return;

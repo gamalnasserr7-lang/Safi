@@ -163,12 +163,10 @@ android {
     // Android Studio مش قادر يعرف إن كان بيشاور على مجلد مولّد ولا ثابت.
     // المجلد بيتكتب بالسكربت قبل البناء، و"build" نسبي لمجلد الموديول.
     // المجلد بره build عن قصد: flutter clean وgradle clean بيمسحوا build،
-    // والمكتبات دي بتتحضّر قبل البناء. "../../" نسبي لمجلد الموديول، يعني
-    // android/android/.ffmpeg-jnilibs.
-    // المجلد بره build عن قصد: flutter clean وgradle clean بيمسحوا build،
     // والمكتبات دي بتتحضّر قبل البناء. "../" نسبي لمجلد الموديول
-    // (android/android/app)، يعني android/android/.ffmpeg-jnilibs — نفس
-    // المجلد اللي scripts/stage_ffmpeg_jnilibs.py بيكتب فيه بالظبط.
+    // (android/android/app)، يعني android/android/staged-ffmpeg-jnilibs —
+    // نفس المجلد اللي scripts/stage_ffmpeg_jnilibs.py بيكتب فيه، ونفس اللي
+    // خطوة الـCI بتطبعه وتتأكد منه.
     sourceSets.getByName("main").jniLibs.srcDir(stagedNativeLibsDir.absolutePath)
     // AGP بيحزم من jniLibs الملفات اللي بتخلص بـ`.so` بس، ومكتبات ffmpeg
     // أسماؤها بالـSONAME (`libavcodec.so.61`) — والاسم ده بالظبط اللي اللينكر
@@ -205,6 +203,14 @@ dependencies {
     // جلسة الوسائط: أزرار شاشة القفل، وإن النظام يعرف إن فيه تشغيل شغّال
     // وقت قفل الشاشة بدل ما يجمّد العملية.
     implementation("androidx.media:media:1.7.0")
+
+    // media3 (ExoPlayer): PlaybackService بيعمل import لـandroidx.media3
+    // مباشرة. النسخة اللي بتيجي من video_player_android بتبقى
+    // implementation عندها، يعني موجودة وقت التشغيل ومش على classpath
+    // الكومبايل بتاع الموديول ده — فالبناء الحقيقي كان هيفشل بـunresolved
+    // reference رغم إن فحص kotlinc المحلي بينجح (هو بيحط الجار على الـCP).
+    // النسخة مثبّتة على نفس اللي video_player_android 2.13.0 بيستعملها.
+    implementation("androidx.media3:media3-exoplayer:1.9.2")
 
     // محرك التنزيل: yt-dlp + Python داخل المكتبة (GPL-3.0).
     implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
